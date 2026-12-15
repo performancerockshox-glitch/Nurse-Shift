@@ -1,0 +1,8 @@
+# Runtime SQLite / Local Database Files (Do NOT commit live credentials or operational data)
+data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
+data/*.db
+data/*.json
+.env
+*.log

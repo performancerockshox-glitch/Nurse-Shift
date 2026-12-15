@@ -1,0 +1,23 @@
+{
+  "name": "smart-nurse-roster-standalone",
+  "version": "1.0.0",
+  "description": "ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN & PN | เวร D 07:00-19:00 และ N 19:00-07:00) แบบ Standalone 100% (Zero External Dependencies - พร้อมรันทันทีบนทุกเครื่องรวมถึงเครือข่ายปิดในโรงพยาบาล)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/verify_standalone.js"
+  },
+  "keywords": [
+    "nurse-roster",
+    "rn",
+    "pn",
+    "12-hour-shift",
+    "hospital",
+    "standalone"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {}
+}

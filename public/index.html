@@ -1,0 +1,1335 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN &amp; PN | เวร D 07:00-19:00 / N 19:00-07:00)</title>
+  <link rel="stylesheet" href="/css/app.css" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css" />
+</head>
+
+<body>
+  <!-- แถบหัวกระดาษสำหรับเวลาสั่งพิมพ์ PDF / A4 แนวนอน -->
+  <div id="print-header" class="print-only">
+    <div class="print-title" id="print-hospital-title">ศูนย์การแพทย์กาญจนาภิเษก</div>
+    <div class="print-subtitle" id="print-roster-subtitle">ตารางปฏิบัติงานบุคลากรทางการพยาบาล (RN &amp; PN) | เวร D
+      (07:00-19:00) และ เวร N (19:00-07:00)</div>
+  </div>
+
+  <!-- ==================== FIRST-RUN SETUP & LOGIN GATE (/) ==================== -->
+  <div id="auth-gate-screen" class="auth-gate-screen no-print" style="display:none;">
+    <div class="auth-gate-card">
+      <div class="auth-gate-brand">
+        <div class="auth-gate-squircle">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 id="auth-gate-hospital">ศูนย์การแพทย์กาญจนาภิเษก</h1>
+          <p id="auth-gate-subtitle">ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN &amp; PN)</p>
+        </div>
+      </div>
+
+      <div id="auth-role-notice" class="auth-notice-box" style="display:none;"></div>
+
+      <!-- Setup First Super Admin Form -->
+      <form id="form-auth-setup" class="form-stack" style="display:none;">
+        <div class="auth-mode-banner setup">
+          <strong>ตั้งค่าผู้ดูแลระบบคนแรก (First-Run Setup)</strong>
+          <div>ฐานข้อมูลยังไม่มีบัญชีผู้ดูแล กรุณาสร้างบัญชี Super Admin เพื่อเริ่มใช้งาน</div>
+        </div>
+        <div class="form-row">
+          <label for="setup-hospital-name">ชื่อหน่วยงาน / โรงพยาบาล <span class="req-star">*</span></label>
+          <input type="text" id="setup-hospital-name" value="ศูนย์การแพทย์กาญจนาภิเษก" required />
+        </div>
+        <div class="form-row">
+          <label for="setup-display-name">ชื่อ-นามสกุล ผู้ดูแลระบบ / หัวหน้าพยาบาล <span
+              class="req-star">*</span></label>
+          <input type="text" id="setup-display-name" placeholder="เช่น พว.สมใจ ใจดี" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label for="setup-username">Username เข้าสู่ระบบ <span class="req-star">*</span></label>
+            <input type="text" id="setup-username" minlength="3" placeholder="เช่น admin หรือ headnurse"
+              autocomplete="username" required />
+          </div>
+          <div class="form-row">
+            <label for="setup-pin">PIN 4 หลัก (สำหรับมือถือ/ล้างตาราง)</label>
+            <input type="password" inputmode="numeric" maxlength="10" id="setup-pin" placeholder="เช่น 1234"
+              autocomplete="new-password" />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label for="setup-password">รหัสผ่าน (อย่างน้อย 4 ตัวอักษร) <span class="req-star">*</span></label>
+            <input type="password" id="setup-password" minlength="4" placeholder="กรอกรหัสผ่าน..."
+              autocomplete="new-password" required />
+          </div>
+          <div class="form-row">
+            <label for="setup-password-confirm">ยืนยันรหัสผ่าน <span class="req-star">*</span></label>
+            <input type="password" id="setup-password-confirm" minlength="4" placeholder="กรอกซ้ำอีกครั้ง..."
+              autocomplete="new-password" required />
+          </div>
+        </div>
+        <div id="auth-setup-error" class="clear-error-msg" style="display:none;"></div>
+        <button type="submit" class="btn btn-success btn-float-green auth-submit-btn" id="btn-auth-setup-submit">
+          สร้างบัญชีผู้ดูแลระบบและเข้าใช้งาน
+        </button>
+      </form>
+
+      <!-- Normal Login Form -->
+      <form id="form-auth-login" class="form-stack" style="display:none;">
+        <div class="auth-mode-banner login">
+          <strong>เข้าสู่ระบบจัดการตารางเวร (หัวหน้าพยาบาล / ผู้ดูแล)</strong>
+          <div>ระบบจะบันทึกชื่อผู้ใช้งานจริงลงในประวัติตรวจสอบย้อนหลังทุกครั้งที่แก้ไขข้อมูล</div>
+        </div>
+        <div class="form-row">
+          <label for="auth-login-username">ชื่อผู้ใช้ (Username) หรือ รหัสพนักงาน <span
+              class="req-star">*</span></label>
+          <input type="text" id="auth-login-username" placeholder="เช่น admin หรือ EMP-001" autocomplete="username"
+            required />
+        </div>
+        <div class="form-row">
+          <label for="auth-login-password">รหัสผ่าน หรือ PIN <span class="req-star">*</span></label>
+          <input type="password" id="auth-login-password" placeholder="กรอกรหัสผ่าน..." autocomplete="current-password"
+            required />
+        </div>
+        <div id="auth-login-error" class="clear-error-msg" style="display:none;"></div>
+        <button type="submit" class="btn btn-success btn-float-green auth-submit-btn" id="btn-auth-login-submit">
+          เข้าสู่ระบบ
+        </button>
+      </form>
+
+      <div class="auth-gate-links">
+        <a href="/nurse" class="auth-gate-link">หน้าจองกะพยาบาล (/nurse)</a>
+        <span>•</span>
+        <a href="/admin" class="auth-gate-link">อนุมัติเวรทางมือถือ (/admin)</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 2-COLUMN FLOATING FROSTED APP SHELL ==================== -->
+  <div class="app-shell" id="app-shell" style="display:none;">
+    <!-- 1. Left Floating Units Drawer Card ("Projects" style) -->
+    <aside class="units-drawer-card no-print" id="units-drawer-card">
+      <div class="units-drawer-header">
+        <div class="units-drawer-title">หอผู้ป่วย / แผนก</div>
+        <div class="units-drawer-actions">
+          <button type="button" class="icon-ghost-btn" id="btn-toggle-unit-search" title="ค้นหาแผนก">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+          </button>
+          <button type="button" class="icon-ghost-btn" id="btn-open-add-unit"
+            title="เพิ่มหอผู้ป่วยหรือคลินิกใหม่">+</button>
+          <button type="button" class="icon-ghost-btn" id="btn-collapse-units"
+            title="ซ่อนแถบรายชื่อแผนกเพื่อขยายตาราง">‹</button>
+        </div>
+      </div>
+
+      <div id="unit-search-wrap" class="unit-search-wrap" style="display:none;">
+        <input type="text" id="input-unit-search" placeholder="🔍 ค้นหาชื่อหรือรหัสแผนก..." autocomplete="off" />
+      </div>
+
+      <select id="select-unit" style="display:none;"></select>
+      <div class="units-drawer-list" id="units-drawer-list"></div>
+
+      <div class="drawer-command-section" id="drawer-command-section">
+        <div class="drawer-section-label">ศูนย์ควบคุม (Command Center)</div>
+        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="swaps">
+          <span class="unit-item-left">
+            <span class="unit-pastel-icon pastel-amber" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="17 1 21 5 17 9"></polyline>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                <polyline points="7 23 3 19 7 15"></polyline>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+              </svg>
+            </span>
+            <span class="unit-item-text">
+              <span class="unit-item-name">จองเวร / ขอหยุด &amp; แลกเวร</span>
+              <span class="unit-item-code">อนุมัติคำขอ &amp; สลับเวร</span>
+            </span>
+          </span>
+          <span class="tab-badge" id="pending-swap-badge" style="display:none;">0</span>
+        </button>
+        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="staff">
+          <span class="unit-item-left">
+            <span class="unit-pastel-icon pastel-green" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+            </span>
+            <span class="unit-item-text">
+              <span class="unit-item-name">บุคลากร &amp; เกณฑ์แผนก</span>
+              <span class="unit-item-code">ทะเบียน RN/PN • ค่าเวร • กติกา</span>
+            </span>
+          </span>
+        </button>
+      </div>
+
+      <div class="units-drawer-footer">
+        <div class="auth-user-card" id="auth-user-card">
+          <div class="auth-user-meta">
+            <strong id="drawer-user-name">-</strong>
+            <span class="auth-user-role" id="drawer-user-role">-</span>
+          </div>
+          <div class="auth-user-actions">
+            <button type="button" class="btn btn-outline btn-xs" id="btn-open-accounts-modal" style="display:none;"
+              title="จัดการบัญชีผู้ใช้และการตั้งค่าระบบ">บัญชี/ตั้งค่า</button>
+            <button type="button" class="btn btn-danger-outline btn-xs" id="btn-auth-logout"
+              title="ออกจากระบบ">ออกจากระบบ</button>
+          </div>
+        </div>
+        <div class="drawer-hosp-name" id="hospital-title">ศูนย์การแพทย์กาญจนาภิเษก</div>
+        <div class="live-shift-indicator drawer-clock" id="live-clock-badge">กำลังโหลดเวลา...</div>
+        <div class="drawer-db-row">
+          <span class="storage-pill" id="storage-driver-badge" title="โหมดฐานข้อมูลพกพาในตัว">DB: auto</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 3. Main Floating Workspace Card ("Marketing • Tasks | Notes | Files" style) -->
+    <main class="workspace main-stage-card">
+      <header class="stage-header no-print">
+        <div class="stage-title-group">
+          <button type="button" class="btn-drawer-reopen" id="btn-stage-reopen-units"
+            title="เปิดแถบรายชื่อหอผู้ป่วย/แผนก">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+              <line x1="9" y1="3" x2="9" y2="21"></line>
+            </svg>
+            <span>แผนก</span>
+          </button>
+          <div class="stage-unit-squircle pastel-blue" id="stage-unit-squircle">🏥</div>
+          <div class="stage-unit-texts">
+            <div class="stage-title-row">
+              <h1 id="stage-unit-title">หอผู้ป่วยในอายุรกรรม (IPD Medicine Ward)</h1>
+            </div>
+            <div class="stage-subtitle" id="stage-unit-subtitle">ระบบบริหารตารางเวรพยาบาล RN (พยาบาลวิชาชีพ) &amp; PN
+              (ผู้ช่วยพยาบาล)</div>
+          </div>
+        </div>
+
+        <div class="stage-controls">
+          <span class="stage-user-pill" id="stage-user-pill" title="ผู้ใช้งานที่กำลังเข้าสู่ระบบ">-</span>
+          <a href="/admin" target="_blank" rel="noopener" class="btn btn-sm btn-float-green stage-admin-link"
+            id="btn-stage-admin-portal" title="เปิดหน้าอนุมัติคำขอสำหรับหัวหน้าพยาบาลบนมือถือ (/admin)">อนุมัติเวร
+            (Mobile)</a>
+          <a href="/nurse" target="_blank" rel="noopener" class="btn btn-outline btn-sm stage-portal-link"
+            id="btn-stage-nurse-portal" title="เปิดหน้าจองกะสำหรับพยาบาล (/nurse — รองรับทั้งมือถือและคอมพิวเตอร์)">📱
+            หน้าจองกะพยาบาล</a>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-holidays">🇹🇭 วันหยุดไทย</button>
+        </div>
+      </header>
+
+      <div class="stage-kpi-row no-print" id="stage-kpi-row">
+        <div class="stage-kpi-left">
+          <div class="kpi-strip" id="top-kpi-strip">
+            <!-- Populated by JS -->
+          </div>
+          <span class="shift-spec-pill">เวร D: 07:00 – 19:00</span>
+          <span class="shift-spec-pill night">เวร N: 19:00 – 07:00</span>
+        </div>
+        <span class="kpi-pill horizon-pill" id="horizon-limit-pill"
+          title="กฎเหล็ก: ห้ามจองเวรเกิน 2 เดือนล่วงหน้า (เริ่มเปิดให้จองรอบเดือนใหม่ตั้งแต่วันที่ 1 เวลา 08:00 น. เป็นต้นไป)">จองล่วงหน้าไม่เกิน
+          2 เดือน (เปิดรอบใหม่ 08:00 น.)</span>
+      </div>
+
+      <!-- Segmented Pill Tabs (Soft Frosted Style — เฉพาะมุมมองราย Ward) -->
+      <nav class="main-tabs segmented-tabs no-print" id="ward-segmented-tabs">
+        <div class="segmented-tabs-track">
+          <button type="button" class="tab-btn active" data-tab="matrix">ตารางเวรรายเดือน (D/N)</button>
+          <button type="button" class="tab-btn" data-tab="daily">กระดานเวรประจำวัน SBAR</button>
+        </div>
+      </nav>
+
+      <div class="content-wrap">
+        <!-- ==================== TAB 1: MONTHLY D/N MATRIX ==================== -->
+        <section id="tab-matrix" class="tab-panel active">
+          <div class="toolbar-card no-print">
+            <div class="brush-group">
+              <span class="brush-label">กำหนดเวร/วันหยุด:</span>
+              <div class="brush-items-col">
+                <div class="brush-row">
+                  <button type="button" class="brush-btn" data-brush="D">เวร D <small>07:00-19:00</small></button>
+                  <button type="button" class="brush-btn brush-n" data-brush="N">เวร N
+                    <small>19:00-07:00</small></button>
+                  <button type="button" class="brush-btn brush-off" data-brush="OFF">OFF <small>หยุดเวร</small></button>
+                  <button type="button" class="brush-btn brush-vac" data-brush="VAC">VAC <small>พักร้อน</small></button>
+                  <button type="button" class="brush-btn brush-sick" data-brush="SICK">SICK
+                    <small>ลาป่วย</small></button>
+                  <button type="button" class="brush-btn brush-trn" data-brush="TRN">TRN <small>อบรม</small></button>
+                  <button type="button" class="brush-btn" data-brush="CLEAR"
+                    title="ล้างช่องให้ว่าง เพื่อสลับคนเข้า-ออกกะเมื่อโควตาเต็ม">
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="flex-shrink:0;">
+                      <circle cx="12" cy="12" r="10.5" fill="#ef4444"></circle>
+                      <path d="M8.5 8.5L15.5 15.5M15.5 8.5L8.5 15.5" stroke="#ffffff" stroke-width="2.4"
+                        stroke-linecap="round"></path>
+                    </svg>
+                    <span>ล้างช่อง</span>
+                  </button>
+                </div>
+                <div class="brush-row">
+                  <button type="button" class="brush-btn brush-star" data-brush="TOGGLE_INCHARGE"
+                    title="คลิกที่ช่องเวร D หรือ N ของพยาบาล RN ในวันนั้นเพื่อตั้งเป็นหัวหน้าเวร (ย้ายดาว ⭐ ภายในกะเดียวกันให้อัตโนมัติ กะละ 1 ดาว)">⭐
+                    ตั้ง In-Charge (เฉพาะ RN)</button>
+                  <button type="button" class="brush-btn brush-ot" data-brush="TOGGLE_OT"
+                    title="คลิกที่ช่องเวร D หรือ N เพื่อสลับสถานะเวรเสริม OT">⚡ สลับเวร OT</button>
+                  <button type="button" class="brush-btn brush-inspect" data-brush="INSPECT"
+                    title="คลิกช่องตารางเพื่อระบุโซนเตียง/ห้องตรวจและหมายเหตุ">📝 แก้ไขรายละเอียดช่อง</button>
+                  <span class="toolbar-divider"></span>
+                  <button type="button" class="btn btn-danger-outline btn-sm" id="btn-clear-roster"
+                    title="ล้างตารางเดือนนี้">ล้างตาราง</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-group">
+              <button type="button" class="btn btn-sm btn-float-blue" id="btn-assign-unit-staff-top"
+                title="เลือกพยาบาล RN/PN จากทะเบียนกลางเข้าประจำ Ward นี้">+ เลือกพยาบาลเข้า Ward</button>
+              <div class="action-right-group">
+                <button type="button" class="btn btn-primary" id="btn-auto-generate">จัดเวรอัตโนมัติ (Auto D/N)</button>
+                <button type="button" class="btn btn-success" id="btn-publish-roster">อนุมัติประกาศตารางเวร</button>
+                <div class="month-stepper">
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-prev-month"
+                    title="เดือนก่อนหน้า">◀</button>
+                  <input type="month" id="input-month" />
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-next-month" title="เดือนถัดไป">▶</button>
+                </div>
+                <div class="export-dropdown-wrap" id="export-dropdown-wrap">
+                  <button type="button" class="btn btn-outline btn-icon-export" id="btn-export-menu"
+                    title="ส่งออกข้อมูล (เลือก Excel CSV หรือ PDF)" aria-haspopup="true" aria-expanded="false">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span class="export-caret">▾</span>
+                  </button>
+                  <div class="export-dropdown-menu" id="export-dropdown-menu" role="menu">
+                    <button type="button" class="export-menu-item" id="btn-export-csv" role="menuitem">
+                      <span class="export-item-icon" aria-hidden="true">
+                        <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+                          <path
+                            d="M7.5 2.5h12L26 9v18.5A2.5 2.5 0 0 1 23.5 30h-16A2.5 2.5 0 0 1 5 27.5v-22.5A2.5 2.5 0 0 1 7.5 2.5z"
+                            fill="#ecfdf5" stroke="#16a34a" stroke-width="1.5"></path>
+                          <path d="M19.5 2.5V8a1 1 0 0 0 1 1H26" fill="#bbf7d0" stroke="#16a34a" stroke-width="1.3"
+                            stroke-linejoin="round"></path>
+                          <rect x="4" y="16" width="20" height="10" rx="2" fill="#16a34a"></rect>
+                          <text x="14" y="23.4" text-anchor="middle" fill="#ffffff" font-size="7.5" font-weight="800"
+                            font-family="Arial, sans-serif">XLS</text>
+                        </svg>
+                      </span>
+                      <span class="export-item-text">
+                        <strong>Excel (CSV)</strong>
+                        <small>ดาวน์โหลดไฟล์ตารางเวรประจำเดือน</small>
+                      </span>
+                    </button>
+                    <button type="button" class="export-menu-item" id="btn-print-roster" role="menuitem">
+                      <span class="export-item-icon" aria-hidden="true">
+                        <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+                          <path
+                            d="M7.5 2.5h12L26 9v18.5A2.5 2.5 0 0 1 23.5 30h-16A2.5 2.5 0 0 1 5 27.5v-22.5A2.5 2.5 0 0 1 7.5 2.5z"
+                            fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"></path>
+                          <path d="M19.5 2.5V8a1 1 0 0 0 1 1H26" fill="#fecaca" stroke="#dc2626" stroke-width="1.3"
+                            stroke-linejoin="round"></path>
+                          <rect x="4" y="16" width="20" height="10" rx="2" fill="#dc2626"></rect>
+                          <text x="14" y="23.4" text-anchor="middle" fill="#ffffff" font-size="7.5" font-weight="800"
+                            font-family="Arial, sans-serif">PDF</text>
+                        </svg>
+                      </span>
+                      <span class="export-item-text">
+                        <strong>PDF / พิมพ์ใบตารางเวร</strong>
+                        <small>พิมพ์หรือบันทึกเป็นไฟล์ PDF แนวนอน</small>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Safety Alert Banner -->
+          <div id="safety-summary-banner" class="safety-banner no-print"></div>
+
+          <!-- Monthly Matrix Table -->
+          <div class="matrix-card">
+            <div class="matrix-scroll-wrap">
+              <table class="roster-table" id="roster-matrix-table">
+                <thead id="roster-thead"></thead>
+                <tbody id="roster-tbody"></tbody>
+                <tfoot id="roster-tfoot"></tfoot>
+              </table>
+            </div>
+          </div>
+
+          <!-- Print Signature Block (แสดงเฉพาะตอนสั่งพิมพ์ A4) -->
+          <div class="print-signatures print-only">
+            <div class="sig-box">
+              <div>ลงชื่อ ....................................................... ผู้จัดตารางเวร</div>
+              <div>(หัวหน้าหอผู้ป่วย / หัวหน้าแผนก)</div>
+              <div>วันที่ ......... / ......... / .............</div>
+            </div>
+            <div class="sig-box">
+              <div>ลงชื่อ ....................................................... ผู้ตรวจสอบ</div>
+              <div>(ผู้ตรวจการพยาบาล)</div>
+              <div>วันที่ ......... / ......... / .............</div>
+            </div>
+            <div class="sig-box">
+              <div>ลงชื่อ ....................................................... ผู้อนุมัติ</div>
+              <div>(หัวหน้าฝ่ายการพยาบาล)</div>
+              <div>วันที่ ......... / ......... / .............</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 2: DAILY LIVE D/N DUTY BOARD ==================== -->
+        <section id="tab-daily" class="tab-panel">
+          <div class="daily-top-bar">
+            <div class="field-inline">
+              <label for="input-daily-date">เลือกวันที่ปฏิบัติงาน:</label>
+              <input type="date" id="input-daily-date" data-clearable="false" />
+              <button type="button" class="btn btn-outline btn-sm" id="btn-daily-today">วันนี้</button>
+            </div>
+            <div class="handover-chips">
+              <span class="handover-chip">🕖 รอบส่งเวรเช้า SBAR: <strong>07:00 น.</strong> (เวร N ➔ เวร D)</span>
+              <span class="handover-chip">🕖 รอบส่งเวรค่ำ SBAR: <strong>19:00 น.</strong> (เวร D ➔ เวร N)</span>
+            </div>
+          </div>
+
+          <div id="daily-holiday-banner" class="safety-banner"
+            style="display:none; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; padding:10px 14px; border-radius:9px;">
+          </div>
+          <div id="live-on-duty-banner" class="live-duty-card"></div>
+
+          <div class="two-col-grid">
+            <div class="card shift-column-card day-card">
+              <div class="card-header day-header">
+                <div>
+                  <h3><svg class="shift-svg-icon day" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                      aria-hidden="true">
+                      <circle cx="12" cy="12" r="5" fill="#f59e0b" />
+                      <g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round">
+                        <line x1="12" y1="2" x2="12" y2="4.5" />
+                        <line x1="12" y1="19.5" x2="12" y2="22" />
+                        <line x1="4.93" y1="4.93" x2="6.7" y2="6.7" />
+                        <line x1="17.3" y1="17.3" x2="19.07" y2="19.07" />
+                        <line x1="2" y1="12" x2="4.5" y2="12" />
+                        <line x1="19.5" y1="12" x2="22" y2="12" />
+                        <line x1="4.93" y1="19.07" x2="6.7" y2="17.3" />
+                        <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
+                      </g>
+                    </svg>ทีมเวรกลางวัน — เวร D (07:00 – 19:00 น.)</h3>
+                  <p>ระยะเวลา 12.0 ชั่วโมง • มอบหมายหัวหน้าเวร (In-Charge RN) และโซนเตียง/ห้องตรวจ</p>
+                </div>
+                <div class="shift-count-badges" id="daily-d-counts"></div>
+              </div>
+              <div class="card-body" id="daily-d-list"></div>
+            </div>
+
+            <div class="card shift-column-card night-card">
+              <div class="card-header night-header">
+                <div>
+                  <h3><svg class="shift-svg-icon night" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                      aria-hidden="true">
+                      <path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5" />
+                      <path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z"
+                        fill="#f59e0b" />
+                      <circle cx="20.5" cy="9.5" r="1" fill="#6366f1" />
+                    </svg>ทีมเวรกลางคืน — เวร N (19:00 – 07:00 น. วันถัดไป)</h3>
+                  <p>ระยะเวลา 12.0 ชั่วโมง (Cross-Midnight) • รองรับ Dual-RN ยาความเสี่ยงสูง</p>
+                </div>
+                <div class="shift-count-badges" id="daily-n-counts"></div>
+              </div>
+              <div class="card-body" id="daily-n-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 3: SHIFT SWAP & PRE-ROSTER LEAVE ==================== -->
+        <section id="tab-swaps" class="tab-panel">
+          <div class="two-col-grid swap-layout">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>📝 จองเวรล่วงหน้า / ขอหยุด (ไม่เกิน 9 วันติด) / ขอแลกเวร (RN↔RN, PN↔PN)</h3>
+                  <p>กฎระบบ: ห้ามจองเกิน 2 เดือนล่วงหน้า (เริ่มเปิดรอบเดือนใหม่ตั้งแต่วันที่ 1 เวลา 08:00 น. เป็นต้นไป)
+                    • รองรับรูปแบบ NNDDD และ DDDNN • ห้าม NXD (ดึก-หยุด-เช้า) • ห้ามหยุดต่อเนื่องเกิน 9 วัน •
+                    ตรวจโควตาการหยุดและโควตากะ • ห้าม D/N เกิน 3 วันติด</p>
+                </div>
+                <a href="/nurse" target="_blank" rel="noopener" class="btn btn-outline btn-sm"
+                  style="text-decoration:none; white-space:nowrap; flex-shrink:0;"
+                  title="เปิดหน้าจองกะสำหรับพยาบาลใช้งานเองทั้งบนมือถือและคอมพิวเตอร์">📱 เปิดหน้าจองกะพยาบาล
+                  (/nurse)</a>
+              </div>
+              <div class="card-body">
+                <form id="form-swap-request" class="form-stack">
+                  <div class="form-row">
+                    <label>ประเภทคำขอ</label>
+                    <select id="swap-req-type">
+                      <option value="PRE_OFF_REQUEST">🏖️ ขอหยุด / ลาล่วงหน้า (ต่อเนื่องห้ามเกิน 9 วัน + เช็กโควตาหยุด)
+                      </option>
+                      <option value="SHIFT_BOOKING">📅 ขอจองเวรล่วงหน้า (เวร D หรือ เวร N — ห้าม NXD / ห้ามเกิน 2
+                        เดือนล่วงหน้า)</option>
+                      <option value="SWAP">🔄 ขอแลกเวรกับเพื่อนร่วมวิชาชีพ (RN↔RN หรือ PN↔PN)</option>
+                    </select>
+                  </div>
+
+                  <div class="form-row">
+                    <label>ผู้ยื่นคำขอ</label>
+                    <select id="swap-requester-id" required></select>
+                    <div id="swap-requester-quota-bar" class="quota-inline-banner"></div>
+                  </div>
+
+                  <div class="form-grid-2">
+                    <div class="form-row">
+                      <label id="lbl-swap-start-date">ตั้งแต่วันที่ <span class="req-star">*</span></label>
+                      <input type="date" id="swap-requester-date" required />
+                    </div>
+                    <div class="form-row" id="swap-end-date-wrap">
+                      <label>ถึงวันที่ (สูงสุดไม่เกิน 9 วันติด) <span class="req-star">*</span></label>
+                      <input type="date" id="swap-requester-end-date" />
+                      <small id="swap-off-range-hint" style="font-size:11.5px; font-weight:600; color:#0369a1;"></small>
+                    </div>
+                  </div>
+
+                  <div id="swap-date-shift-quota-bar" class="quota-inline-banner"
+                    style="background:#f8fafc; border-color:#cbd5e1;"></div>
+
+                  <div id="swap-leave-fields">
+                    <div class="form-row">
+                      <label>ประเภทวันหยุด / การลาที่ต้องการ</label>
+                      <select id="swap-leave-code">
+                        <option value="OFF">⚪ OFF — ขอหยุดพักเวร</option>
+                        <option value="VAC">🏖️ VAC — ลาพักร้อน</option>
+                        <option value="SICK">🤒 SICK — ลาป่วย</option>
+                        <option value="TRN">📚 TRN — ไปอบรม/ประชุมวิชาการ</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div id="swap-booking-fields" style="display:none;">
+                    <div class="form-row">
+                      <label>เลือกเวรที่ต้องการจองล่วงหน้า (ไม่เกิน 2 เดือนล่วงหน้า)</label>
+                      <select id="swap-book-shift-code">
+                        <option value="D">เวร D — กลางวัน (07:00 – 19:00 น.)</option>
+                        <option value="N">เวร N — กลางคืน (19:00 – 07:00 น.)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div id="swap-peer-fields" style="display:none;">
+                    <div class="form-grid-2">
+                      <div class="form-row">
+                        <label>ผู้รับแลกเวร (แสดงเฉพาะสายวิชาชีพเดียวกัน)</label>
+                        <select id="swap-target-id"></select>
+                      </div>
+                      <div class="form-row">
+                        <label>วันที่เวรของผู้รับแลก</label>
+                        <input type="date" id="swap-target-date" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="form-row">
+                    <label>เหตุผลประกอบคำขอ</label>
+                    <input type="text" id="swap-reason"
+                      placeholder="เช่น ขอหยุดพักผ่อนประจำเดือน / จองเวรล่วงหน้า / ติดภารกิจครอบครัว" required />
+                  </div>
+
+                  <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+                    <button type="submit"
+                      class="btn btn-success btn-sm btn-float-green">ส่งคำขอเข้าสู่ระบบตรวจสอบ</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>รายการคำขอรออนุมัติ &amp; ประวัติการแลกเวร</h3>
+                  <p>รวมคำขอจากทุกแผนก — เมื่อหัวหน้าพยาบาลกดอนุมัติ ระบบจะอัปเดตตารางเวรให้อัตโนมัติทันที</p>
+                </div>
+                <select id="swap-filter-unit" title="กรองคำขอตามแผนก"
+                  style="height:32px; border-radius:8px; border:1px solid var(--border); padding:0 10px; font-size:12.5px; font-weight:600; background:#ffffff; color:#0f172a;">
+                  <option value="">ทุกแผนก (รวมทั้งหมด)</option>
+                </select>
+              </div>
+              <div class="card-body" id="swap-requests-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 4: STAFF (RN/PN), UNIT RULES & PAYROLL ==================== -->
+        <section id="tab-staff" class="tab-panel">
+          <div class="staff-top-grid">
+            <!-- Unit Staffing Standards Card -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>เกณฑ์โควตากะแยกสายวิชาชีพ RN &amp; PN <span id="rule-unit-name" style="display:none;">-</span></h3>
+                  <p>รองรับช่วงยืดหยุ่น Min–Max (เช่น RN Day = 7–8 คน, RN Night = 6 คน | PN Day = 4 คน, PN Night = 4 คน)
+                  </p>
+                </div>
+                <select id="rule-unit-select" title="เลือกแผนกที่ต้องการตั้งค่าเกณฑ์"
+                  style="height:32px; border-radius:8px; border:1px solid var(--border); padding:0 10px; font-size:13px; font-weight:600; background:#ffffff; color:#0f172a; flex-shrink:0;"></select>
+              </div>
+              <div class="card-body">
+                <form id="form-unit-rules" class="form-stack">
+                  <div class="form-grid-4">
+                    <div class="form-row">
+                      <label>RN Day (ขั้นต่ำ – สูงสุด)</label>
+                      <div style="display:flex; gap:4px; align-items:center;">
+                        <input type="number" min="1" max="40" id="rule-min-rn-day" required
+                          title="RN Day ขั้นต่ำ (Min)" />
+                        <span>–</span>
+                        <input type="number" min="1" max="40" id="rule-max-rn-day" required
+                          title="RN Day สูงสุด (Max)" />
+                      </div>
+                    </div>
+                    <div class="form-row">
+                      <label>PN Day (ขั้นต่ำ – สูงสุด)</label>
+                      <div style="display:flex; gap:4px; align-items:center;">
+                        <input type="number" min="0" max="40" id="rule-min-pn-day" required
+                          title="PN Day ขั้นต่ำ (Min)" />
+                        <span>–</span>
+                        <input type="number" min="0" max="40" id="rule-max-pn-day" required
+                          title="PN Day สูงสุด (Max)" />
+                      </div>
+                    </div>
+                    <div class="form-row">
+                      <label>RN Night (ขั้นต่ำ – สูงสุด)</label>
+                      <div style="display:flex; gap:4px; align-items:center;">
+                        <input type="number" min="0" max="40" id="rule-min-rn-night" required
+                          title="RN Night ขั้นต่ำ (Min)" />
+                        <span>–</span>
+                        <input type="number" min="0" max="40" id="rule-max-rn-night" required
+                          title="RN Night สูงสุด (Max)" />
+                      </div>
+                    </div>
+                    <div class="form-row">
+                      <label>PN Night (ขั้นต่ำ – สูงสุด)</label>
+                      <div style="display:flex; gap:4px; align-items:center;">
+                        <input type="number" min="0" max="40" id="rule-min-pn-night" required
+                          title="PN Night ขั้นต่ำ (Min)" />
+                        <span>–</span>
+                        <input type="number" min="0" max="40" id="rule-max-pn-night" required
+                          title="PN Night สูงสุด (Max)" />
+                      </div>
+                    </div>
+                  </div>
+                  <input type="hidden" id="rule-quota-total-day" />
+                  <input type="hidden" id="rule-quota-total-night" />
+                  <div class="form-grid-3-equal">
+                    <div class="form-row">
+                      <label>เพดานขึ้นเวร 12 ชม. ติดต่อกัน (วัน)</label>
+                      <input type="number" min="2" max="10" id="rule-max-consecutive" required />
+                    </div>
+                    <div class="form-row">
+                      <label>ขอหยุดต่อเนื่องสูงสุด (ห้ามเกิน 9 วัน)</label>
+                      <input type="number" min="1" max="9" id="rule-max-consecutive-off" required />
+                    </div>
+                    <div class="form-row">
+                      <label>โควตาการหยุดเริ่มต้น (วัน/คน/เดือน)</label>
+                      <input type="number" min="0" max="31" id="rule-default-off-quota" required />
+                    </div>
+                  </div>
+                  <div
+                    style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:flex-end; margin-top:4px;">
+                    <button type="button" class="btn btn-danger btn-sm btn-float-red"
+                      id="btn-unit-quota-minus">ลดโควตาหยุดทุกคน (-1)</button>
+                    <button type="button" class="btn btn-success btn-sm btn-float-green"
+                      id="btn-unit-quota-plus">เพิ่มโควตาหยุดทุกคน (+1)</button>
+                    <button type="button" class="btn btn-sm btn-float-indigo" id="btn-unit-quota-sync"
+                      title="คำนวณและปรับโควตาหยุดรายเดือนทุกคนให้สมดุลกับโควตาจำนวนรวมกะ D + กะ N ของเดือนนี้">ซิงก์โควตาหยุดตามโควตากะ</button>
+                    <button type="submit" class="btn btn-success btn-float-green">บันทึกเกณฑ์แผนก &amp; โควตากะ</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- Shift Allowance Rates Card -->
+            <div class="card shift-rates-card">
+              <div class="card-header">
+                <div>
+                  <h3><svg class="shift-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none"
+                      aria-hidden="true">
+                      <rect x="2" y="6" width="17" height="11" rx="2.2" fill="#22c55e" stroke="#15803d"
+                        stroke-width="1.3" />
+                      <rect x="4.5" y="8.2" width="12" height="6.6" rx="1.2" fill="#86efac" opacity="0.55" />
+                      <circle cx="10.5" cy="11.5" r="2.3" fill="#15803d" />
+                      <circle cx="18.2" cy="16.2" r="4" fill="#fbbf24" stroke="#d97706" stroke-width="1.3" />
+                      <path d="M18.2 14.3v3.8M17.1 15.2h2.2M17.1 17.2h2.2" stroke="#92400e" stroke-width="1.2"
+                        stroke-linecap="round" />
+                    </svg>อัตราค่าตอบแทนเวร 12 ชม. &amp; ค่าล่วงเวลา (แยกเรต RN / PN)</h3>
+                  <p>ใช้คำนวณสรุปยอดชั่วโมงและค่าตอบแทนรายเดือนอัตโนมัติ (บาท / กะ 12 ชม.)</p>
+                </div>
+              </div>
+              <div class="card-body shift-rates-body">
+                <form id="form-shift-rates" class="form-stack shift-rates-form">
+                  <div class="rate-section-box rate-day-box">
+                    <div class="rate-section-head">
+                      <span class="rate-shift-title day"><svg class="shift-svg-icon day" width="15" height="15"
+                          viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                          <circle cx="12" cy="12" r="5" fill="#f59e0b" />
+                          <g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round">
+                            <line x1="12" y1="2" x2="12" y2="4.5" />
+                            <line x1="12" y1="19.5" x2="12" y2="22" />
+                            <line x1="4.93" y1="4.93" x2="6.7" y2="6.7" />
+                            <line x1="17.3" y1="17.3" x2="19.07" y2="19.07" />
+                            <line x1="2" y1="12" x2="4.5" y2="12" />
+                            <line x1="19.5" y1="12" x2="22" y2="12" />
+                            <line x1="4.93" y1="19.07" x2="6.7" y2="17.3" />
+                            <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
+                          </g>
+                        </svg>เวรกลางวัน — กะ D (07:00 – 19:00 น.)</span>
+                      <span class="rate-unit-hint">บาท / กะ</span>
+                    </div>
+                    <div class="form-grid-4">
+                      <div class="form-row">
+                        <label><span class="rate-role-dot rn">RN</span> ปกติ</label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-d-rn" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label><span class="rate-role-dot pn">PN</span> ปกติ</label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-d-pn" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label><span class="rate-role-dot rn">RN</span> <span class="rate-ot-tag">OT/หยุด</span></label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-d-rn-ot" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label><span class="rate-role-dot pn">PN</span> <span class="rate-ot-tag">OT/หยุด</span></label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-d-pn-ot" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rate-section-box rate-night-box">
+                    <div class="rate-section-head">
+                      <span class="rate-shift-title night"><svg class="shift-svg-icon night" width="15" height="15"
+                          viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                          <path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5" />
+                          <path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z"
+                            fill="#f59e0b" />
+                          <circle cx="20.5" cy="9.5" r="1" fill="#6366f1" />
+                        </svg>เวรกลางคืน — กะ N (19:00 – 07:00 น.)</span>
+                      <span class="rate-unit-hint">บาท / กะ</span>
+                    </div>
+                    <div class="form-grid-4">
+                      <div class="form-row">
+                        <label><span class="rate-role-dot rn">RN</span> ปกติ</label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-n-rn" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label><span class="rate-role-dot pn">PN</span> ปกติ</label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-n-pn" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label><span class="rate-role-dot rn">RN</span> <span class="rate-ot-tag">OT/หยุด</span></label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-n-rn-ot" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label><span class="rate-role-dot pn">PN</span> <span class="rate-ot-tag">OT/หยุด</span></label>
+                        <div class="rate-input-wrap">
+                          <input type="number" min="0" step="10" id="rate-n-pn-ot" />
+                          <span class="rate-currency">฿</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="shift-rates-footer">
+                    <small class="rate-foot-note">วันหยุดไทยและเวรเสริม OT จะคำนวณตามเรต <strong>OT/หยุด</strong>
+                      อัตโนมัติ</small>
+                    <button type="submit" class="btn btn-success btn-float-green">บันทึกอัตราค่าตอบแทนเวร</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <!-- Staff Directory & Monthly Payroll Table -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-header">
+              <div>
+                <h3>ทะเบียนบุคลากรพยาบาล (RN &amp; PN) และสรุปชั่วโมง/ค่าตอบแทนประจำเดือน</h3>
+                <p>คำนวณจากตารางเวรเดือนที่เลือก (กะละ 12.0 ชั่วโมง) แยกสายวิชาชีพ RN และ PN</p>
+              </div>
+              <div>
+                <button type="button" class="btn btn-success btn-float-green" id="btn-open-add-staff">+ เพิ่มพยาบาล RN /
+                  ผู้ช่วย PN</button>
+              </div>
+            </div>
+            <div class="card-body p-0">
+              <div class="table-responsive">
+                <table class="data-table" id="staff-payroll-table">
+                  <thead>
+                    <tr>
+                      <th>รหัส</th>
+                      <th>สายวิชาชีพ</th>
+                      <th>ชื่อ-นามสกุล</th>
+                      <th>ระดับ</th>
+                      <th>เลขใบประกอบวิชาชีพ (RN)</th>
+                      <th>ทักษะ / Float</th>
+                      <th class="text-center">เวร D</th>
+                      <th class="text-center">เวร N</th>
+                      <th class="text-center"
+                        title="จำนวนกะที่ขึ้นปฏิบัติงานตรงกับวันหยุดราชการ/นักขัตฤกษ์ไทย (ดึงไปคิดเรตค่าเวรพิเศษ/OT อัตโนมัติ)">
+                        เวรวันหยุด</th>
+                      <th class="text-center">เวร OT</th>
+                      <th class="text-center">หยุดใช้ไป / โควตา<br><small style="font-weight:500; color:#64748b;">(ปรับ
+                          -/+)</small></th>
+                      <th class="text-right">ชั่วโมงรวม</th>
+                      <th class="text-right">ค่าเวรรวม (฿)</th>
+                      <th class="text-center">จัดการ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="staff-payroll-tbody"></tbody>
+                  <tfoot id="staff-payroll-tfoot"></tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Audit Log Card -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-header">
+              <div>
+                <h3>🛡️ บันทึกประวัติการจัดการตารางเวร (Audit Trail)</h3>
+              </div>
+            </div>
+            <div class="card-body" id="audit-log-list"></div>
+          </div>
+        </section>
+      </div> <!-- End .content-wrap -->
+    </main> <!-- End .main-stage-card -->
+  </div> <!-- End .app-shell -->
+
+  <!-- ==================== MODAL 1: ADD / EDIT STAFF (RN / PN) ==================== -->
+  <div class="modal-backdrop" id="modal-staff" style="display:none;">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3 id="modal-staff-title">เพิ่มบุคลากรทางการพยาบาล (RN / PN)</h3>
+        <button type="button" class="modal-close" data-close="modal-staff">&times;</button>
+      </div>
+      <form id="form-staff-modal" class="modal-body form-stack">
+        <input type="hidden" id="st-id" />
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>ประเภทวิชาชีพ <span class="req-star">*</span></label>
+            <select id="st-type" required>
+              <option value="RN">RN — พยาบาลวิชาชีพ (Registered Nurse)</option>
+              <option value="PN">PN — ผู้ช่วยพยาบาล (Practical Nurse)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>ระดับสมรรถนะ (Clinical Ladder) <span class="req-star">*</span></label>
+            <select id="st-ladder" required>
+              <option value="HEAD">HEAD — หัวหน้าหอผู้ป่วย/แผนก</option>
+              <option value="N4">N4 — พยาบาลวิชาชีพชำนาญการพิเศษ</option>
+              <option value="N3">N3 — พยาบาลวิชาชีพอาวุโส</option>
+              <option value="N2">N2 — พยาบาลวิชาชีพปฏิบัติการ</option>
+              <option value="N1">N1 — พยาบาลวิชาชีพใหม่</option>
+              <option value="PN2">PN2 — ผู้ช่วยพยาบาลอาวุโส</option>
+              <option value="PN1">PN1 — ผู้ช่วยพยาบาลปฏิบัติการ</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-row">
+            <label>คำนำหน้า</label>
+            <input type="text" id="st-prefix" value="พว." required />
+          </div>
+          <div class="form-row">
+            <label>ชื่อจริง <span class="req-star">*</span></label>
+            <input type="text" id="st-fname" required />
+          </div>
+          <div class="form-row">
+            <label>นามสกุล <span class="req-star">*</span></label>
+            <input type="text" id="st-lname" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label>รหัสพนักงาน</label>
+          <input type="text" id="st-empcode" placeholder="เช่น EMP-68901" />
+        </div>
+
+        <div id="rn-license-group" class="form-grid-2">
+          <div class="form-row">
+            <label>เลขใบประกอบวิชาชีพสภาการพยาบาล (บังคับสำหรับ RN) <span class="req-star">*</span></label>
+            <input type="text" id="st-license" placeholder="เช่น พย.1205541" />
+          </div>
+          <div class="form-row">
+            <label>วันหมดอายุใบประกอบวิชาชีพ</label>
+            <input type="date" id="st-license-exp" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label>เบอร์โทรศัพท์ติดต่อ</label>
+          <input type="text" id="st-phone" placeholder="08x-xxx-xxxx" />
+        </div>
+
+        <div class="form-row checkbox-inline"
+          style="min-height:36px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; padding:6px 10px;">
+          <input type="checkbox" id="st-float" />
+          <label for="st-float" style="margin:0; cursor:pointer;">หมุนเวียนช่วยงานข้ามแผนกได้ (Float Pool)</label>
+        </div>
+
+        <div class="form-row">
+          <label>ทักษะเฉพาะทาง (คลิกเลือกได้หลายทักษะ • กรองรายการตาม RN / PN)</label>
+          <input type="hidden" id="st-skills" />
+          <div class="skills-ms-wrap" id="st-skills-multiselect">
+            <div class="skills-ms-control" id="st-skills-control" tabindex="0">
+              <div class="skills-ms-chips" id="st-skills-chips"></div>
+              <div class="skills-ms-caret-area">
+                <span class="skills-ms-count" id="st-skills-count" style="display:none;">0</span>
+                <span class="skills-ms-chevron">▾</span>
+              </div>
+            </div>
+            <div class="skills-ms-dropdown" id="st-skills-dropdown" style="display:none;">
+              <div class="skills-ms-search-bar">
+                <input type="text" id="st-skills-search"
+                  placeholder="🔍 ค้นหาทักษะ หรือพิมพ์ชื่อทักษะใหม่แล้วกด Enter / + เพิ่ม..." autocomplete="off" />
+                <button type="button" class="skills-ms-clear-btn" id="st-skills-clear-all"
+                  style="display:none;">ล้างทั้งหมด</button>
+              </div>
+              <div class="skills-ms-role-hint" id="st-skills-role-hint"></div>
+              <div class="skills-ms-options" id="st-skills-options"></div>
+              <div class="skills-ms-footer">
+                <span>💡 ติ๊ก Checkbox เลือกได้หลายทักษะ หรือพิมพ์ทักษะใหม่เพื่อเพิ่มเข้าระบบ</span>
+                <button type="button" class="btn btn-primary btn-sm" id="st-skills-done-btn"
+                  style="padding:3px 12px; font-size:11.5px;">เสร็จสิ้น</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-success btn-float-green">บันทึกข้อมูลบุคลากร</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: INSPECT / EDIT ROSTER CELL ==================== -->
+  <div class="modal-backdrop" id="modal-cell" style="display:none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-cell-title">รายละเอียดช่องตารางเวร</h3>
+        <button type="button" class="modal-close" data-close="modal-cell">&times;</button>
+      </div>
+      <form id="form-cell-modal" class="modal-body form-stack">
+        <input type="hidden" id="cell-staff-id" />
+        <input type="hidden" id="cell-work-date" />
+        <div class="form-row">
+          <label>รหัสกะ / วันหยุด</label>
+          <select id="cell-shift-code">
+            <option value="D">เวร D — กลางวัน (07:00 - 19:00)</option>
+            <option value="N">เวร N — กลางคืน (19:00 - 07:00)</option>
+            <option value="OFF">⚪ OFF — วันหยุดพักเวร</option>
+            <option value="VAC">🏖️ VAC — ลาพักร้อน</option>
+            <option value="SICK">🤒 SICK — ลาป่วย</option>
+            <option value="TRN">📚 TRN — อบรม/ประชุม</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>บทบาทหน้าที่ในกะ</label>
+          <select id="cell-duty-role">
+            <option value="IN_CHARGE">⭐ IN_CHARGE — หัวหน้าเวร (เฉพาะ RN)</option>
+            <option value="TEAM_LEAD">👩‍⚕️ TEAM_LEAD — หัวหน้าทีมดูแลผู้ป่วย</option>
+            <option value="BEDSIDE">🛏️ BEDSIDE — ดูแลผู้ป่วยข้างเตียง</option>
+            <option value="TRIAGE">🩺 TRIAGE — คัดกรองและประเมินแรกรับ</option>
+            <option value="ROOM_ASSIST">🚪 ROOM_ASSIST — ประจำหน้าห้องตรวจแพทย์</option>
+            <option value="FLOAT">🔄 FLOAT — พยาบาลเสริมข้ามแผนก</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>มอบหมายโซนเตียง / ห้องตรวจ</label>
+          <input type="text" id="cell-zone" list="unit-zones-datalist"
+            placeholder="เช่น Team A (เตียง 01-08) หรือ ห้องตรวจ 1" />
+          <datalist id="unit-zones-datalist"></datalist>
+        </div>
+        <div class="form-row checkbox-inline">
+          <input type="checkbox" id="cell-is-ot" />
+          <label for="cell-is-ot">⚡ เป็นเวรล่วงเวลา (Overtime - OT)</label>
+        </div>
+        <div class="form-row">
+          <label>หมายเหตุ</label>
+          <input type="text" id="cell-note" placeholder="ระบุหมายเหตุเพิ่มเติม (ถ้ามี)" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modal-cell">ปิด</button>
+          <button type="submit" class="btn btn-primary">บันทึกช่องเวร</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: ADD NEW UNIT ==================== -->
+  <div class="modal-backdrop" id="modal-unit" style="display:none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>เพิ่มหอผู้ป่วย / แผนกใหม่</h3>
+        <button type="button" class="modal-close" data-close="modal-unit">&times;</button>
+      </div>
+      <form id="form-unit-modal" class="modal-body form-stack">
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>รหัสแผนก <span class="req-star">*</span></label>
+            <input type="text" id="new-unit-code" placeholder="เช่น WARD-SURG" required />
+          </div>
+          <div class="form-row">
+            <label>ประเภทหน่วยงาน <span class="req-star">*</span></label>
+            <select id="new-unit-type">
+              <option value="WARD">หอผู้ป่วยใน (IPD Ward)</option>
+              <option value="ICU">หอผู้ป่วยวิกฤต (ICU)</option>
+              <option value="ER">ห้องฉุกเฉิน (ER)</option>
+              <option value="OPD">แผนกผู้ป่วยนอก (OPD)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>ชื่อหอผู้ป่วย / แผนก <span class="req-star">*</span></label>
+          <input type="text" id="new-unit-name" placeholder="เช่น หอผู้ป่วยศัลยกรรมชาย" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label><svg class="shift-svg-icon day" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                aria-hidden="true">
+                <circle cx="12" cy="12" r="5" fill="#f59e0b" />
+                <g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round">
+                  <line x1="12" y1="2" x2="12" y2="4.5" />
+                  <line x1="12" y1="19.5" x2="12" y2="22" />
+                  <line x1="4.93" y1="4.93" x2="6.7" y2="6.7" />
+                  <line x1="17.3" y1="17.3" x2="19.07" y2="19.07" />
+                  <line x1="2" y1="12" x2="4.5" y2="12" />
+                  <line x1="19.5" y1="12" x2="22" y2="12" />
+                  <line x1="4.93" y1="19.07" x2="6.7" y2="17.3" />
+                  <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
+                </g>
+              </svg>เวร D: RN (Min–Max) / PN</label>
+            <div style="display:flex; gap:6px;">
+              <input type="number" min="1" id="new-min-rn-d" value="7" title="RN Day ขั้นต่ำ (Min)" required />
+              <input type="number" min="1" id="new-max-rn-d" value="8" title="RN Day สูงสุด (Max)" required />
+              <input type="number" min="0" id="new-min-pn-d" value="4" title="PN Day" required />
+            </div>
+          </div>
+          <div class="form-row">
+            <label><svg class="shift-svg-icon night" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                aria-hidden="true">
+                <path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5" />
+                <path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z"
+                  fill="#f59e0b" />
+                <circle cx="20.5" cy="9.5" r="1" fill="#6366f1" />
+              </svg>เวร N: RN / PN</label>
+            <div style="display:flex; gap:6px;">
+              <input type="number" min="1" id="new-min-rn-n" value="6" title="RN Night" required />
+              <input type="number" min="0" id="new-min-pn-n" value="4" title="PN Night" required />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">สร้างแผนก</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: DAILY SHIFT & OFF QUOTA OVERRIDE ==================== -->
+  <div class="modal-backdrop" id="modal-daily-quota" style="display:none;">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="modal-header">
+        <h3 id="modal-daily-quota-title">⚙️ ปรับโควตารวมต่อกะ &amp; โควตาหยุดเฉพาะวัน</h3>
+        <button type="button" class="modal-close" data-close="modal-daily-quota">&times;</button>
+      </div>
+      <div class="modal-body form-stack" id="modal-daily-quota-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 5: THAI PUBLIC HOLIDAYS & ONLINE SYNC ==================== -->
+  <div class="modal-backdrop" id="modal-holidays" style="display:none;">
+    <div class="modal-box" style="max-width:680px;">
+      <div class="modal-header">
+        <h3>🇹🇭 ปฏิทินวันหยุดราชการ/นักขัตฤกษ์ไทย &amp; วันหยุดพิเศษ</h3>
+        <button type="button" class="modal-close" data-close="modal-holidays">&times;</button>
+      </div>
+      <div class="modal-body form-stack">
+        <div
+          style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 14px;">
+          <div style="font-size:12.5px; color:#92400e;">
+            <strong>💰 กติกาค่าเวรวันหยุดนักขัตฤกษ์:</strong> ผู้ขึ้นเวร <strong>D</strong> หรือ <strong>N</strong>
+            ตรงกับวันหยุดด้านล่าง จะถูกดึงไปคำนวณด้วย <strong>เรตค่าเวรพิเศษ/OT อัตโนมัติ</strong> (โดยคงโควตากะปกติ RN
+            7–8/6, PN 4/4)
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-sync-thai-holidays">🔄
+            ซิงก์วันหยุดไทยล่าสุด</button>
+        </div>
+
+        <form id="form-add-holiday"
+          style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
+          <div style="font-weight:700; font-size:13px; margin-bottom:8px; color:#0f172a;">+ เพิ่ม /
+            แก้ไขวันหยุดพิเศษเพิ่มเติม (เช่น มติ ครม. หรือวันหยุดโรงพยาบาล)</div>
+          <div class="form-grid-3" style="align-items:end;">
+            <div class="form-row">
+              <label>วันที่วันหยุด <span class="req-star">*</span></label>
+              <input type="date" id="hol-input-date" data-clearable="false" required />
+            </div>
+            <div class="form-row">
+              <label>ประเภทวันหยุด</label>
+              <select id="hol-input-type">
+                <option value="SPECIAL">วันหยุดพิเศษ (มติ ครม./รพ.)</option>
+                <option value="PUBLIC">วันหยุดราชการ/นักขัตฤกษ์</option>
+                <option value="SUBSTITUTE">วันหยุดชดเชย</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>ชื่อวันหยุด <span class="req-star">*</span></label>
+              <input type="text" id="hol-input-name" placeholder="เช่น วันหยุดพิเศษประจำปี" required />
+            </div>
+          </div>
+          <div style="margin-top:8px; display:flex; justify-content:flex-end;">
+            <button type="submit" class="btn btn-success btn-sm">💾 บันทึกวันหยุด</button>
+          </div>
+        </form>
+
+        <div class="table-responsive"
+          style="max-height:300px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>วันที่</th>
+                <th>ชื่อวันหยุดราชการ / นักขัตฤกษ์</th>
+                <th>ประเภท</th>
+                <th>แหล่งข้อมูล</th>
+                <th class="text-center">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="holidays-modal-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modal-holidays">ปิดหน้าต่าง</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 6: CONFIRM CLEAR ROSTER WITH PASSWORD ==================== -->
+  <div class="modal-backdrop" id="modal-clear-roster" style="display:none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>⚠️ ยืนยันการล้างตารางเวรประจำเดือน</h3>
+        <button type="button" class="modal-close" data-close="modal-clear-roster">&times;</button>
+      </div>
+      <form id="form-clear-roster" class="modal-body form-stack">
+        <div class="clear-warn-box">
+          <strong>คำเตือน:</strong> ระบบจะลบข้อมูลการจัดเวร D / N / วันหยุดทั้งหมดในตารางของ
+          <div id="clear-roster-target-info" style="margin-top:4px; font-weight:700; color:#991b1b;">-</div>
+        </div>
+
+        <div class="form-row">
+          <label for="clear-roster-password">กรุณาใส่รหัสผ่านเพื่อยืนยันก่อนล้างตาราง <span
+              class="req-star">*</span></label>
+          <div class="password-input-wrap">
+            <input type="password" id="clear-roster-password" autocomplete="current-password"
+              placeholder="กรอกรหัสผ่านยืนยัน..." required />
+            <button type="button" class="pwd-toggle-btn" id="btn-toggle-clear-pwd"
+              title="แสดง / ซ่อนรหัสผ่าน">👁️</button>
+          </div>
+          <small style="font-size:11.5px; color:#64748b;">ใช้รหัสผ่าน/PIN ของบัญชีที่ล็อกอินอยู่, รหัสผ่านยืนยันกลาง
+            หรือ PIN หัวหน้าแผนก</small>
+        </div>
+
+        <div id="clear-roster-error" class="clear-error-msg" style="display:none;"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modal-clear-roster">ยกเลิก</button>
+          <button type="submit" class="btn btn-danger" id="btn-confirm-clear-roster">🗑️ ตกลง ล้างตาราง</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 7: ADMIN ACCOUNTS & SYSTEM SETTINGS ==================== -->
+  <div class="modal-backdrop" id="modal-admin-accounts" style="display:none;">
+    <div class="modal-box modal-lg admin-accounts-modal-box">
+      <div class="modal-header">
+        <h3>จัดการบัญชีผู้ใช้งาน (RBAC/ABAC) และการตั้งค่าระบบ</h3>
+        <button type="button" class="modal-close" data-close="modal-admin-accounts">&times;</button>
+      </div>
+      <div class="modal-body form-stack">
+        <section class="admin-section-dashed">
+          <div class="section-header-underline">
+            <h3>ตั้งค่าระบบกลาง</h3>
+          </div>
+          <div class="admin-section-body">
+            <form id="form-system-settings" class="form-stack">
+              <div class="form-grid-3-equal" style="align-items:end;">
+                <div class="form-row">
+                  <label for="set-hospital-name">ชื่อหน่วยงาน / โรงพยาบาล</label>
+                  <input type="text" id="set-hospital-name" required />
+                </div>
+                <div class="form-row">
+                  <label for="set-max-months">จองล่วงหน้าสูงสุด (เดือน)</label>
+                  <input type="number" id="set-max-months" min="1" max="12" value="2" />
+                </div>
+                <div class="form-row">
+                  <label for="set-master-pin">รหัสผ่านกลางล้างตาราง (เว้นว่างถ้าไม่เปลี่ยน)</label>
+                  <input type="password" id="set-master-pin" placeholder="กรอกรหัสใหม่..."
+                    autocomplete="new-password" />
+                </div>
+              </div>
+              <div style="display:flex; justify-content:flex-end;">
+                <button type="submit" class="btn btn-success btn-sm btn-float-green">บันทึกตั้งค่าระบบกลาง</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section class="admin-section-dashed">
+          <div class="section-header-underline">
+            <h3 id="ua-form-title">เพิ่ม / อัปเดตบัญชีผู้ใช้งาน</h3>
+          </div>
+          <div class="admin-section-body">
+            <form id="form-admin-user-create" class="form-stack">
+              <input type="hidden" id="ua-auth-id" />
+              <div class="form-grid-4" style="align-items:end;">
+                <div class="form-row">
+                  <label for="ua-display-name">ชื่อ-นามสกุล <span class="req-star">*</span></label>
+                  <input type="text" id="ua-display-name" placeholder="เช่น พว.สุชาดา รักดี" required />
+                </div>
+                <div class="form-row">
+                  <label for="ua-username">Username <span class="req-star">*</span></label>
+                  <input type="text" id="ua-username" minlength="3" placeholder="เช่น head_icu" required />
+                </div>
+                <div class="form-row">
+                  <label for="ua-password" id="ua-password-label">รหัสผ่าน <span class="req-star">*</span></label>
+                  <input type="password" id="ua-password" minlength="4" placeholder="อย่างน้อย 4 ตัว" required />
+                </div>
+                <div class="form-row">
+                  <label for="ua-role">บทบาทสิทธิ์ (Role)</label>
+                  <select id="ua-role">
+                    <option value="ADMIN">ADMIN (ทุกแผนก)</option>
+                    <option value="HEAD_NURSE">HEAD_NURSE (หัวหน้าแผนก)</option>
+                    <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                    <option value="RN">RN (Registered Nurse — พยาบาลวิชาชีพ)</option>
+                    <option value="PN">PN (Practical Nurse — ผู้ช่วยพยาบาล)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-grid-2" style="align-items:end;">
+                <div class="form-row">
+                  <label for="ua-pin">รหัส PIN (สำหรับ /nurse หรือ /admin)</label>
+                  <input type="password" inputmode="numeric" maxlength="10" id="ua-pin"
+                    placeholder="เช่น 1234 (ไม่บังคับ)" autocomplete="new-password" />
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                  <button type="button" class="btn btn-danger btn-sm btn-float-red" id="btn-ua-cancel-edit"
+                    style="display:none;">ยกเลิกแก้ไข</button>
+                  <button type="submit" class="btn btn-success btn-sm btn-float-green"
+                    id="btn-ua-submit">บันทึกบัญชีผู้ใช้</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section class="admin-section-flat">
+          <div class="section-header-underline">
+            <h3>รายชื่อบัญชีผู้ใช้งานทั้งหมดในระบบ</h3>
+          </div>
+          <div class="admin-section-body p-0">
+            <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ชื่อ-นามสกุล</th>
+                    <th>Username</th>
+                    <th>สิทธิ์ (Role)</th>
+                    <th>เข้าสู่ระบบล่าสุด</th>
+                    <th class="text-center">สถานะ</th>
+                    <th class="text-center">แก้ไข</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-users-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 8: ASSIGN NURSES FROM CENTRAL POOL TO WARD ==================== -->
+  <div class="modal-backdrop" id="modal-assign-unit-staff" style="display:none;">
+    <div class="modal-box modal-lg" style="max-width:720px;">
+      <div class="modal-header">
+        <h3 id="assign-unit-modal-title">เลือกพยาบาล RN / PN เข้า Ward</h3>
+        <button type="button" class="modal-close" data-close="modal-assign-unit-staff">&times;</button>
+      </div>
+      <form id="form-assign-unit-staff" class="modal-body form-stack">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+          <input type="search" id="assign-staff-search" placeholder="ค้นหาชื่อ-นามสกุล, รหัส, RN หรือ PN..."
+            style="flex:1; min-width:220px; height:36px; padding:0 12px; border:1px solid var(--border); border-radius:8px; font-size:13px;" />
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span id="assign-selected-count" style="font-size:12.5px; font-weight:700; color:#0369a1; margin-right:4px;">เลือกแล้ว 0 คน</span>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-assign-select-all">เลือกทั้งหมด</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-assign-clear-all">ล้างที่เลือก</button>
+          </div>
+        </div>
+        <div id="assign-staff-list" class="assign-staff-checklist"></div>
+        <div class="modal-footer" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-danger btn-sm btn-float-red" data-close="modal-assign-unit-staff">ยกเลิก</button>
+          <button type="submit" class="btn btn-success btn-float-green">บันทึกรายชื่อเข้า Ward นี้</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast-container" class="toast-container no-print"></div>
+
+  <script src="/js/ShadcnDatePicker.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+
+</html>

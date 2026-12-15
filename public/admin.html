@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef2f9" />
+  <title>อนุมัติเวรพยาบาล (Mobile Admin) — Smart Nurse Roster</title>
+  <link rel="stylesheet" href="/css/admin-portal.css" />
+</head>
+<body>
+  <!-- ==================== VIEW 1: ADMIN / HEAD NURSE LOGIN ==================== -->
+  <div id="admin-login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-squircle">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 id="admin-login-hospital">ศูนย์การแพทย์กาญจนาภิเษก</h1>
+          <p>ระบบอนุมัติการจองกะ ขอหยุด และแลกเวรสำหรับหัวหน้าพยาบาล (Mobile)</p>
+        </div>
+      </div>
+
+      <div class="shift-info-strip">
+        <span class="shift-pill day">เวร D: 07:00 – 19:00</span>
+        <span class="shift-pill night">เวร N: 19:00 – 07:00</span>
+      </div>
+
+      <form id="form-admin-login" class="login-form">
+        <div class="ap-field">
+          <label for="admin-login-unit">1. เลือกหอผู้ป่วย / แผนกที่ดูแล</label>
+          <select id="admin-login-unit" required></select>
+        </div>
+
+        <div class="ap-field">
+          <label for="admin-login-staff">2. บัญชีหัวหน้าหอผู้ป่วย / ผู้ดูแลระบบ</label>
+          <select id="admin-login-staff" required></select>
+        </div>
+
+        <div class="ap-field">
+          <div class="pin-label-row">
+            <label for="admin-login-pin">3. รหัส PIN ยืนยันตัวตน (4 หลัก)</label>
+            <button type="button" class="link-btn" id="btn-fill-admin-pin">เติม PIN ทดลอง</button>
+          </div>
+          <input type="password" inputmode="numeric" maxlength="10" id="admin-login-pin" placeholder="•••• (PIN หัวหน้าแผนก หรือ 1234)" required />
+          <small id="admin-pin-hint" class="field-hint"></small>
+        </div>
+
+        <button type="submit" class="ap-btn ap-btn-green ap-btn-lg" id="btn-admin-login-submit">
+          เข้าสู่หน้าอนุมัติคำขอ
+        </button>
+      </form>
+
+      <div class="login-footer-links">
+        <a href="/" class="link-muted">หน้าจัดการตารางรวม (Desktop)</a>
+        <span class="dot-sep">•</span>
+        <a href="/nurse" class="link-muted">หน้าจองกะพยาบาล (/nurse)</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== VIEW 2: MOBILE ADMIN APPROVAL WORKSPACE ==================== -->
+  <div id="admin-app" class="admin-app" style="display:none;">
+    <header class="admin-header">
+      <div class="admin-header-inner">
+        <div class="admin-identity">
+          <div class="admin-avatar">HN</div>
+          <div class="admin-identity-text">
+            <div class="admin-name-row">
+              <strong id="admin-reviewer-name">หัวหน้าพยาบาล</strong>
+              <span class="admin-role-tag" id="admin-reviewer-role">HEAD</span>
+            </div>
+            <div class="admin-sub-line" id="admin-unit-subtitle">-</div>
+          </div>
+        </div>
+
+        <div class="admin-header-actions">
+          <button type="button" class="ap-btn ap-btn-ghost" id="admin-btn-refresh" title="อัปเดตข้อมูลล่าสุด">รีเฟรช</button>
+          <button type="button" class="ap-btn ap-btn-ghost" id="btn-admin-logout" title="สลับผู้ใช้ / ออกจากระบบ">ออก</button>
+          <a href="/" class="ap-btn ap-btn-ghost hide-sm" title="กลับหน้าตารางรวม">ตารางรวม</a>
+        </div>
+      </div>
+
+      <div class="admin-unit-bar">
+        <label for="admin-unit-select" class="sr-only">เลือกแผนก</label>
+        <select id="admin-unit-select" class="unit-select-pill"></select>
+        <div class="month-nav-pill">
+          <button type="button" class="month-nav-btn" id="admin-prev-month" aria-label="เดือนก่อนหน้า">◀</button>
+          <span class="month-nav-label" id="admin-month-label">-</span>
+          <button type="button" class="month-nav-btn" id="admin-next-month" aria-label="เดือนถัดไป">▶</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-main">
+      <!-- Desktop Top Segmented Tabs -->
+      <nav class="desktop-seg-tabs" aria-label="เมนูหัวหน้าพยาบาล">
+        <button type="button" class="seg-tab-btn active" data-admin-tab="pending">
+          รออนุมัติ
+          <span class="seg-badge" id="admin-badge-desktop" style="display:none;">0</span>
+        </button>
+        <button type="button" class="seg-tab-btn" data-admin-tab="history">ประวัติคำขอทั้งหมด</button>
+        <button type="button" class="seg-tab-btn" data-admin-tab="daily">สถานะกะรายวัน &amp; ประกาศ</button>
+      </nav>
+
+      <!-- Compact Mobile KPI Strip -->
+      <section class="admin-kpi-grid" aria-label="สรุปสถานะคำขอ">
+        <div class="mini-kpi-card kpi-warn-accent">
+          <span class="mini-kpi-label">รออนุมัติ</span>
+          <strong class="mini-kpi-val" id="kpi-pending-val">0</strong>
+        </div>
+        <div class="mini-kpi-card kpi-ok-accent">
+          <span class="mini-kpi-label">อนุมัติแล้ว</span>
+          <strong class="mini-kpi-val" id="kpi-approved-val">0</strong>
+        </div>
+        <div class="mini-kpi-card">
+          <span class="mini-kpi-label">ปฏิเสธ/ยกเลิก</span>
+          <strong class="mini-kpi-val" id="kpi-closed-val">0</strong>
+        </div>
+        <div class="mini-kpi-card" id="kpi-safety-card">
+          <span class="mini-kpi-label">จุดวิกฤตเดือนนี้</span>
+          <strong class="mini-kpi-val" id="kpi-safety-val">0</strong>
+        </div>
+      </section>
+
+      <!-- Search + Type Filters (Shown on Pending & History) -->
+      <section class="filter-bar-card" id="admin-filter-section">
+        <div class="search-row">
+          <input type="search" id="admin-search-input" placeholder="ค้นหาชื่อพยาบาล วันที่ หรือเลขที่คำขอ (SWP-...)..." autocomplete="off" />
+        </div>
+        <div class="type-filter-row" id="admin-type-filters">
+          <button type="button" class="filter-pill active" data-type-filter="ALL">ทุกประเภท</button>
+          <button type="button" class="filter-pill" data-type-filter="SHIFT_BOOKING">จองเวร D/N</button>
+          <button type="button" class="filter-pill" data-type-filter="PRE_OFF_REQUEST">ขอหยุด/ลา</button>
+          <button type="button" class="filter-pill" data-type-filter="SWAP">ขอแลกเวร</button>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 1: PENDING APPROVAL QUEUE ==================== -->
+      <section id="admin-panel-pending" class="admin-panel active">
+        <div class="batch-bar" id="admin-batch-bar" style="display:none;">
+          <div class="batch-bar-text">
+            <strong id="batch-safe-count">0 รายการ</strong> พร้อมอนุมัติผ่านเกณฑ์ความปลอดภัย
+          </div>
+          <button type="button" class="ap-btn ap-btn-green ap-btn-sm" id="btn-batch-approve">
+            อนุมัติที่ผ่านเกณฑ์ทั้งหมด
+          </button>
+        </div>
+        <div id="admin-pending-list" class="requests-stack"></div>
+      </section>
+
+      <!-- ==================== TAB 2: HISTORY LIST ==================== -->
+      <section id="admin-panel-history" class="admin-panel">
+        <div class="history-status-pills" id="admin-history-status-filters">
+          <button type="button" class="filter-pill active" data-status-filter="ALL">ทั้งหมด</button>
+          <button type="button" class="filter-pill" data-status-filter="APPROVED">อนุมัติแล้ว</button>
+          <button type="button" class="filter-pill" data-status-filter="REJECTED">ปฏิเสธ</button>
+          <button type="button" class="filter-pill" data-status-filter="CANCELLED">ยกเลิก</button>
+        </div>
+        <div id="admin-history-list" class="requests-stack"></div>
+      </section>
+
+      <!-- ==================== TAB 3: DAILY COVERAGE & PUBLISH ==================== -->
+      <section id="admin-panel-daily" class="admin-panel">
+        <div class="publish-banner-card">
+          <div>
+            <h2 id="daily-banner-title">ความพร้อมตารางเวรประจำเดือน</h2>
+            <p id="daily-banner-sub">-</p>
+          </div>
+          <button type="button" class="ap-btn ap-btn-green" id="btn-admin-publish-month">
+            อนุมัติประกาศตารางเวร
+          </button>
+        </div>
+        <div id="admin-daily-list" class="daily-stack"></div>
+      </section>
+    </main>
+
+    <!-- Fixed Mobile Bottom Navigation Bar -->
+    <nav class="mobile-bottom-nav" aria-label="เมนูหลักมือถือหัวหน้าพยาบาล">
+      <button type="button" class="mnav-btn active" data-admin-tab="pending">
+        <span class="mnav-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+        </span>
+        <span class="mnav-label">รออนุมัติ</span>
+        <span class="mnav-badge" id="admin-nav-badge-pending" style="display:none;">0</span>
+      </button>
+      <button type="button" class="mnav-btn" data-admin-tab="history">
+        <span class="mnav-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+        </span>
+        <span class="mnav-label">ประวัติ</span>
+      </button>
+      <button type="button" class="mnav-btn" data-admin-tab="daily">
+        <span class="mnav-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+          </svg>
+        </span>
+        <span class="mnav-label">สถานะกะ</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Reject Reason Bottom Sheet / Modal -->
+  <div id="modal-admin-reject" class="sheet-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="reject-modal-title">
+    <div class="reject-sheet">
+      <div class="sheet-drag-bar"></div>
+      <div class="reject-sheet-head">
+        <h3 id="reject-modal-title">ปฏิเสธคำขอ</h3>
+        <button type="button" class="sheet-close-btn" id="btn-close-reject-modal" aria-label="ปิด">&times;</button>
+      </div>
+      <div class="reject-sheet-summary" id="reject-target-summary">-</div>
+
+      <div class="preset-reasons" id="reject-preset-list">
+        <button type="button" class="preset-chip" data-reason="โควตาบุคลากรในกะเต็มแล้ว">โควตาในกะเต็มแล้ว</button>
+        <button type="button" class="preset-chip" data-reason="ไม่ผ่านเกณฑ์ความปลอดภัย (NXD / เกิน 3 วันติด)">ขัดกฎความปลอดภัยเวร</button>
+        <button type="button" class="preset-chip" data-reason="วันหยุดในช่วงเวลาดังกล่าวเต็มโควตา">วันหยุดช่วงนี้เต็ม</button>
+        <button type="button" class="preset-chip" data-reason="ขอปรับแผนการขึ้นเวรใหม่ในรอบถัดไป">ขอปรับแผนขึ้นเวรใหม่</button>
+      </div>
+
+      <div class="ap-field">
+        <label for="reject-note-input">เหตุผลเพิ่มเติม (ถ้ามี)</label>
+        <textarea id="reject-note-input" rows="3" placeholder="ระบุหมายเหตุแจ้งพยาบาล..."></textarea>
+      </div>
+
+      <div class="reject-sheet-actions">
+        <button type="button" class="ap-btn ap-btn-ghost" id="btn-cancel-reject">ยกเลิก</button>
+        <button type="button" class="ap-btn ap-btn-red" id="btn-confirm-reject">ยืนยันปฏิเสธคำขอ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="ap-toast-container" class="ap-toast-container"></div>
+
+  <script src="/js/admin-portal.js"></script>
+</body>
+</html>

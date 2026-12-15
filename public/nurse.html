@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef2f9" />
+  <title>ระบบจองเวรพยาบาลด้วยตนเอง — Smart Nurse Roster (Mobile &amp; Desktop)</title>
+  <link rel="stylesheet" href="/css/nurse-portal.css" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css" />
+</head>
+<body>
+  <!-- ==================== VIEW 1: LOGIN / IDENTITY VERIFICATION ==================== -->
+  <div id="login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-squircle">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="17" rx="4" fill="rgba(255,255,255,0.3)"></rect>
+            <path d="M8 2v4M16 2v4M3 10h18M9 15h6M12 12v6"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 id="login-hospital-title">ศูนย์การแพทย์กาญจนาภิเษก</h1>
+          <p>ระบบจองกะและตรวจสอบตารางเวรพยาบาลด้วยตนเอง (RN &amp; PN)</p>
+        </div>
+      </div>
+
+      <div class="shift-info-strip">
+        <span class="shift-pill day"><svg class="shift-svg-icon day" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>เวร D: 07:00 – 19:00</span>
+        <span class="shift-pill night"><svg class="shift-svg-icon night" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>เวร N: 19:00 – 07:00</span>
+      </div>
+
+      <form id="form-nurse-login" class="login-form">
+        <div class="np-field">
+          <label for="login-unit">1. เลือกหอผู้ป่วย / แผนก</label>
+          <select id="login-unit" required></select>
+        </div>
+
+        <div class="np-field">
+          <label for="login-staff-search">2. ค้นหาหรือเลือกชื่อของท่าน (RN / PN)</label>
+          <input type="text" id="login-staff-search" placeholder="🔍 พิมพ์ชื่อ นามสกุล หรือรหัสพนักงาน..." autocomplete="off" />
+          <select id="login-staff" required></select>
+        </div>
+
+        <div class="np-field">
+          <div class="pin-label-row">
+            <label for="login-pin">3. ยืนยันตัวตนด้วยเลข 4 ตัวท้ายเบอร์โทรศัพท์</label>
+            <button type="button" class="link-btn" id="btn-fill-demo-pin" title="เติมรหัส 4 ตัวท้ายสำหรับทดลองเข้าใช้งาน">เติม PIN ทดลอง</button>
+          </div>
+          <input type="password" inputmode="numeric" maxlength="4" id="login-pin" placeholder="•••• (4 หลัก)" required />
+          <small id="login-pin-hint" class="field-hint"></small>
+        </div>
+
+        <button type="submit" class="np-btn np-btn-primary np-btn-lg" id="btn-login-submit">
+          เข้าสู่หน้าจองกะของฉัน →
+        </button>
+      </form>
+
+      <div class="login-footer-links">
+        <a href="/" class="link-muted">🖥️ กลับหน้าจัดการรวม (สำหรับหัวหน้าหอผู้ป่วย)</a>
+        <div style="margin-top:6px;">
+          <a href="/admin" class="link-muted">หน้าอนุมัติเวรสำหรับหัวหน้าพยาบาล (Mobile Admin)</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== VIEW 2: NURSE SELF-SERVICE WORKSPACE ==================== -->
+  <div id="portal-app" class="portal-app" style="display:none;">
+    <!-- Top Header Bar -->
+    <header class="portal-header">
+      <div class="portal-header-inner">
+        <div class="nurse-identity">
+          <div class="nurse-avatar" id="np-avatar">👩‍⚕️</div>
+          <div class="nurse-identity-text">
+            <div class="nurse-name-row">
+              <strong id="np-full-name">-</strong>
+              <span class="role-badge rn" id="np-role-badge">RN</span>
+              <span class="ladder-badge" id="np-ladder-badge">N2</span>
+            </div>
+            <div class="nurse-unit-line" id="np-unit-line">-</div>
+          </div>
+        </div>
+
+        <div class="portal-header-actions">
+          <div class="month-nav-pill">
+            <button type="button" class="month-nav-btn" id="np-prev-month" aria-label="เดือนก่อนหน้า">◀</button>
+            <span class="month-nav-label" id="np-month-label">-</span>
+            <button type="button" class="month-nav-btn" id="np-next-month" aria-label="เดือนถัดไป">▶</button>
+          </div>
+          <button type="button" class="np-btn np-btn-ghost" id="btn-switch-nurse" title="สลับผู้ใช้งาน / ออกจากระบบ">
+            🔄 <span class="hide-sm">สลับผู้ใช้</span>
+          </button>
+          <a href="/" class="np-btn np-btn-ghost hide-sm" title="หน้าหัวหน้าหอผู้ป่วย">🖥️ หัวหน้าเวร</a>
+        </div>
+      </div>
+
+      <!-- Horizon & Advance Booking Notice -->
+      <div class="portal-horizon-bar" id="np-horizon-bar"></div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="portal-main">
+      <!-- Desktop Top Segmented Tabs -->
+      <nav class="desktop-seg-tabs" aria-label="เมนูหลักพยาบาล">
+        <button type="button" class="seg-tab-btn active" data-np-tab="calendar">📅 ปฏิทิน &amp; จองกะ</button>
+        <button type="button" class="seg-tab-btn" data-np-tab="requests">
+          📋 คำขอของฉัน
+          <span class="seg-badge" id="np-pending-badge-desktop" style="display:none;">0</span>
+        </button>
+        <button type="button" class="seg-tab-btn" data-np-tab="summary">💰 สรุปเวร &amp; รายได้ของฉัน</button>
+      </nav>
+
+      <!-- Mini KPI Strip (Visible on Calendar & All screens) -->
+      <section class="mini-kpi-grid" id="np-kpi-grid">
+        <div class="mini-kpi-card">
+          <span class="mini-kpi-label"><svg class="shift-svg-icon day" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>เวร D / <svg class="shift-svg-icon night" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>เวร N</span>
+          <strong class="mini-kpi-val" id="kpi-dn-val">0 / 0</strong>
+          <small class="mini-kpi-sub" id="kpi-hours-sub">รวม 0 ชม.</small>
+        </div>
+        <div class="mini-kpi-card">
+          <span class="mini-kpi-label">🏖️ วันหยุดใช้ไป / โควตา</span>
+          <strong class="mini-kpi-val" id="kpi-off-val">0 / 15</strong>
+          <small class="mini-kpi-sub" id="kpi-off-rem">คงเหลือ 15 วัน</small>
+        </div>
+        <div class="mini-kpi-card accent-pay">
+          <span class="mini-kpi-label">💰 ประมาณการค่าเวร</span>
+          <strong class="mini-kpi-val" id="kpi-pay-val">0 ฿</strong>
+          <small class="mini-kpi-sub" id="kpi-hol-sub">เวรวันหยุดไทย 0 กะ</small>
+        </div>
+      </section>
+
+      <!-- ==================== TAB A: CALENDAR + BOOKING PANEL ==================== -->
+      <section id="np-panel-calendar" class="np-panel active">
+        <div class="calendar-workspace-grid">
+          <!-- Left: Interactive Monthly Calendar Card -->
+          <div class="frosted-card calendar-card">
+            <div class="calendar-card-head">
+              <div>
+                <h2 id="np-cal-title">ปฏิทินเวรของฉัน</h2>
+                <p id="np-cal-sub">แตะที่วันที่ต้องการเพื่อดูโควตาว่างและกดจองเวร / ขอหยุด / แลกเวร</p>
+              </div>
+              <button type="button" class="np-btn np-btn-soft" id="np-btn-refresh" title="อัปเดตข้อมูลล่าสุด">↻ รีเฟรช</button>
+            </div>
+
+            <div class="cal-weekdays">
+              <div class="wk-sun">อา</div>
+              <div>จ</div>
+              <div>อ</div>
+              <div>พ</div>
+              <div>พฤ</div>
+              <div>ศ</div>
+              <div class="wk-sat">ส</div>
+            </div>
+
+            <div class="cal-grid" id="np-cal-grid"></div>
+
+            <div class="cal-legend">
+              <span><i class="lg-dot dot-d"></i> เวร D</span>
+              <span><i class="lg-dot dot-n"></i> เวร N</span>
+              <span><i class="lg-dot dot-off"></i> หยุด/ลา</span>
+              <span><i class="lg-dot dot-pend"></i> ⏳ รออนุมัติ</span>
+              <span>🇹🇭 วันหยุดไทย (เรต OT)</span>
+              <span><i class="lg-dot dot-avail"></i> ว่างจองได้</span>
+            </div>
+          </div>
+
+          <!-- Right (Desktop) / Slide-Up Bottom Sheet (Mobile): Date Action Panel -->
+          <div class="sheet-backdrop" id="np-sheet-backdrop"></div>
+          <aside class="frosted-card action-panel" id="np-action-panel" aria-label="รายละเอียดและจองกะวันที่เลือก">
+            <div class="sheet-drag-bar"></div>
+            <div class="action-panel-head">
+              <div>
+                <div class="selected-date-title" id="ap-date-title">กรุณาเลือกวันที่จากปฏิทิน</div>
+                <div class="selected-date-sub" id="ap-date-sub">แตะวันใดก็ได้เพื่อดูโควตาคงเหลือและทำรายการ</div>
+              </div>
+              <button type="button" class="sheet-close-btn" id="ap-close-sheet" aria-label="ปิดหน้าต่าง">&times;</button>
+            </div>
+
+            <div id="ap-body" class="action-panel-body">
+              <div class="empty-placeholder">📅 กรุณาแตะวันที่บนปฏิทินเพื่อเริ่มต้นจองกะหรือขอหยุดครับ</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== TAB B: MY REQUESTS ==================== -->
+      <section id="np-panel-requests" class="np-panel">
+        <div class="frosted-card">
+          <div class="card-head-row">
+            <div>
+              <h2>📋 คำขอจองเวร / ขอหยุด / ขอแลกเวรของฉัน</h2>
+              <p>ติดตามสถานะการอนุมัติจากหัวหน้าหอผู้ป่วย และสามารถกดยกเลิกคำขอที่ยังรออนุมัติได้เอง</p>
+            </div>
+            <div class="filter-pills" id="req-status-filters">
+              <button type="button" class="filter-pill active" data-req-filter="ALL">ทั้งหมด</button>
+              <button type="button" class="filter-pill" data-req-filter="PENDING">⏳ รออนุมัติ</button>
+              <button type="button" class="filter-pill" data-req-filter="APPROVED">✅ อนุมัติแล้ว</button>
+            </div>
+          </div>
+          <div id="np-requests-list" class="requests-list"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB C: MY PERSONAL SUMMARY & PAYROLL ==================== -->
+      <section id="np-panel-summary" class="np-panel">
+        <div class="frosted-card">
+          <div class="card-head-row">
+            <div>
+              <h2>💰 สรุปชั่วโมงทำงาน &amp; ประมาณการค่าตอบแทนส่วนตัว</h2>
+              <p>แสดงเฉพาะข้อมูลของท่านเท่านั้นตามมาตรฐานการคุ้มครองข้อมูลส่วนบุคคล (PDPA)</p>
+            </div>
+          </div>
+          <div id="np-summary-body" class="summary-body"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Fixed Bottom Navigation Bar -->
+    <nav class="mobile-bottom-nav" aria-label="เมนูหลักมือถือ">
+      <button type="button" class="mnav-btn active" data-np-tab="calendar">
+        <span class="mnav-icon">📅</span>
+        <span class="mnav-label">จองกะ</span>
+      </button>
+      <button type="button" class="mnav-btn" data-np-tab="requests">
+        <span class="mnav-icon">📋</span>
+        <span class="mnav-label">คำขอของฉัน</span>
+        <span class="mnav-badge" id="np-pending-badge-mobile" style="display:none;">0</span>
+      </button>
+      <button type="button" class="mnav-btn" data-np-tab="summary">
+        <span class="mnav-icon">💰</span>
+        <span class="mnav-label">สรุป &amp; รายได้</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="np-toast-container" class="np-toast-container"></div>
+
+  <script src="/js/ShadcnDatePicker.js"></script>
+  <script src="/js/nurse-portal.js"></script>
+</body>
+</html>
