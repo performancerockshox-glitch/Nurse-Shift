@@ -6,10 +6,13 @@
   <meta name="theme-color" content="#eef2f9" />
   <title>อนุมัติเวรพยาบาล (Mobile Admin) — Smart Nurse Roster</title>
   <link rel="stylesheet" href="/css/admin-portal.css" />
+  <link rel="stylesheet" href="/css/buttons.css" />
+  <link rel="stylesheet" href="/css/month-stepper.css" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css" />
 </head>
 <body>
-  <!-- ==================== VIEW 1: ADMIN / HEAD NURSE LOGIN ==================== -->
-  <div id="admin-login-screen" class="login-screen">
+  <!-- ==================== VIEW 1: ADMIN / HEAD NURSE LOGIN (Unified via /mobile) ==================== -->
+  <div id="admin-login-screen" class="login-screen" style="display:none;">
     <div class="login-card">
       <div class="login-brand">
         <div class="brand-squircle">
@@ -78,8 +81,8 @@
         </div>
 
         <div class="admin-header-actions">
-          <button type="button" class="ap-btn ap-btn-ghost" id="admin-btn-refresh" title="อัปเดตข้อมูลล่าสุด">รีเฟรช</button>
-          <button type="button" class="ap-btn ap-btn-ghost" id="btn-admin-logout" title="สลับผู้ใช้ / ออกจากระบบ">ออก</button>
+          <a href="/nurse" class="ap-btn ap-btn-ghost" id="admin-btn-switch-nurse" style="display:none;" title="สลับไปหน้าจองกะของฉัน">จองกะของฉัน</a>
+          <button type="button" class="ap-btn ap-btn-logout" id="btn-admin-logout" title="ออกจากระบบ">ออกจากระบบ</button>
           <a href="/" class="ap-btn ap-btn-ghost hide-sm" title="กลับหน้าตารางรวม">ตารางรวม</a>
         </div>
       </div>
@@ -87,10 +90,10 @@
       <div class="admin-unit-bar">
         <label for="admin-unit-select" class="sr-only">เลือกแผนก</label>
         <select id="admin-unit-select" class="unit-select-pill"></select>
-        <div class="month-nav-pill">
-          <button type="button" class="month-nav-btn" id="admin-prev-month" aria-label="เดือนก่อนหน้า">◀</button>
-          <span class="month-nav-label" id="admin-month-label">-</span>
-          <button type="button" class="month-nav-btn" id="admin-next-month" aria-label="เดือนถัดไป">▶</button>
+        <div class="month-stepper">
+          <button type="button" class="month-step-btn" id="admin-prev-month" title="เดือนก่อนหน้า" aria-label="เดือนก่อนหน้า">◀</button>
+          <input type="month" id="admin-input-month" aria-label="เลือกเดือน" />
+          <button type="button" class="month-step-btn" id="admin-next-month" title="เดือนถัดไป" aria-label="เดือนถัดไป">▶</button>
         </div>
       </div>
     </header>
@@ -146,7 +149,7 @@
             <strong id="batch-safe-count">0 รายการ</strong> พร้อมอนุมัติผ่านเกณฑ์ความปลอดภัย
           </div>
           <button type="button" class="ap-btn ap-btn-green ap-btn-sm" id="btn-batch-approve">
-            อนุมัติที่ผ่านเกณฑ์ทั้งหมด
+            อนุมัติทั้งหมด
           </button>
         </div>
         <div id="admin-pending-list" class="requests-stack"></div>
@@ -227,7 +230,7 @@
 
       <div class="preset-reasons" id="reject-preset-list">
         <button type="button" class="preset-chip" data-reason="โควตาบุคลากรในกะเต็มแล้ว">โควตาในกะเต็มแล้ว</button>
-        <button type="button" class="preset-chip" data-reason="ไม่ผ่านเกณฑ์ความปลอดภัย (NXD / เกิน 3 วันติด)">ขัดกฎความปลอดภัยเวร</button>
+        <button type="button" class="preset-chip" data-reason="ไม่ผ่านเกณฑ์ความปลอดภัย (ND / NXD / เกิน 3 วันติด)">ขัดกฎความปลอดภัยเวร</button>
         <button type="button" class="preset-chip" data-reason="วันหยุดในช่วงเวลาดังกล่าวเต็มโควตา">วันหยุดช่วงนี้เต็ม</button>
         <button type="button" class="preset-chip" data-reason="ขอปรับแผนการขึ้นเวรใหม่ในรอบถัดไป">ขอปรับแผนขึ้นเวรใหม่</button>
       </div>
@@ -247,6 +250,9 @@
   <!-- Toast Container -->
   <div id="ap-toast-container" class="ap-toast-container"></div>
 
+  <script src="/js/ui-utils.js"></script>
+  <script src="/js/auth-session.js"></script>
+  <script src="/js/ShadcnDatePicker.js"></script>
   <script src="/js/admin-portal.js"></script>
 </body>
 </html>

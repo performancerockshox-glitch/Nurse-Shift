@@ -151,9 +151,13 @@ CREATE TABLE IF NOT EXISTS nurse_roster_schedules (
   duty_role       VARCHAR(16) NOT NULL DEFAULT 'BEDSIDE' CHECK (duty_role IN ('IN_CHARGE', 'BEDSIDE', 'NONE')),
   assigned_zone   VARCHAR(120) NOT NULL DEFAULT '',
   is_overtime     BOOLEAN NOT NULL DEFAULT FALSE,
-  roster_status   VARCHAR(16) NOT NULL DEFAULT 'DRAFT' CHECK (roster_status IN ('DRAFT', 'PUBLISHED', 'SWAPPED')),
-  note            TEXT NOT NULL DEFAULT '',
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  roster_status     VARCHAR(16) NOT NULL DEFAULT 'DRAFT' CHECK (roster_status IN ('DRAFT', 'PUBLISHED', 'SWAPPED')),
+  note              TEXT NOT NULL DEFAULT '',
+  badge_color       VARCHAR(20) NOT NULL DEFAULT '',
+  custom_start_time VARCHAR(5) NOT NULL DEFAULT '',
+  custom_end_time   VARCHAR(5) NOT NULL DEFAULT '',
+  is_adhoc          BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (staff_id, work_date)
 );
 
@@ -322,3 +326,39 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pg_outbox_status_sched ON notification_outbox (status, scheduled_at);
+
+-- 18. ข้อมูลสแกนนิ้วดิบจากเครื่องสแกนลายนิ้วมือ (Biometric Raw Punches — เชื่อมด้วย SAP ID)
+CREATE TABLE IF NOT EXISTS nurse_biometric_punches (
+  punch_id     BIGSERIAL PRIMARY KEY,
+  sap_id       VARCHAR(40) NOT NULL,
+  punch_at     VARCHAR(24) NOT NULL,
+  punch_date   DATE NOT NULL,
+  direction    VARCHAR(8) NOT NULL DEFAULT 'IN' CHECK (direction IN ('IN', 'OUT')),
+  raw_name     VARCHAR(180) NOT NULL DEFAULT '',
+  raw_dep      VARCHAR(180) NOT NULL DEFAULT '',
+  source_file  VARCHAR(255) NOT NULL DEFAULT '',
+  imported_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(sap_id, punch_at, direction)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pg_bio_punches_date_sap ON nurse_biometric_punches (punch_date, sap_id);
+CREATE INDEX IF NOT EXISTS idx_pg_bio_punches_sap_at ON nurse_biometric_punches (sap_id, punch_at);
+
+-- 19. การรับรองเวลา/อนุมัติหรือสั่งหักค่าตอบแทนรายกะโดยหัวหน้าหอผู้ป่วย (Attendance & Pay Verification)
+CREATE TABLE IF NOT EXISTS nurse_attendance_verifications (
+  verify_id        BIGSERIAL PRIMARY KEY,
+  unit_id          VARCHAR(40) NOT NULL REFERENCES m_nursing_units(unit_id) ON DELETE CASCADE,
+  staff_id         VARCHAR(40) NOT NULL REFERENCES m_nursing_staff(staff_id) ON DELETE CASCADE,
+  work_date        DATE NOT NULL,
+  shift_code       VARCHAR(20) NOT NULL,
+  decision         VARCHAR(32) NOT NULL DEFAULT 'APPROVE_FULL' CHECK (decision IN ('APPROVE_FULL', 'ENFORCE_DEDUCTION', 'DEDUCT_100')),
+  manual_check_in  VARCHAR(32) NOT NULL DEFAULT '',
+  manual_check_out VARCHAR(32) NOT NULL DEFAULT '',
+  reason           TEXT NOT NULL DEFAULT '',
+  verified_by      VARCHAR(140) NOT NULL DEFAULT '',
+  verified_role    VARCHAR(40) NOT NULL DEFAULT '',
+  verified_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(staff_id, work_date, shift_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pg_att_verify_unit_date ON nurse_attendance_verifications (unit_id, work_date);

@@ -8,7 +8,17 @@
  */
 
 const {
+  ROLE_GROUPS,
+  DUTY_ROLE_LABELS,
+  RULES,
+  normalizeBookingOpenHour,
+  getPublicPolicySummary
+} = require('../config/rosterPolicy');
+const {
   OFF_CODES,
+  getDayOfWeekOffCap,
+  computeFifoBookingQueue,
+  checkOffPolicyCapOnApprove,
   isOffOrUnassignedCode,
   getPendingBookingsMapForStaff,
   getCurrentThaiDate,
@@ -25,8 +35,14 @@ const {
   getOnDutyStaffAt
 } = require('../services/rosterValidator');
 const { generateUnitMonthlyRoster } = require('../services/autoRosterGenerator');
-const { hashPin } = require('../db/storageEngine');
-const { INITIAL_THAI_HOLIDAYS, parseThaiHolidaysIcs } = require('../db/thaiHolidaysSeed');
+const { handleCompensationRoutes } = require('./compensationRoutes');
+const { handleReportRoutes } = require('./reportRoutes');
+const { handleWorkforceRoutes } = require('./workforceRoutes');
+const { handleAttendanceRoutes } = require('./attendanceRoutes');
+const { handleDashboardRoutes } = require('./dashboardRoutes');
+const { handleAuthRoutes } = require('./authRoutes');
+const { handleMasterRoutes } = require('./masterRoutes');
+const { handleStaffRoutes } = require('./staffRoutes');
 
 function sanitizeStaff(st) {
   if (!st) return null;
@@ -43,6 +59,7 @@ function sanitizeUserAuth(u) {
   return {
     auth_id: u.auth_id,
     staff_id: u.staff_id || null,
+    sap_id: u.sap_id || '',
     username: u.username,
     display_name: u.display_name || u.username,
     rbac_role: u.rbac_role,
@@ -76,9 +93,7 @@ function buildSessionCookie(token, maxAgeSeconds = 12 * 3600) {
   return `snr_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
 }
 
-const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'ADMIN']);
-const MANAGER_ROLES = new Set(['SUPER_ADMIN', 'ADMIN', 'HEAD_NURSE']);
-const SELF_SERVICE_ROLES = new Set(['NURSE', 'RN', 'PN']);
+const { ADMIN_ROLES, MANAGER_ROLES, SELF_SERVICE_ROLES } = ROLE_GROUPS;
 
 function getCurrentThaiMonth() {
   return getCurrentThaiDate().slice(0, 7);
@@ -86,6 +101,32 @@ function getCurrentThaiMonth() {
 
 function createApiHandler(storage, config = {}) {
   const seededUnitMonths = new Set();
+
+  function getBookingOpenHour() {
+    const raw = storage.getSetting ? storage.getSetting('booking_open_hour', String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI)) : RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI;
+    return normalizeBookingOpenHour(raw);
+  }
+
+  function checkHorizon(targetDateOrMonth) {
+    return checkAdvanceBookingHorizon(targetDateOrMonth, null, getBookingOpenHour());
+  }
+
+  function enrichStaffWithAuth(st) {
+    const clean = sanitizeStaff(st);
+    if (!clean) return null;
+    const authRec = storage.getUserAuthByStaffId ? storage.getUserAuthByStaffId(clean.staff_id) : null;
+    return {
+      ...clean,
+      sap_id: clean.sap_id || authRec?.sap_id || '',
+      auth_id: authRec?.auth_id || null,
+      username: authRec?.username || '',
+      rbac_role: authRec?.rbac_role || clean.system_role || (clean.staff_type === 'PN' ? 'PN' : 'RN'),
+      abac_unit_scope: Array.isArray(authRec?.abac_unit_scope) ? authRec.abac_unit_scope : [],
+      auth_is_active: authRec ? Boolean(authRec.is_active) : (clean.status === 'ACTIVE'),
+      has_password: Boolean(authRec?.password_hash),
+      has_pin: Boolean(authRec?.pin_hash)
+    };
+  }
 
   function ensureInitialDemoRoster(unit, monthStr) {
     if (!config.seedDemoData) return;
@@ -116,6 +157,36 @@ function createApiHandler(storage, config = {}) {
         detail: `สร้างร่างตารางเวรเริ่มต้นเดือน ${monthStr} (เวร D 07:00-19:00 / เวร N 19:00-07:00)`
       });
     }
+  }
+
+  function resolveUnitForStaff(staff, requestedUnitId = '') {
+    const reqId = String(requestedUnitId || '').trim();
+    const allowedUnitIds = [];
+    if (Array.isArray(staff?.assigned_units)) {
+      for (const uid of staff.assigned_units) {
+        const clean = String(uid || '').trim();
+        if (clean && !allowedUnitIds.includes(clean)) allowedUnitIds.push(clean);
+      }
+    }
+    const primaryId = String(staff?.primary_unit_id || '').trim();
+    if (primaryId && !allowedUnitIds.includes(primaryId)) allowedUnitIds.push(primaryId);
+
+    const canUseRequested = Boolean(
+      reqId && (
+        staff?.is_float_pool ||
+        allowedUnitIds.length === 0 ||
+        allowedUnitIds.includes(reqId)
+      )
+    );
+    if (canUseRequested) {
+      const requestedUnit = storage.getUnitById(reqId);
+      if (requestedUnit) return requestedUnit;
+    }
+    for (const uid of allowedUnitIds) {
+      const assignedUnit = storage.getUnitById(uid);
+      if (assignedUnit) return assignedUnit;
+    }
+    return (reqId ? storage.getUnitById(reqId) : null) || storage.getUnits()[0] || null;
   }
 
   function buildFullRosterResponse(unitId, monthStr) {
@@ -164,12 +235,15 @@ function createApiHandler(storage, config = {}) {
       }
     }
     const allPoolStaffRaw = storage.getStaff({ activeOnly: true });
-    const allPoolStaff = allPoolStaffRaw.map(sanitizeStaff);
+    const allPoolStaff = allPoolStaffRaw.map(enrichStaffWithAuth);
+    const inactivePoolStaff = storage.getStaff({ status: 'INACTIVE' }).map(enrichStaffWithAuth);
     const shiftMap = storage.getShiftMap();
     const quotaMap = storage.getMonthlyQuotasMap(monthStr);
     const dailyShiftQuotaMap = storage.getDailyShiftQuotasMap(unit.unit_id, days[0], days[days.length - 1]);
     const holidayMap = storage.getHolidaysMap({ startDate: days[0], endDate: days[days.length - 1], activeOnly: true });
-    const horizon = checkAdvanceBookingHorizon(monthStr);
+    const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
+    const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+    const horizon = checkHorizon(monthStr);
 
     const evaluation = evaluateUnitMonthRoster({
       unit,
@@ -179,7 +253,9 @@ function createApiHandler(storage, config = {}) {
       monthStr,
       quotaMap,
       dailyShiftQuotaMap,
-      holidayMap
+      holidayMap,
+      mealGroupMap,
+      compensationPolicy
     });
     const allPoolStats = evaluateUnitMonthRoster({
       unit,
@@ -189,11 +265,124 @@ function createApiHandler(storage, config = {}) {
       monthStr,
       quotaMap,
       dailyShiftQuotaMap,
-      holidayMap
+      holidayMap,
+      mealGroupMap,
+      compensationPolicy
     }).staffStats;
 
     const monthEntries = rosterEntries.filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1]);
+    const lookbackDays = enumerateDateRange(addDaysIso(days[0], -6), addDaysIso(days[0], -1));
+    const lookbackStart6 = lookbackDays[0];
+    const lookbackEnd6 = lookbackDays[lookbackDays.length - 1];
+    const lookbackCellMap = {};
+    for (const r of rosterEntries) {
+      if (r.work_date >= lookbackStart6 && r.work_date <= lookbackEnd6) {
+        if (!lookbackCellMap[r.staff_id]) lookbackCellMap[r.staff_id] = {};
+        lookbackCellMap[r.staff_id][r.work_date] = r;
+      }
+    }
+    const lookbackHolidayMap = storage.getHolidaysMap({ startDate: lookbackStart6, endDate: lookbackEnd6, activeOnly: true });
     const isPublished = monthEntries.length > 0 && monthEntries.every(r => r.roster_status === 'PUBLISHED');
+
+    // จำลองคำขอรออนุมัติ (PENDING Simulation Overlay) สำหรับหน้าตารางเวรรายเดือน
+    const allUnitSwaps = storage.getSwaps(unit.unit_id);
+    const fifoQueue = computeFifoBookingQueue({
+      storage,
+      unit,
+      activeStaff,
+      dailyOverrideMap: dailyShiftQuotaMap,
+      swaps: allUnitSwaps
+    });
+    const activeStaffTypeById = {};
+    for (const s of activeStaff) activeStaffTypeById[s.staff_id] = s.staff_type;
+    const monthStartIso = days[0];
+    const monthEndIso = days[days.length - 1];
+    const pendingOverlayMap = {};
+    const pendingDailyDelta = {};
+    for (const iso of days) {
+      pendingDailyDelta[iso] = { D: { rn: 0, pn: 0 }, N: { rn: 0, pn: 0 }, OFF: { rn: 0, pn: 0 } };
+    }
+
+    const pendingUnitSwaps = allUnitSwaps
+      .filter(sw => sw.status === 'PENDING')
+      .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')) || String(a.swap_id || '').localeCompare(String(b.swap_id || '')));
+
+    let simTotalRequests = 0;
+    let simInQuotaRequests = 0;
+    let simWaitlistRequests = 0;
+    let simTotalCells = 0;
+
+    for (const sw of pendingUnitSwaps) {
+      const startD = sw.requester_date;
+      const endD = sw.requester_end_date || sw.requester_date;
+      if (!startD || endD < monthStartIso || startD > monthEndIso) continue;
+      if (!activeStaffTypeById[sw.requester_staff_id]) continue;
+
+      const qInfo = fifoQueue.bySwapId[sw.swap_id] || null;
+      const isWaitlist = qInfo ? qInfo.queue_status === 'WAITLIST' : false;
+      const queueStatus = isWaitlist ? 'WAITLIST' : 'IN_QUOTA';
+      const targetCode = sw.request_type === 'SHIFT_BOOKING'
+        ? String(sw.requester_shift_code || 'D').toUpperCase()
+        : (sw.request_type === 'PRE_OFF_REQUEST'
+          ? String(sw.requester_shift_code || 'OFF').toUpperCase()
+          : 'SWAP');
+
+      simTotalRequests++;
+      if (isWaitlist) simWaitlistRequests++;
+      else simInQuotaRequests++;
+
+      const coveredDates = enumerateDateRange(
+        startD < monthStartIso ? monthStartIso : startD,
+        endD > monthEndIso ? monthEndIso : endD
+      );
+      const roleKey = activeStaffTypeById[sw.requester_staff_id] === 'RN' ? 'rn' : 'pn';
+
+      for (const iso of coveredDates) {
+        if (!pendingOverlayMap[sw.requester_staff_id]) pendingOverlayMap[sw.requester_staff_id] = {};
+        if (!pendingOverlayMap[sw.requester_staff_id][iso]) {
+          pendingOverlayMap[sw.requester_staff_id][iso] = {
+            swap_id: sw.swap_id,
+            request_type: sw.request_type,
+            shift_code: targetCode,
+            queue_status: queueStatus,
+            queue_rank: qInfo?.queue_rank || null,
+            queue_cap: qInfo?.queue_cap || null,
+            queue_label: qInfo?.queue_label || (sw.request_type === 'SWAP' ? 'รอแลกเวร' : 'อยู่ในโควตา'),
+            reason: sw.reason || '',
+            created_at: sw.created_at || ''
+          };
+          simTotalCells++;
+
+          // คำนวณผลกระทบต่อ Heatmap รายวัน (เฉพาะคำขอที่อยู่ในโควตา IN_QUOTA และไม่ซ้ำซ้อนกะเดิม)
+          if (!isWaitlist && (sw.request_type === 'SHIFT_BOOKING' || sw.request_type === 'PRE_OFF_REQUEST')) {
+            const existingCell = evaluation.cellMap?.[sw.requester_staff_id]?.[iso] || null;
+            const prevCode = existingCell?.shift_code || '';
+            const prevIsOff = prevCode && OFF_CODES.has(prevCode);
+            if (sw.request_type === 'SHIFT_BOOKING' && (targetCode === 'D' || targetCode === 'N')) {
+              if (prevCode !== targetCode) {
+                pendingDailyDelta[iso][targetCode][roleKey] += 1;
+                if (prevCode === 'D' || prevCode === 'N') pendingDailyDelta[iso][prevCode][roleKey] -= 1;
+                else if (prevIsOff) pendingDailyDelta[iso].OFF[roleKey] -= 1;
+              }
+            } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+              if (!prevIsOff) {
+                pendingDailyDelta[iso].OFF[roleKey] += 1;
+                if (prevCode === 'D' || prevCode === 'N') pendingDailyDelta[iso][prevCode][roleKey] -= 1;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const pendingSimulation = {
+      totalPendingRequests: simTotalRequests,
+      inQuotaRequests: simInQuotaRequests,
+      waitlistRequests: simWaitlistRequests,
+      totalPendingCells: simTotalCells,
+      overlayMap: pendingOverlayMap,
+      dailyDelta: pendingDailyDelta
+    };
 
     return {
       unit,
@@ -208,15 +397,22 @@ function createApiHandler(storage, config = {}) {
       advanceLimitMessage: horizon.valid ? null : horizon.message,
       isPublished,
       shifts: storage.getShifts(),
-      staff: activeStaff.map(sanitizeStaff),
-      allUnitStaff: staffList.map(sanitizeStaff),
+      allShifts: storage.getShifts({ includeInactive: true }),
+      staff: activeStaff.map(enrichStaffWithAuth),
+      allUnitStaff: staffList.map(enrichStaffWithAuth),
       allPoolStaff,
+      inactivePoolStaff,
       allPoolStats,
       crossUnitCellsMap,
       quotaMap,
       dailyShiftQuotaMap,
       holidayMap,
       holidays: Object.values(holidayMap),
+      lookbackDays,
+      lookbackCellMap,
+      lookbackHolidayMap,
+      pendingSimulation,
+      compensationPolicy,
       rosterEntries: monthEntries,
       evaluation
     };
@@ -281,6 +477,24 @@ function createApiHandler(storage, config = {}) {
         });
       }
 
+      function verifyActionConfirmPassword(inputPwd, unitId = null) {
+        const trimmed = String(inputPwd ?? '').trim();
+        if (!trimmed) return false;
+        const unitHeads = unitId
+          ? storage.getStaff({ unitId, activeOnly: true }).filter(s => s.clinical_ladder === 'HEAD' || s.system_role === 'HEAD_NURSE')
+          : [];
+        const allHeads = unitHeads.length > 0
+          ? unitHeads
+          : storage.getStaff({ activeOnly: true }).filter(s => s.clinical_ladder === 'HEAD' || s.system_role === 'HEAD_NURSE');
+        const curAuthRec = currentAuth?.auth_id ? storage.getUserAuthById(currentAuth.auth_id) : null;
+        const isOwnSecretValid = curAuthRec ? storage.verifyAuthSecret(curAuthRec, trimmed) : false;
+        return Boolean(
+          isOwnSecretValid ||
+          storage.verifyMasterAdminPin(trimmed) ||
+          allHeads.some(h => storage.verifyStaffPin(h, trimmed))
+        );
+      }
+
       function requireAuth(allowedRoles = null, unitIdToCheck = null) {
         if (!currentAuth) {
           sendJson(res, 401, {
@@ -318,282 +532,29 @@ function createApiHandler(storage, config = {}) {
           .length;
       }
 
-      // 0A. GET /api/auth/status & GET /api/auth/me (Public)
-      if (req.method === 'GET' && pathname === '/api/auth/status') {
-        const adminCount = getAdminAccountCount();
-        const hospitalName = storage.getSetting('hospital_name', '') || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
+      // 0A-2. GET /api/policy (Public SSOT Policy Metadata)
+      if (req.method === 'GET' && pathname === '/api/policy') {
         return sendJson(res, 200, {
           success: true,
-          needsSetup: adminCount === 0,
-          adminCount,
-          hospitalName,
-          seedDemoData: Boolean(config.seedDemoData)
+          policy: getPublicPolicySummary(getBookingOpenHour())
         });
       }
 
-      if (req.method === 'GET' && pathname === '/api/auth/me') {
-        const adminCount = getAdminAccountCount();
-        const hospitalName = storage.getSetting('hospital_name', '') || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
-        return sendJson(res, 200, {
-          success: true,
-          authenticated: Boolean(currentAuth),
-          needsSetup: adminCount === 0,
-          hospitalName,
-          user: currentAuth ? {
-            auth_id: currentAuth.auth_id,
-            staff_id: currentAuth.staff_id,
-            username: currentAuth.username,
-            display_name: currentAuth.displayName,
-            rbac_role: currentAuth.rbac_role,
-            abac_unit_scope: currentAuth.abac_unit_scope,
-            primary_unit_id: currentAuth.primary_unit_id
-          } : null
+      // 0A–0D. Authentication, Sessions & RBAC/ABAC User Management Routes (extracted module)
+      if (pathname.startsWith('/api/auth/')) {
+        const handled = await handleAuthRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage, config,
+          requireAuth, logAudit, getCurrentAuth: () => currentAuth, getAdminAccountCount,
+          extractSessionToken, sanitizeUserAuth, buildSessionCookie,
+          ADMIN_ROLES
         });
-      }
-
-      // 0B. POST /api/auth/setup — สร้างบัญชี SUPER_ADMIN คนแรกเมื่อฐานข้อมูลยังไม่มีผู้ดูแล
-      if (req.method === 'POST' && pathname === '/api/auth/setup') {
-        if (getAdminAccountCount() > 0) {
-          return sendJson(res, 409, {
-            success: false,
-            code: 'SETUP_ALREADY_COMPLETED',
-            message: 'ระบบมีบัญชีผู้ดูแลระบบอยู่แล้ว กรุณาเข้าสู่ระบบด้วยบัญชีที่มีอยู่'
-          });
-        }
-        const body = await readJsonBody(req);
-        const displayName = String(body.display_name || '').trim();
-        const username = String(body.username || '').trim().toLowerCase();
-        const password = String(body.password || '').trim();
-        const pin = String(body.pin || '').trim();
-        const hospName = String(body.hospital_name || '').trim();
-
-        if (!displayName || username.length < 3 || password.length < 4) {
-          return sendJson(res, 400, {
-            success: false,
-            message: 'กรุณาระบุชื่อ-นามสกุล, Username (อย่างน้อย 3 ตัวอักษร) และรหัสผ่าน (อย่างน้อย 4 ตัวอักษร)'
-          });
-        }
-        if (hospName) {
-          storage.setSetting('hospital_name', hospName, 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล');
-        }
-        if (pin) {
-          storage.setSetting('clear_roster_password_hash', hashPin(pin), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)');
-        }
-
-        const created = storage.upsertUserAuth({
-          auth_id: 'AUTH-SUPERADMIN-01',
-          username,
-          display_name: displayName,
-          password,
-          pin: pin || undefined,
-          rbac_role: 'SUPER_ADMIN',
-          abac_unit_scope: [],
-          is_active: true
-        });
-        const session = storage.createSession({
-          auth_id: created.auth_id,
-          staff_id: created.staff_id || null,
-          device_info: String(req.headers['user-agent'] || '').slice(0, 160),
-          ip_address: String(req.socket?.remoteAddress || '')
-        });
-        storage.addAuditLog({
-          action: 'SETUP_SUPER_ADMIN',
-          actor: created.display_name,
-          unit_id: null,
-          detail: `ตั้งค่าผู้ดูแลระบบคนแรกสำเร็จ (${created.username} • SUPER_ADMIN)`
-        });
-        return sendJson(res, 200, {
-          success: true,
-          session,
-          user: sanitizeUserAuth(created)
-        }, { 'Set-Cookie': buildSessionCookie(session.token) });
-      }
-
-      // 0C. POST /api/auth/login — เข้าสู่ระบบด้วย Username/รหัสพนักงาน + Password/PIN
-      if (req.method === 'POST' && pathname === '/api/auth/login') {
-        const body = await readJsonBody(req);
-        const loginKey = String(body.username || body.staff_id || '').trim().toLowerCase();
-        const secret = String(body.password || body.pin || '').trim();
-        if (!loginKey || !secret) {
-          return sendJson(res, 400, {
-            success: false,
-            message: 'กรุณากรอกชื่อผู้ใช้ (Username) และรหัสผ่าน'
-          });
-        }
-
-        let authRec = storage.getUserAuthByUsername(loginKey);
-        if (!authRec) {
-          authRec = storage.getUserAuthByStaffId(loginKey.toUpperCase());
-        }
-        if (!authRec || !authRec.is_active) {
-          return sendJson(res, 401, {
-            success: false,
-            code: 'INVALID_CREDENTIALS',
-            message: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'
-          });
-        }
-        if (authRec.locked_until && new Date(authRec.locked_until).getTime() > Date.now()) {
-          return sendJson(res, 423, {
-            success: false,
-            code: 'ACCOUNT_LOCKED',
-            message: 'บัญชีถูกล็อกชั่วคราวเนื่องจากใส่รหัสผ่านผิดเกินกำหนด กรุณาติดต่อผู้ดูแลระบบหรือรอ 15 นาที'
-          });
-        }
-        if (!storage.verifyAuthSecret(authRec, secret)) {
-          const updatedFail = storage.recordFailedLogin(authRec.auth_id, 5, 15);
-          if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
-            return sendJson(res, 423, {
-              success: false,
-              code: 'ACCOUNT_LOCKED',
-              message: 'ใส่รหัสผ่านผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
-            });
-          }
-          return sendJson(res, 401, {
-            success: false,
-            code: 'INVALID_CREDENTIALS',
-            message: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'
-          });
-        }
-
-        const session = storage.createSession({
-          auth_id: authRec.auth_id,
-          staff_id: authRec.staff_id || null,
-          device_info: String(req.headers['user-agent'] || '').slice(0, 160),
-          ip_address: String(req.socket?.remoteAddress || '')
-        });
-        storage.addAuditLog({
-          action: 'USER_LOGIN',
-          actor: authRec.display_name || authRec.username,
-          unit_id: authRec.abac_unit_scope?.[0] || null,
-          detail: `เข้าสู่ระบบสำเร็จ (${authRec.username} • ${authRec.rbac_role})`
-        });
-        return sendJson(res, 200, {
-          success: true,
-          session,
-          user: sanitizeUserAuth(authRec)
-        }, { 'Set-Cookie': buildSessionCookie(session.token) });
-      }
-
-      // 0D. GET/POST /api/auth/users & Unlock (SUPER_ADMIN / ADMIN only)
-      if (pathname === '/api/auth/users') {
-        if (!requireAuth(ADMIN_ROLES)) return;
-        if (req.method === 'GET') {
-          return sendJson(res, 200, {
-            success: true,
-            data: storage.listUsersAuth({ includeInactive: true }).map(sanitizeUserAuth)
-          });
-        }
-        if (req.method === 'POST') {
-          const body = await readJsonBody(req);
-          const username = String(body.username || '').trim().toLowerCase();
-          const displayName = String(body.display_name || '').trim();
-          if (!username || !displayName) {
-            return sendJson(res, 400, { success: false, message: 'กรุณาระบุ Username และชื่อ-นามสกุลผู้ใช้งาน' });
-          }
-          const authIdParam = body.auth_id ? String(body.auth_id).trim() : '';
-          const existingByTarget = authIdParam
-            ? storage.getUserAuthById(authIdParam)
-            : storage.getUserAuthByUsername(username);
-          const requestedRole = String(body.rbac_role || existingByTarget?.rbac_role || 'ADMIN').toUpperCase();
-          if ((requestedRole === 'SUPER_ADMIN' || existingByTarget?.rbac_role === 'SUPER_ADMIN') && currentAuth.rbac_role !== 'SUPER_ADMIN') {
-            return sendJson(res, 403, {
-              success: false,
-              code: 'FORBIDDEN_ROLE',
-              message: 'เฉพาะผู้ดูแลสูงสุด (SUPER_ADMIN) เท่านั้นที่สามารถสร้างหรือแก้ไขบัญชี SUPER_ADMIN ได้'
-            });
-          }
-          if (existingByTarget?.rbac_role === 'SUPER_ADMIN' && requestedRole !== 'SUPER_ADMIN') {
-            const activeSupers = storage.listUsersAuth({ includeInactive: false })
-              .filter(u => u.rbac_role === 'SUPER_ADMIN');
-            if (activeSupers.length <= 1 && existingByTarget.is_active) {
-              return sendJson(res, 400, {
-                success: false,
-                code: 'LAST_SUPER_ADMIN',
-                message: 'ต้องมีบัญชี SUPER_ADMIN ที่ใช้งานอยู่อย่างน้อย 1 บัญชี'
-              });
-            }
-          }
-          let saved = storage.upsertUserAuth({
-            auth_id: authIdParam || undefined,
-            staff_id: body.staff_id !== undefined ? body.staff_id : (existingByTarget?.staff_id || null),
-            username,
-            display_name: displayName,
-            password: body.password || undefined,
-            pin: body.pin || undefined,
-            rbac_role: requestedRole,
-            abac_unit_scope: Array.isArray(body.abac_unit_scope) ? body.abac_unit_scope : [],
-            is_active: body.is_active !== undefined ? Boolean(body.is_active) : (existingByTarget ? Boolean(existingByTarget.is_active) : true)
-          });
-          saved = storage.syncAuthUserToNursingStaff(saved, String(body.default_unit_id || '').trim());
-          logAudit({
-            action: 'UPSERT_USER_AUTH',
-            unit_id: saved.abac_unit_scope?.[0] || null,
-            detail: `บันทึกบัญชีผู้ใช้ ${saved.display_name} (${saved.username} • ${saved.rbac_role})`
-          });
-          return sendJson(res, 200, { success: true, data: sanitizeUserAuth(saved) });
-        }
-      }
-
-      const unlockMatch = pathname.match(/^\/api\/auth\/users\/([^/]+)\/unlock$/);
-      if (unlockMatch && req.method === 'POST') {
-        if (!requireAuth(ADMIN_ROLES)) return;
-        const authId = decodeURIComponent(unlockMatch[1]);
-        const unlocked = storage.unlockUserAuth(authId);
-        if (!unlocked) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบบัญชีผู้ใช้งานที่ระบุ' });
-        }
-        logAudit({
-          action: 'UNLOCK_USER_AUTH',
-          unit_id: null,
-          detail: `ปลดล็อกบัญชีผู้ใช้งาน ${unlocked.username}`
-        });
-        return sendJson(res, 200, { success: true, data: sanitizeUserAuth(unlocked) });
-      }
-
-      const statusMatch = pathname.match(/^\/api\/auth\/users\/([^/]+)\/status$/);
-      if (statusMatch && (req.method === 'POST' || req.method === 'PATCH')) {
-        if (!requireAuth(new Set(['SUPER_ADMIN']))) return;
-        const authId = decodeURIComponent(statusMatch[1]);
-        const target = storage.getUserAuthById(authId);
-        if (!target) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบบัญชีผู้ใช้งานที่ระบุ' });
-        }
-        const body = await readJsonBody(req);
-        if (typeof body.is_active !== 'boolean') {
-          return sendJson(res, 400, { success: false, message: 'กรุณาระบุสถานะ is_active (true หรือ false)' });
-        }
-        const nextActive = body.is_active;
-        if (!nextActive && currentAuth.auth_id && currentAuth.auth_id === authId) {
-          return sendJson(res, 400, {
-            success: false,
-            code: 'CANNOT_DEACTIVATE_SELF',
-            message: 'ไม่สามารถปิดการใช้งานบัญชีที่กำลังล็อกอินอยู่ของตนเองได้'
-          });
-        }
-        if (!nextActive && target.rbac_role === 'SUPER_ADMIN') {
-          const activeSupers = storage.listUsersAuth({ includeInactive: false })
-            .filter(u => u.rbac_role === 'SUPER_ADMIN');
-          if (activeSupers.length <= 1) {
-            return sendJson(res, 400, {
-              success: false,
-              code: 'LAST_SUPER_ADMIN',
-              message: 'ต้องมีบัญชี SUPER_ADMIN ที่ใช้งานอยู่อย่างน้อย 1 บัญชี'
-            });
-          }
-        }
-        const updated = storage.setUserAuthActive(authId, nextActive);
-        logAudit({
-          action: 'SET_USER_AUTH_STATUS',
-          unit_id: updated.abac_unit_scope?.[0] || null,
-          detail: `${nextActive ? 'เปิดใช้งาน (Active)' : 'ปิดใช้งาน (Inactive)'} บัญชี ${updated.display_name} (${updated.username})`
-        });
-        return sendJson(res, 200, { success: true, data: sanitizeUserAuth(updated) });
+        if (handled) return;
       }
 
       // 1. GET /api/health
       if (req.method === 'GET' && pathname === '/api/health') {
         const live = getOnDutyStaffAt({ storage });
-        const horizon = checkAdvanceBookingHorizon(getCurrentThaiMonth());
+        const horizon = checkHorizon(getCurrentThaiMonth());
         return sendJson(res, 200, {
           success: true,
           status: 'ok',
@@ -615,9 +576,9 @@ function createApiHandler(storage, config = {}) {
       if (req.method === 'GET' && pathname === '/api/bootstrap') {
         if (!requireAuth()) return;
         const currentMonth = getCurrentThaiMonth();
-        const horizon = checkAdvanceBookingHorizon(currentMonth);
+        const horizon = checkHorizon(currentMonth);
         const unitStaffCounts = {};
-        for (const u of storage.getUnits()) unitStaffCounts[u.unit_id] = 0;
+        for (const u of storage.getUnits({ includeInactive: true })) unitStaffCounts[u.unit_id] = 0;
         const activePool = storage.getStaff({ activeOnly: true });
         for (const st of activePool) {
           const uList = (Array.isArray(st.assigned_units) && st.assigned_units.length > 0)
@@ -628,11 +589,12 @@ function createApiHandler(storage, config = {}) {
           }
         }
         const dbSettings = storage.getSettingsMap ? storage.getSettingsMap() : {};
+        const openHour = getBookingOpenHour();
         const publicSettings = {
           hospital_name: dbSettings.hospital_name || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก',
-          advance_booking_max_months: Number(dbSettings.advance_booking_max_months || 2),
+          advance_booking_max_months: Number(dbSettings.advance_booking_max_months || RULES.ADVANCE_BOOKING_MAX_MONTHS),
           booking_open_day: Number(dbSettings.booking_open_day || 1),
-          booking_open_hour: Number(dbSettings.booking_open_hour || 8)
+          booking_open_hour: openHour
         };
         return sendJson(res, 200, {
           success: true,
@@ -640,7 +602,10 @@ function createApiHandler(storage, config = {}) {
           storageDriver: storage.driverName,
           seedDemoData: Boolean(config.seedDemoData),
           settings: publicSettings,
+          policy: getPublicPolicySummary(openHour),
           skillsByType: storage.getSkillsByType ? storage.getSkillsByType() : { RN: [], PN: [] },
+          mealGroups: storage.getMealGroups ? storage.getMealGroups({ includeInactive: true }) : [],
+          compensationPolicy: storage.getCompensationPolicy ? storage.getCompensationPolicy() : {},
           currentMonth,
           todayDate: getCurrentThaiDate(),
           maxAllowedMonth: horizon.maxAllowedMonth,
@@ -650,91 +615,44 @@ function createApiHandler(storage, config = {}) {
           nextUnlockDate: horizon.nextUnlockDate,
           nextUnlockAtThai: horizon.nextUnlockAtThai,
           units: storage.getUnits(),
+          allUnits: storage.getUnits({ includeInactive: true }),
           unitStaffCounts,
           shifts: storage.getShifts(),
+          allShifts: storage.getShifts({ includeInactive: true }),
           holidays: storage.getHolidays({ activeOnly: true })
         });
       }
 
-      // 2A-1. GET / PUT /api/settings — จัดการค่าตั้งค่าระบบกลางในฐานข้อมูล (m_system_settings)
-      if (pathname === '/api/settings') {
-        if (req.method === 'GET') {
-          if (!requireAuth(MANAGER_ROLES)) return;
-          const dbSettings = storage.getSettingsMap();
-          return sendJson(res, 200, {
-            success: true,
-            data: {
-              hospital_name: dbSettings.hospital_name || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก',
-              advance_booking_max_months: Number(dbSettings.advance_booking_max_months || 2),
-              booking_open_day: Number(dbSettings.booking_open_day || 1),
-              booking_open_hour: Number(dbSettings.booking_open_hour || 8),
-              has_master_password: Boolean(dbSettings.clear_roster_password_hash)
-            }
-          });
-        }
-        if (req.method === 'PUT') {
-          if (!requireAuth(ADMIN_ROLES)) return;
-          const body = await readJsonBody(req);
-          if (body.hospital_name !== undefined && String(body.hospital_name).trim()) {
-            storage.setSetting('hospital_name', String(body.hospital_name).trim(), 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล');
-          }
-          if (body.advance_booking_max_months !== undefined) {
-            const m = Math.min(12, Math.max(1, Number(body.advance_booking_max_months) || 2));
-            storage.setSetting('advance_booking_max_months', String(m), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า');
-          }
-          if (body.booking_open_day !== undefined) {
-            const d = Math.min(28, Math.max(1, Number(body.booking_open_day) || 1));
-            storage.setSetting('booking_open_day', String(d), 'วันที่เปิดรอบการจองเดือนใหม่');
-          }
-          if (body.booking_open_hour !== undefined) {
-            const h = Math.min(23, Math.max(0, Number(body.booking_open_hour) || 8));
-            storage.setSetting('booking_open_hour', String(h), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)');
-          }
-          if (body.clear_roster_password !== undefined && String(body.clear_roster_password).trim()) {
-            storage.setSetting('clear_roster_password_hash', hashPin(body.clear_roster_password), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)');
-          }
-          storage.addAuditLog({
-            action: 'UPDATE_SETTINGS',
-            unit_id: null,
-            detail: 'อัปเดตค่าตั้งค่าระบบกลางในฐานข้อมูล (m_system_settings)'
-          });
-          const updated = storage.getSettingsMap();
-          return sendJson(res, 200, {
-            success: true,
-            data: {
-              hospital_name: updated.hospital_name,
-              advance_booking_max_months: Number(updated.advance_booking_max_months || 2),
-              booking_open_day: Number(updated.booking_open_day || 1),
-              booking_open_hour: Number(updated.booking_open_hour || 8),
-              has_master_password: Boolean(updated.clear_roster_password_hash)
-            }
-          });
-        }
+      // 2A. Master Data & Audit Routes (extracted module: settings, skills, units, shifts, holidays, audits)
+      if (
+        pathname === '/api/settings' ||
+        pathname === '/api/skills' ||
+        pathname === '/api/audits' ||
+        pathname === '/api/units' || pathname.startsWith('/api/units/') ||
+        pathname === '/api/shifts' || pathname.startsWith('/api/shifts/') ||
+        pathname === '/api/holidays' || pathname.startsWith('/api/holidays/')
+      ) {
+        const handled = await handleMasterRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage, config,
+          requireAuth, logAudit, verifyActionConfirmPassword,
+          getCurrentThaiMonth, buildFullRosterResponse, sanitizeStaff,
+          ADMIN_ROLES, MANAGER_ROLES
+        });
+        if (handled) return;
       }
 
-      // 2A-2. GET / POST /api/skills — จัดการรายการทักษะเฉพาะทางมาตรฐานในฐานข้อมูล (m_nursing_skills)
-      if (pathname === '/api/skills') {
-        if (req.method === 'GET') {
-          if (!requireAuth()) return;
-          return sendJson(res, 200, {
-            success: true,
-            data: storage.getSkills(query.staffType || null),
-            byType: storage.getSkillsByType()
-          });
-        }
-        if (req.method === 'POST') {
-          if (!requireAuth(MANAGER_ROLES)) return;
-          const body = await readJsonBody(req);
-          const skillName = String(body.skill_name || '').trim();
-          if (!skillName) {
-            return sendJson(res, 400, { success: false, message: 'กรุณาระบุชื่อทักษะเฉพาะทาง' });
-          }
-          const saved = storage.addSkill({
-            staff_type: body.staff_type || 'RN',
-            skill_name: skillName
-          });
-          return sendJson(res, 200, { success: true, data: saved, byType: storage.getSkillsByType() });
-        }
+      // 2B. Staff Directory & Quota Management Routes (extracted module: quotas, staff)
+      if (
+        pathname === '/api/staff' || pathname.startsWith('/api/staff/') ||
+        pathname.startsWith('/api/quotas/')
+      ) {
+        const handled = await handleStaffRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage,
+          requireAuth, logAudit, getCurrentAuth: () => currentAuth, getCurrentThaiMonth,
+          checkHorizon, buildFullRosterResponse, enrichStaffWithAuth,
+          ADMIN_ROLES, MANAGER_ROLES
+        });
+        if (handled) return;
       }
 
       // 2B. GET /api/nurse/directory — รายชื่อแผนกและบุคลากรแบบย่อสำหรับหน้าเข้าสู่ระบบพยาบาล (/nurse)
@@ -780,14 +698,16 @@ function createApiHandler(storage, config = {}) {
         if (!staff) {
           return sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรในระบบ' });
         }
-        if (!storage.verifyStaffPin(staff, inputPin)) {
+        const authRec = storage.getUserAuthByStaffId(staff.staff_id);
+        const pinOk = storage.verifyStaffPin(staff, inputPin)
+          || (authRec && storage.verifyAuthSecret(authRec, String(body.pin || '').trim()));
+        if (!pinOk) {
           return sendJson(res, 401, {
             success: false,
             code: 'INVALID_PIN',
             message: 'รหัส PIN ยืนยันตัวตนไม่ถูกต้อง'
           });
         }
-        const authRec = storage.getUserAuthByStaffId(staff.staff_id);
         if (authRec && !authRec.is_active) {
           return sendJson(res, 403, {
             success: false,
@@ -837,9 +757,7 @@ function createApiHandler(storage, config = {}) {
           return sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรที่ระบุ' });
         }
         const requestedUnitId = String(query.unitId || '').trim();
-        const unit = (requestedUnitId ? storage.getUnitById(requestedUnitId) : null)
-          || storage.getUnitById(staff.assigned_units?.[0] || staff.primary_unit_id)
-          || storage.getUnits()[0];
+        const unit = resolveUnitForStaff(staff, requestedUnitId);
         if (!unit) {
           return sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลหอผู้ป่วย/แผนกของบุคลากร' });
         }
@@ -868,13 +786,22 @@ function createApiHandler(storage, config = {}) {
         for (const s of full.allUnitStaff) staffNameMap[s.staff_id] = s.full_name;
 
         const allUnitSwaps = storage.getSwaps(unit.unit_id);
+        const fifo = computeFifoBookingQueue({
+          storage,
+          unit,
+          activeStaff: full.staff,
+          dailyOverrideMap: full.dailyOverrideMap,
+          swaps: allUnitSwaps
+        });
+
         const myRequests = allUnitSwaps
           .filter(sw => sw.requester_staff_id === staff.staff_id || sw.target_staff_id === staff.staff_id)
           .map(sw => ({
             ...sw,
             is_requester: sw.requester_staff_id === staff.staff_id,
             requester_name: staffNameMap[sw.requester_staff_id] || sw.requester_staff_id,
-            target_name: sw.target_staff_id ? (staffNameMap[sw.target_staff_id] || sw.target_staff_id) : '-'
+            target_name: sw.target_staff_id ? (staffNameMap[sw.target_staff_id] || sw.target_staff_id) : '-',
+            fifo_queue: fifo.bySwapId[sw.swap_id] || null
           }));
 
         // สร้างแผนที่คำขอ PENDING รายวันของพยาบาลคนนี้เพื่อแสดงป้าย ⏳ บนปฏิทิน
@@ -902,7 +829,7 @@ function createApiHandler(storage, config = {}) {
         for (const iso of days) {
           const hm = full.evaluation.dailyHeatmap[iso];
           const dq = hm?.dailyQuotaMeta;
-          const horizonDay = checkAdvanceBookingHorizon(iso);
+          const horizonDay = checkHorizon(iso);
           const cell = myCells[iso] || null;
           const myPending = pendingByDate[iso] || null;
 
@@ -932,8 +859,12 @@ function createApiHandler(storage, config = {}) {
           const baseN = isRn ? (hm?.N?.regularRn || 0) : (hm?.N?.regularPn || 0);
           const maxN = isRn ? (dq?.effectiveMaxRnN ?? unit.max_rn_night) : (dq?.effectiveMaxPnN ?? unit.max_pn_night);
           const minN = isRn ? (dq?.effectiveMinRnN ?? unit.min_rn_night) : (dq?.effectiveMinPnN ?? unit.min_pn_night);
-          const baseOff = isRn ? (hm?.OFF?.rn || 0) : (hm?.OFF?.pn || 0);
-          const maxOff = isRn ? (dq?.maxRnOffToday ?? 0) : (dq?.maxPnOffToday ?? 0);
+          const dowInfo = getDayOfWeekOffCap(iso);
+          const dayFifoSum = fifo.dailySummary[iso];
+          const maxOff = isRn ? (dq?.rnRequestOffCap ?? dowInfo.rnRequestOffCap) : (dq?.pnRequestOffCap ?? dowInfo.pnRequestOffCap);
+          const usedOff = isRn
+            ? ((dayFifoSum?.rnOffApproved || 0) + (dayFifoSum?.rnOffPending || 0))
+            : ((dayFifoSum?.pnOffApproved || 0) + (dayFifoSum?.pnOffPending || 0));
 
           // นับรวมคนที่มี PENDING แต่ยังไม่ได้อยู่ในกะนั้นบนตารางจริง
           let extraPendingD = 0;
@@ -944,24 +875,22 @@ function createApiHandler(storage, config = {}) {
           for (const sid of pendingShiftByStaffN) {
             if (full.evaluation.cellMap[sid]?.[iso]?.shift_code !== 'N') extraPendingN++;
           }
-          let extraPendingOff = 0;
-          for (const sid of pendingOffByStaff) {
-            if (!OFF_CODES.has(full.evaluation.cellMap[sid]?.[iso]?.shift_code || '')) extraPendingOff++;
-          }
 
           const usedD = baseD + extraPendingD;
           const usedN = baseN + extraPendingN;
-          const usedOff = baseOff + extraPendingOff;
 
           let canBookD = true;
           let blockReasonD = null;
           let blockCodeD = null;
+          let waitlistD = false;
           let canBookN = true;
           let blockReasonN = null;
           let blockCodeN = null;
+          let waitlistN = false;
           let canRequestOff = true;
           let blockReasonOff = null;
           let blockCodeOff = null;
+          let waitlistOff = false;
 
           if (!horizonDay.valid) {
             canBookD = false;
@@ -977,24 +906,23 @@ function createApiHandler(storage, config = {}) {
             blockReasonD = blockReasonN = blockReasonOff = dupMsg;
             blockCodeD = blockCodeN = blockCodeOff = 'DUPLICATE_PENDING_BOOKING';
           } else {
+            // จังหวะที่ 1: บล็อกเฉพาะกฎความปลอดภัยส่วนบุคคล (Hard Block) ส่วนโควตาระดับแผนกเปิดให้ส่งเข้าคิว FIFO (Waitlist) ได้
             const dRule = checkSingleAssignmentRules({ storage, staff, workDate: iso, targetShiftCode: 'D', includePendingBookings: true });
-            const dQuota = dRule.valid
-              ? checkShiftTotalQuotaRule({ storage, unit, staff, workDate: iso, targetShiftCode: 'D', includePendingBookings: true })
-              : dRule;
-            if (!dQuota.valid) {
+            if (!dRule.valid) {
               canBookD = false;
-              blockReasonD = dQuota.message;
-              blockCodeD = dQuota.code;
+              blockReasonD = dRule.message;
+              blockCodeD = dRule.code;
+            } else if (usedD >= maxD) {
+              waitlistD = true;
             }
 
             const nRule = checkSingleAssignmentRules({ storage, staff, workDate: iso, targetShiftCode: 'N', includePendingBookings: true });
-            const nQuota = nRule.valid
-              ? checkShiftTotalQuotaRule({ storage, unit, staff, workDate: iso, targetShiftCode: 'N', includePendingBookings: true })
-              : nRule;
-            if (!nQuota.valid) {
+            if (!nRule.valid) {
               canBookN = false;
-              blockReasonN = nQuota.message;
-              blockCodeN = nQuota.code;
+              blockReasonN = nRule.message;
+              blockCodeN = nRule.code;
+            } else if (usedN >= maxN) {
+              waitlistN = true;
             }
 
             const offCheck = checkOffDaysRules({
@@ -1005,18 +933,21 @@ function createApiHandler(storage, config = {}) {
               endDate: iso,
               targetShiftCode: 'OFF',
               checkQuota: true,
-              checkDailyShiftCoverage: true,
+              checkDailyShiftCoverage: false,
               includePendingBookings: true
             });
             if (!offCheck.valid) {
               canRequestOff = false;
               blockReasonOff = offCheck.message;
               blockCodeOff = offCheck.code;
+            } else if (usedOff >= maxOff) {
+              waitlistOff = true;
             }
           }
 
           dayAvailability[iso] = {
             iso,
+            dayNameThai: dq?.dayNameThai || dowInfo.dayNameThai,
             holiday: full.holidayMap[iso] || null,
             myShift: cell?.shift_code || '',
             myRole: cell?.duty_role || '',
@@ -1028,12 +959,15 @@ function createApiHandler(storage, config = {}) {
             quotaN: { current: usedN, min: minN, max: maxN, remaining: Math.max(0, maxN - usedN) },
             quotaOff: { current: usedOff, max: maxOff, remaining: Math.max(0, maxOff - usedOff) },
             canBookD,
+            waitlistD,
             blockReasonD,
             blockCodeD,
             canBookN,
+            waitlistN,
             blockReasonN,
             blockCodeN,
             canRequestOff,
+            waitlistOff,
             blockReasonOff,
             blockCodeOff
           };
@@ -1088,6 +1022,7 @@ function createApiHandler(storage, config = {}) {
             max_consecutive_off_days: unit.max_consecutive_off_days
           },
           days,
+          shifts: storage.getShifts(),
           holidayMap: full.holidayMap,
           myCells,
           myStats,
@@ -1128,7 +1063,7 @@ function createApiHandler(storage, config = {}) {
           hospitalName: config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก',
           currentMonth: getCurrentThaiMonth(),
           todayDate: getCurrentThaiDate(),
-          masterPinDemoHint: String(process.env.CLEAR_ROSTER_PASSWORD || '1234').trim(),
+          masterPinDemoHint: config.seedDemoData ? String(process.env.CLEAR_ROSTER_PASSWORD || '1234').trim() : '',
           units: units.map(u => ({ ...u, pending_count: pendingByUnit[u.unit_id] || 0 })),
           headNurses
         });
@@ -1215,7 +1150,7 @@ function createApiHandler(storage, config = {}) {
             unit: null,
             units: [],
             month: monthStr,
-            horizon: checkAdvanceBookingHorizon(monthStr),
+            horizon: checkHorizon(monthStr),
             counts: { pending: 0, approved: 0, rejected: 0, cancelled: 0, total: 0 },
             evaluationSummary: { criticalCount: 0, warningCount: 0, isSafeToPublish: true },
             swaps: [],
@@ -1238,9 +1173,17 @@ function createApiHandler(storage, config = {}) {
         }
 
         const unitSwaps = allSwapsGlobal.filter(sw => sw.unit_id === unit.unit_id);
+        const adminFifo = computeFifoBookingQueue({
+          storage,
+          unit,
+          activeStaff: full.staff,
+          dailyOverrideMap: full.dailyOverrideMap,
+          swaps: unitSwaps
+        });
         const enrichedSwaps = unitSwaps.map(sw => {
           const reqStaff = staffMap[sw.requester_staff_id];
           const tgtStaff = sw.target_staff_id ? staffMap[sw.target_staff_id] : null;
+          const fifoInfo = adminFifo.bySwapId[sw.swap_id] || null;
           let canApprove = sw.status === 'PENDING';
           let blockCode = null;
           let blockReason = null;
@@ -1260,7 +1203,9 @@ function createApiHandler(storage, config = {}) {
               const maxCnt = sc === 'D'
                 ? (isRn ? (dq?.effectiveMaxRnD ?? unit.max_rn_day) : (dq?.effectiveMaxPnD ?? unit.max_pn_day))
                 : (isRn ? (dq?.effectiveMaxRnN ?? unit.max_rn_night) : (dq?.effectiveMaxPnN ?? unit.max_pn_night));
-              quotaSnapshot = `เวร ${sc} (${reqStaff.staff_type}): ${curCnt}/${maxCnt} คน`;
+              quotaSnapshot = fifoInfo
+                ? `เวร ${sc} (${reqStaff.staff_type}): ${curCnt}/${maxCnt} คน • ${fifoInfo.queue_label}`
+                : `เวร ${sc} (${reqStaff.staff_type}): ${curCnt}/${maxCnt} คน`;
 
               const r1 = checkSingleAssignmentRules({
                 storage,
@@ -1284,9 +1229,11 @@ function createApiHandler(storage, config = {}) {
                 blockReason = r2.message;
               }
             } else if (sw.request_type === 'PRE_OFF_REQUEST') {
-              const curOff = isRn ? (hm?.OFF?.rn || 0) : (hm?.OFF?.pn || 0);
-              const maxOff = isRn ? (dq?.maxRnOffToday ?? 0) : (dq?.maxPnOffToday ?? 0);
-              quotaSnapshot = `หยุดวันแรก (${reqStaff.staff_type}): ${curOff}/${maxOff} คน`;
+              const dowCap = getDayOfWeekOffCap(dStr);
+              const maxOff = isRn ? (dq?.rnRequestOffCap ?? dowCap.rnRequestOffCap) : (dq?.pnRequestOffCap ?? dowCap.pnRequestOffCap);
+              quotaSnapshot = fifoInfo
+                ? `ขอหยุด ${reqStaff.staff_type} วัน${dowCap.dayNameThai}: ${fifoInfo.queue_label}`
+                : `ขอหยุด ${reqStaff.staff_type} วัน${dowCap.dayNameThai} (โควตา ${maxOff} คน)`;
 
               const offChk = checkOffDaysRules({
                 storage,
@@ -1295,12 +1242,23 @@ function createApiHandler(storage, config = {}) {
                 startDate: dStr,
                 endDate: sw.requester_end_date || dStr,
                 targetShiftCode: sw.requester_shift_code || 'OFF',
-                checkQuota: true
+                checkQuota: true,
+                checkDailyShiftCoverage: false
               });
-              if (!offChk.valid) {
+              const capChk = offChk.valid
+                ? checkOffPolicyCapOnApprove({
+                  storage,
+                  unit,
+                  staff: reqStaff,
+                  startDate: dStr,
+                  endDate: sw.requester_end_date || dStr,
+                  excludeSwapId: sw.swap_id
+                })
+                : offChk;
+              if (!capChk.valid) {
                 canApprove = false;
-                blockCode = offChk.code;
-                blockReason = offChk.message;
+                blockCode = capChk.code;
+                blockReason = capChk.message;
               }
             } else {
               quotaSnapshot = 'ตรวจเงื่อนไขแลกเวรสายวิชาชีพเดียวกัน';
@@ -1332,7 +1290,8 @@ function createApiHandler(storage, config = {}) {
             can_approve: canApprove,
             block_code: blockCode,
             block_reason: blockReason,
-            quota_snapshot: quotaSnapshot
+            quota_snapshot: quotaSnapshot,
+            fifo_queue: fifoInfo
           };
         });
 
@@ -1387,369 +1346,12 @@ function createApiHandler(storage, config = {}) {
         });
       }
 
-      // 3. GET / POST / PUT /api/units
-      if (pathname === '/api/units') {
-        if (req.method === 'GET') {
-          if (!requireAuth()) return;
-          return sendJson(res, 200, { success: true, data: storage.getUnits() });
-        }
-        if (req.method === 'POST') {
-          if (!requireAuth(ADMIN_ROLES)) return;
-          const body = await readJsonBody(req);
-          if (!body.unit_name) {
-            return sendJson(res, 400, { success: false, message: 'กรุณาระบุชื่อหอผู้ป่วย/แผนก' });
-          }
-          if (body.max_consecutive_off_days !== undefined && Number(body.max_consecutive_off_days) > 9) {
-            return sendJson(res, 400, { success: false, code: 'MAX_OFF_CAP_9', message: 'เพดานขอหยุดต่อเนื่องสูงสุดต้องไม่เกิน 9 วัน' });
-          }
-          const saved = storage.upsertUnit(body);
-          logAudit({
-            action: 'UPSERT_UNIT',
-            unit_id: saved.unit_id,
-            detail: `บันทึกข้อมูลแผนก ${saved.unit_name} (โควตาหยุดเริ่มต้น ${saved.default_off_quota} วัน/เดือน, หยุดต่อเนื่องไม่เกิน ${saved.max_consecutive_off_days} วัน)`
-          });
-          return sendJson(res, 200, { success: true, data: saved });
-        }
-      }
-
-      const unitStaffMatch = pathname.match(/^\/api\/units\/([^/]+)\/staff$/);
-      if (unitStaffMatch) {
-        const unitId = decodeURIComponent(unitStaffMatch[1]);
-        const unit = storage.getUnitById(unitId);
-        if (!unit) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบแผนกที่ระบุ' });
-        }
-        if (req.method === 'GET') {
-          if (!requireAuth(MANAGER_ROLES, unitId)) return;
-          const assignedIds = storage.getUnitAssignedStaffIds(unitId);
-          const poolStaff = storage.getStaff({ activeOnly: true }).map(sanitizeStaff);
-          return sendJson(res, 200, {
-            success: true,
-            unit,
-            assignedStaffIds: assignedIds,
-            poolStaff
-          });
-        }
-        if (req.method === 'PUT') {
-          if (!requireAuth(MANAGER_ROLES, unitId)) return;
-          const body = await readJsonBody(req);
-          const staffIds = Array.isArray(body.staff_ids) ? [...new Set(body.staff_ids.map(x => String(x || '').trim()).filter(Boolean))] : [];
-
-          // กฎเหล็ก 1 พยาบาล อยู่ได้ทีละ 1 แผนก: ห้ามเลือกคนที่ประจำอยู่แผนกอื่นอยู่แล้ว (ต้องนำออกจากแผนกเดิมก่อน)
-          const unitsMap = {};
-          for (const u of storage.getUnits()) unitsMap[u.unit_id] = u.unit_name;
-          const assignedMap = storage.getStaffAssignedUnitsMap();
-          for (const sid of staffIds) {
-            const st = storage.getStaffById(sid);
-            if (!st) continue;
-            const otherUnits = [...new Set([
-              ...(assignedMap[sid] || []),
-              ...(st.primary_unit_id ? [st.primary_unit_id] : [])
-            ])].filter(u => u && u !== unitId);
-            if (otherUnits.length > 0) {
-              const otherNames = otherUnits.map(u => unitsMap[u] || u).join(', ');
-              return sendJson(res, 409, {
-                success: false,
-                code: 'STAFF_ALREADY_ASSIGNED_OTHER_UNIT',
-                staff_id: sid,
-                other_units: otherUnits,
-                message: `ไม่สามารถเลือก ${st.full_name} เข้าแผนกนี้ได้ เนื่องจากประจำอยู่ที่แผนก ${otherNames} อยู่แล้ว (กรุณานำออกจากแผนกเดิมก่อน)`
-              });
-            }
-          }
-
-          const savedIds = storage.setUnitStaffAssignments(unitId, staffIds);
-          logAudit({
-            action: 'ASSIGN_UNIT_STAFF',
-            unit_id: unitId,
-            detail: `เลือกพยาบาลเข้าแผนก ${unit.unit_name} จำนวน ${savedIds.length} คน`
-          });
-          const monthStr = body.month || getCurrentThaiMonth();
-          const payload = buildFullRosterResponse(unitId, monthStr);
-          return sendJson(res, 200, { success: true, assignedStaffIds: savedIds, ...payload });
-        }
-      }
-
-      const unitMatch = pathname.match(/^\/api\/units\/([^/]+)$/);
-      if (unitMatch && req.method === 'PUT') {
-        const unitId = decodeURIComponent(unitMatch[1]);
-        if (!requireAuth(MANAGER_ROLES, unitId)) return;
-        const body = await readJsonBody(req);
-        if (body.max_consecutive_off_days !== undefined && Number(body.max_consecutive_off_days) > 9) {
-          return sendJson(res, 400, { success: false, code: 'MAX_OFF_CAP_9', message: 'เพดานขอหยุดต่อเนื่องสูงสุดต้องไม่เกิน 9 วันตามข้อบังคับระบบ' });
-        }
-        const saved = storage.upsertUnit({ ...body, unit_id: unitId });
-        const applyMonth = String(body.apply_default_off_quota_month || '').trim();
-        let syncedCount = 0;
-        if (applyMonth && /^\d{4}-\d{2}$/.test(applyMonth) && body.default_off_quota !== undefined) {
-          const applyAllStaff = body.apply_default_off_quota_all_staff !== false;
-          let targetStaffList;
-          if (applyAllStaff) {
-            targetStaffList = storage.getStaff({ activeOnly: true });
-            // ซิงก์ค่า default_off_quota ให้ทุกแผนกสอดคล้องกัน เพื่อไม่ให้สลับแผนกแล้วเห็นค่าขัดแย้งกัน
-            for (const otherUnit of storage.getUnits()) {
-              if (otherUnit.unit_id !== unitId && Number(otherUnit.default_off_quota) !== Number(saved.default_off_quota)) {
-                storage.upsertUnit({ ...otherUnit, default_off_quota: saved.default_off_quota });
-              }
-            }
-          } else {
-            const staffInUnit = storage.getStaff({ unitId, activeOnly: true });
-            const unassignedPool = storage.getStaff({ activeOnly: true }).filter(
-              st => (!Array.isArray(st.assigned_units) || st.assigned_units.length === 0) && !st.primary_unit_id
-            );
-            targetStaffList = [...staffInUnit, ...unassignedPool];
-          }
-          const targetsMap = new Map();
-          for (const st of targetStaffList) targetsMap.set(st.staff_id, st);
-          for (const st of targetsMap.values()) {
-            storage.adjustStaffMonthlyOffQuota(st.staff_id, applyMonth, { exactQuota: saved.default_off_quota });
-            syncedCount++;
-          }
-        }
-        logAudit({
-          action: 'UPDATE_UNIT',
-          unit_id: saved.unit_id,
-          detail: `ปรับเกณฑ์แผนก ${saved.unit_name} (โควตาวันหยุดเริ่มต้น ${saved.default_off_quota} วัน/เดือน${syncedCount > 0 ? ` • อัปเดตโควตาเดือน ${applyMonth} จำนวน ${syncedCount} คน` : ''} | เพดานหยุดต่อเนื่อง ${saved.max_consecutive_off_days} วัน)`
+      // 4B/4C. Compensation Master & Meal Allowance Groups Routes (extracted module)
+      if (pathname.startsWith('/api/compensation-master') || pathname.startsWith('/api/meal-groups')) {
+        const handled = await handleCompensationRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage, requireAuth, logAudit, ADMIN_ROLES, MANAGER_ROLES
         });
-        return sendJson(res, 200, { success: true, data: saved, syncedQuotaStaffCount: syncedCount });
-      }
-
-      // 3B. POST /api/quotas/adjust — ปรับโควตาการหยุด เพิ่ม (+) / ลด (-) รายบุคคล ทั้งแผนก หรือซิงก์จากโควตาจำนวนรวมต่อกะ
-      if (req.method === 'POST' && pathname === '/api/quotas/adjust') {
-        const body = await readJsonBody(req);
-        const monthStr = body.month || getCurrentThaiMonth();
-        const unitId = body.unit_id || storage.getUnits()[0]?.unit_id;
-        if (!requireAuth(MANAGER_ROLES, unitId)) return;
-
-        if (body.sync_from_shift_quota && unitId) {
-          const prePayload = buildFullRosterResponse(unitId, monthStr);
-          const cap = prePayload.evaluation.monthlyCapacityBalance;
-          const syncedRnQuota = cap.rnStaffCount > 0
-            ? cap.recommendedRnOffQuota
-            : Number(prePayload.unit.default_off_quota ?? 15);
-          const syncedPnQuota = cap.pnStaffCount > 0
-            ? cap.recommendedPnOffQuota
-            : Number(prePayload.unit.default_off_quota ?? 15);
-          const staffInUnit = storage.getStaff({ unitId, activeOnly: true });
-          const results = [];
-          for (const st of staffInUnit) {
-            const qTarget = st.staff_type === 'RN' ? syncedRnQuota : syncedPnQuota;
-            results.push(storage.adjustStaffMonthlyOffQuota(st.staff_id, monthStr, { exactQuota: qTarget }));
-          }
-          logAudit({
-            action: 'SYNC_OFF_QUOTA_WITH_SHIFTS',
-            unit_id: unitId,
-            detail: `ซิงก์โควตาการหยุดรายเดือน ${monthStr} แยกสายวิชาชีพตามโควตากะ ➔ RN คนละ ${syncedRnQuota} วัน | PN คนละ ${syncedPnQuota} วัน`
-          });
-          const payload = buildFullRosterResponse(unitId, monthStr);
-          return sendJson(res, 200, {
-            success: true,
-            syncedQuota: syncedRnQuota,
-            syncedRnQuota,
-            syncedPnQuota,
-            adjusted: results,
-            ...payload
-          });
-        }
-
-        if (body.apply_all_staff) {
-          const allActiveStaff = storage.getStaff({ activeOnly: true });
-          const results = [];
-          for (const st of allActiveStaff) {
-            results.push(storage.adjustStaffMonthlyOffQuota(st.staff_id, monthStr, {
-              delta: body.delta,
-              exactQuota: body.exact_quota
-            }));
-          }
-          logAudit({
-            action: 'ADJUST_ALL_STAFF_OFF_QUOTA',
-            unit_id: unitId || 'ALL',
-            detail: `ปรับโควตาวันหยุดบุคลากรทุกคนในระบบประจำเดือน ${monthStr} จำนวน ${results.length} คน (${body.delta !== undefined ? (body.delta >= 0 ? `+${body.delta}` : body.delta) : `กำหนดเป็น ${body.exact_quota}`} วัน)`
-          });
-          const payload = buildFullRosterResponse(unitId, monthStr);
-          return sendJson(res, 200, { success: true, adjusted: results, ...payload });
-        }
-
-        if (body.apply_all_in_unit && unitId) {
-          const staffInUnit = storage.getStaff({ unitId, activeOnly: true });
-          const results = [];
-          for (const st of staffInUnit) {
-            results.push(storage.adjustStaffMonthlyOffQuota(st.staff_id, monthStr, {
-              delta: body.delta,
-              exactQuota: body.exact_quota
-            }));
-          }
-          logAudit({
-            action: 'ADJUST_UNIT_OFF_QUOTA',
-            unit_id: unitId,
-            detail: `ปรับโควตาวันหยุดทั้งแผนกประจำเดือน ${monthStr} (${body.delta !== undefined ? (body.delta >= 0 ? `+${body.delta}` : body.delta) : `กำหนดเป็น ${body.exact_quota}`} วัน)`
-          });
-          const payload = buildFullRosterResponse(unitId, monthStr);
-          return sendJson(res, 200, { success: true, adjusted: results, ...payload });
-        }
-
-        const staff = storage.getStaffById(body.staff_id);
-        if (!staff) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรที่ต้องการปรับโควตา' });
-        }
-
-        const result = storage.adjustStaffMonthlyOffQuota(staff.staff_id, monthStr, {
-          delta: body.delta,
-          exactQuota: body.exact_quota
-        });
-
-        logAudit({
-          action: 'ADJUST_OFF_QUOTA',
-          unit_id: unitId || staff.primary_unit_id,
-          detail: `ปรับโควตาการหยุดของ ${staff.full_name} (${staff.staff_type}) เดือน ${monthStr}: ${result.previous_quota} ➔ ${result.off_quota} วัน`
-        });
-
-        const payload = buildFullRosterResponse(unitId || staff.primary_unit_id, monthStr);
-        return sendJson(res, 200, { success: true, quotaResult: result, ...payload });
-      }
-
-      // 3C. POST /api/quotas/shift-adjust — ปรับโควตาจำนวนคนรวมต่อกะ (กะ D / กะ N) และโควตาหยุดรายวัน เพิ่ม (+) / ลด (-) เองได้
-      if (req.method === 'POST' && pathname === '/api/quotas/shift-adjust') {
-        const body = await readJsonBody(req);
-        const unitId = body.unit_id || storage.getUnits()[0]?.unit_id;
-        if (!requireAuth(MANAGER_ROLES, unitId)) return;
-        const unit = storage.getUnitById(unitId);
-        if (!unit) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลแผนกที่ต้องการปรับโควตากะ' });
-        }
-
-        // โหมด 1: ปรับโควตาจำนวนรวมต่อกะ หรือโควตาหยุด "เฉพาะวันที่เลือก"
-        if (body.work_date) {
-          const horizon = checkAdvanceBookingHorizon(body.work_date);
-          if (!horizon.valid) {
-            return sendJson(res, 400, { success: false, code: horizon.code, message: horizon.message });
-          }
-          const dailyResult = storage.adjustDailyShiftQuota(unitId, body.work_date, {
-            target: body.target || body.shift_code || 'D',
-            delta: body.delta,
-            exactQuota: body.exact_quota,
-            resetOverride: Boolean(body.reset_override)
-          });
-          logAudit({
-            action: 'ADJUST_DAILY_SHIFT_QUOTA',
-            unit_id: unitId,
-            detail: dailyResult.reset
-              ? `รีเซ็ตโควตากะ/โควตาหยุดวันที่ ${body.work_date} กลับเป็นค่ามาตรฐานแผนก`
-              : `ปรับโควตา [${dailyResult.target}] เฉพาะวันที่ ${body.work_date}: ${dailyResult.previous_quota} ➔ ${dailyResult.new_quota} คน`
-          });
-          const monthStr = body.month || String(body.work_date).slice(0, 7);
-          const payload = buildFullRosterResponse(unitId, monthStr);
-          return sendJson(res, 200, { success: true, dailyQuotaResult: dailyResult, ...payload });
-        }
-
-        // โหมด 2: ปรับโควตากะมาตรฐานของแผนก (รองรับแยกสาย RN_D, RN_D_MIN, RN_D_MAX, PN_D, RN_N, PN_N และรวมกะ D, N)
-        const targetCode = String(body.target || body.shift_code || 'D').toUpperCase();
-        const allowedUnitTargets = new Set([
-          'D', 'N',
-          'RN_D', 'RN_D_MIN', 'RN_D_MAX',
-          'PN_D', 'PN_D_MIN', 'PN_D_MAX',
-          'RN_N', 'RN_N_MIN', 'RN_N_MAX',
-          'PN_N', 'PN_N_MIN', 'PN_N_MAX'
-        ]);
-        if (!allowedUnitTargets.has(targetCode)) {
-          return sendJson(res, 400, { success: false, message: `รหัสเป้าหมายโควตากะไม่ถูกต้อง (${targetCode})` });
-        }
-        const shiftResult = storage.adjustUnitShiftQuota(unitId, {
-          target: targetCode,
-          shiftCode: targetCode,
-          delta: body.delta,
-          exactQuota: body.exact_quota
-        });
-        logAudit({
-          action: 'ADJUST_UNIT_SHIFT_QUOTA',
-          unit_id: unitId,
-          detail: `ปรับโควตากะ [${targetCode}] มาตรฐานแผนก ${unit.unit_name}: ${shiftResult.previous_quota} ➔ ${shiftResult.shift_quota} คน/กะ`
-        });
-        const monthStr = body.month || getCurrentThaiMonth();
-        const payload = buildFullRosterResponse(unitId, monthStr);
-        return sendJson(res, 200, { success: true, shiftQuotaResult: shiftResult, ...payload });
-      }
-
-      // 4. PUT /api/shifts/:shiftCode
-      const shiftMatch = pathname.match(/^\/api\/shifts\/([^/]+)$/);
-      if (shiftMatch && req.method === 'PUT') {
-        if (!requireAuth(ADMIN_ROLES)) return;
-        const shiftCode = decodeURIComponent(shiftMatch[1]).toUpperCase();
-        const body = await readJsonBody(req);
-        const updated = storage.updateShiftRates(shiftCode, body);
-        if (!updated) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบรหัสกะที่ต้องการแก้ไข' });
-        }
-        logAudit({
-          action: 'UPDATE_SHIFT_RATE',
-          detail: `ปรับอัตราค่าตอบแทนกะ ${shiftCode}: RN=${updated.rn_allowance_rate} (OT ${updated.rn_ot_rate}) | PN=${updated.pn_allowance_rate} (OT ${updated.pn_ot_rate})`
-        });
-        return sendJson(res, 200, { success: true, data: updated });
-      }
-
-      // 5. GET / POST / PUT /api/staff
-      if (pathname === '/api/staff') {
-        if (req.method === 'GET') {
-          if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return;
-          const data = storage.getStaff({
-            unitId: query.unitId || null,
-            staffType: query.staffType || null,
-            includeFloat: query.includeFloat === 'true',
-            activeOnly: query.activeOnly === 'true'
-          }).map(sanitizeStaff);
-          return sendJson(res, 200, { success: true, data });
-        }
-        if (req.method === 'POST') {
-          const body = await readJsonBody(req);
-          if (!requireAuth(MANAGER_ROLES, body.primary_unit_id || null)) return;
-          if (!body.first_name || !body.last_name) {
-            return sendJson(res, 400, { success: false, message: 'กรุณากรอกชื่อและนามสกุลบุคลากร' });
-          }
-          const incomingType = String(body.staff_type || 'RN').toUpperCase();
-          if (incomingType === 'PN' && Boolean(body.is_in_charge)) {
-            return sendJson(res, 400, {
-              success: false,
-              code: 'PN_CANNOT_BE_IN_CHARGE',
-              message: 'ไม่อนุญาตให้ตั้งผู้ช่วยพยาบาล (PN) เป็นหัวหน้าเวร (In-Charge) ต้องเป็นพยาบาลวิชาชีพ (RN) เท่านั้น'
-            });
-          }
-          if (incomingType === 'RN' && !String(body.license_no || '').trim()) {
-            return sendJson(res, 400, { success: false, message: 'พยาบาลวิชาชีพ (RN) ต้องระบุเลขใบประกอบวิชาชีพสภาการพยาบาล' });
-          }
-          const saved = storage.upsertStaff(body);
-          logAudit({
-            action: 'UPSERT_STAFF',
-            unit_id: saved.primary_unit_id,
-            detail: `บันทึกบุคลากร [${saved.staff_type}] ${saved.full_name} (${saved.staff_id} | ระดับ ${saved.clinical_ladder}${saved.is_in_charge ? ' | ⭐ In-Charge' : ''})`
-          });
-          return sendJson(res, 200, { success: true, data: sanitizeStaff(saved) });
-        }
-      }
-
-      const staffMatch = pathname.match(/^\/api\/staff\/([^/]+)$/);
-      if (staffMatch && req.method === 'PUT') {
-        const staffId = decodeURIComponent(staffMatch[1]);
-        const body = await readJsonBody(req);
-        const existingStaff = storage.getStaffById(staffId);
-        if (!existingStaff) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรที่ต้องการแก้ไข' });
-        }
-        if (!requireAuth(MANAGER_ROLES, existingStaff.primary_unit_id || body.primary_unit_id || null)) return;
-        const effectiveType = String(body.staff_type || existingStaff.staff_type || 'RN').toUpperCase();
-        if (effectiveType === 'PN' && Boolean(body.is_in_charge)) {
-          return sendJson(res, 400, {
-            success: false,
-            code: 'PN_CANNOT_BE_IN_CHARGE',
-            message: `ไม่อนุญาตให้ตั้งผู้ช่วยพยาบาล (${existingStaff.full_name} - PN) เป็นหัวหน้าเวร (In-Charge) ต้องเป็นพยาบาลวิชาชีพ (RN) เท่านั้น`
-          });
-        }
-        const saved = storage.upsertStaff({ ...body, staff_id: staffId });
-        logAudit({
-          action: 'UPDATE_STAFF',
-          unit_id: saved.primary_unit_id,
-          detail: `แก้ไขข้อมูลบุคลากร [${saved.staff_type}] ${saved.full_name} (${saved.staff_id}${saved.is_in_charge ? ' | ⭐ In-Charge' : ' | ปกติ'})`
-        });
-        return sendJson(res, 200, { success: true, data: sanitizeStaff(saved) });
+        if (handled) return;
       }
 
       // 6. GET /api/roster
@@ -1758,7 +1360,7 @@ function createApiHandler(storage, config = {}) {
         const units = storage.getUnits();
         const monthStr = query.month || getCurrentThaiMonth();
         if (units.length === 0) {
-          const horizon = checkAdvanceBookingHorizon(monthStr);
+          const horizon = checkHorizon(monthStr);
           return sendJson(res, 200, {
             success: true,
             emptyState: true,
@@ -1774,9 +1376,10 @@ function createApiHandler(storage, config = {}) {
             advanceLimitMessage: horizon.valid ? null : horizon.message,
             isPublished: false,
             shifts: storage.getShifts(),
+            allShifts: storage.getShifts({ includeInactive: true }),
             staff: [],
             allUnitStaff: [],
-            allPoolStaff: storage.getStaff({ activeOnly: true }).map(sanitizeStaff),
+            allPoolStaff: storage.getStaff({ activeOnly: true }).map(enrichStaffWithAuth),
             allPoolStats: [],
             crossUnitCellsMap: {},
             quotaMap: {},
@@ -1795,14 +1398,14 @@ function createApiHandler(storage, config = {}) {
       // 7. POST /api/roster/cell (บังคับครบทุกกฎ: ห้ามจองเกิน 2 เดือนล่วงหน้า, ห้าม D/N เกิน 3 วันติด, ห้าม N->D, ห้ามหยุดต่อเนื่องเกิน 9 วัน, ตรวจโควตาการหยุด)
       if (req.method === 'POST' && pathname === '/api/roster/cell') {
         const body = await readJsonBody(req);
-        const { unit_id, staff_id, work_date, shift_code, duty_role, assigned_zone, is_overtime, note, allowForce } = body;
+        const { unit_id, staff_id, work_date, shift_code, duty_role, assigned_zone, is_overtime, note, badge_color, custom_start_time, custom_end_time, is_adhoc, allowForce } = body;
         if (!requireAuth(MANAGER_ROLES, unit_id || null)) return;
         if (!unit_id || !staff_id || !work_date) {
           return sendJson(res, 400, { success: false, message: 'ข้อมูล unit_id, staff_id หรือ work_date ไม่ครบถ้วน' });
         }
 
         if (!allowForce) {
-          const horizon = checkAdvanceBookingHorizon(work_date);
+          const horizon = checkHorizon(work_date);
           if (!horizon.valid) {
             return sendJson(res, 400, { success: false, code: horizon.code, message: horizon.message });
           }
@@ -1854,12 +1457,21 @@ function createApiHandler(storage, config = {}) {
           return sendJson(res, 200, { success: true, ...payload });
         }
 
+        const shiftDef = storage.getShiftMap({ includeInactive: true })[upperCode];
+        if (!shiftDef) {
+          return sendJson(res, 400, {
+            success: false,
+            code: 'UNKNOWN_SHIFT_CODE',
+            message: `ไม่พบรหัสเวร/การลา "${upperCode}" ในฐานข้อมูล Master`
+          });
+        }
+
         let resolvedDutyRole = duty_role || 'BEDSIDE';
         if (resolvedDutyRole === 'IN_CHARGE' && staff.staff_type !== 'RN') {
           return sendJson(res, 400, {
             success: false,
             code: 'PN_CANNOT_BE_IN_CHARGE',
-            message: `ไม่อนุญาตให้ตั้งผู้ช่วยพยาบาล (${staff.full_name} - PN) เป็นหัวหน้าเวร (In-Charge) ต้องเป็นพยาบาลวิชาชีพ (RN) เท่านั้น`
+            message: `ไม่อนุญาตให้ตั้งผู้ช่วยพยาบาล (${staff.full_name} - PN) เป็น${DUTY_ROLE_LABELS.IN_CHARGE} ต้องเป็นพยาบาลวิชาชีพ (RN) เท่านั้น`
           });
         }
 
@@ -1912,7 +1524,8 @@ function createApiHandler(storage, config = {}) {
             startDate: work_date,
             endDate: work_date,
             targetShiftCode: upperCode,
-            checkQuota: true
+            checkQuota: true,
+            checkDailyShiftCoverage: false
           });
           if (!offCheck.valid) {
             return sendJson(res, 409, {
@@ -1931,7 +1544,11 @@ function createApiHandler(storage, config = {}) {
           duty_role: resolvedDutyRole,
           assigned_zone: assigned_zone || '',
           is_overtime: Boolean(is_overtime),
-          note: note || ''
+          note: note || '',
+          badge_color: badge_color || '',
+          custom_start_time: custom_start_time || '',
+          custom_end_time: custom_end_time || '',
+          is_adhoc: Boolean(is_adhoc)
         });
         // ย้ายดาวหัวหน้าเวร (IN_CHARGE ⭐) จากคนเดิมในกะเดียวกันของวันนั้นมาให้คนใหม่อัตโนมัติ (1 กะมี 1 ดาวเสมอ)
         if (resolvedDutyRole === 'IN_CHARGE' && (upperCode === 'D' || upperCode === 'N') && body.exclusive_in_charge !== false) {
@@ -1940,7 +1557,7 @@ function createApiHandler(storage, config = {}) {
         logAudit({
           action: 'UPSERT_ROSTER_CELL',
           unit_id,
-          detail: `ปรับเวร ${staff.full_name} วันที่ ${work_date}: ${upperCode}${resolvedDutyRole === 'IN_CHARGE' ? ' ⭐ In-Charge' : ''}${is_overtime ? ' (OT)' : ''}`
+          detail: `ปรับเวร ${staff.full_name} วันที่ ${work_date}: ${upperCode}${resolvedDutyRole === 'IN_CHARGE' ? ` ⭐ ${DUTY_ROLE_LABELS.IN_CHARGE}` : ''}${is_overtime ? ' (OT)' : ''}`
         });
 
         const monthStr = work_date.slice(0, 7);
@@ -1948,42 +1565,13 @@ function createApiHandler(storage, config = {}) {
         return sendJson(res, 200, { success: true, ...payload });
       }
 
-      // 8. POST /api/roster/auto-generate (ตรวจห้ามจัดตารางล่วงหน้าเกิน 2 เดือน)
+      // 8. POST /api/roster/auto-generate (ยกเลิกการใช้งานระบบเติมเวรอัตโนมัติแล้ว)
       if (req.method === 'POST' && pathname === '/api/roster/auto-generate') {
-        const body = await readJsonBody(req);
-        const unitId = body.unitId || storage.getUnits()[0]?.unit_id;
-        if (!requireAuth(MANAGER_ROLES, unitId)) return;
-        const monthStr = body.month || getCurrentThaiMonth();
-
-        const horizon = checkAdvanceBookingHorizon(monthStr);
-        if (!horizon.valid) {
-          return sendJson(res, 400, { success: false, code: horizon.code, message: horizon.message });
-        }
-
-        const unit = storage.getUnitById(unitId);
-        if (!unit) {
-          return sendJson(res, 404, { success: false, message: 'ไม่พบแผนกที่ระบุ' });
-        }
-
-        const genInfo = generateUnitMonthlyRoster({
-          storage,
-          unit,
-          monthStr,
-          preserveLeaves: body.preserveLeaves !== false,
-          preserveApproved: body.preserveApproved !== false
+        return sendJson(res, 410, {
+          success: false,
+          code: 'AUTO_ROSTER_DISABLED',
+          message: 'ระบบเติมเวรอัตโนมัติถูกยกเลิกการใช้งานแล้ว กรุณาจัดตารางเวรด้วยตนเอง'
         });
-
-        const preservedMsg = genInfo.preservedCells > 0
-          ? ` (ล็อกและคงรายการที่จอง/อนุมัติ/ลาไว้แล้ว ${genInfo.preservedCells} ช่อง)`
-          : '';
-        logAudit({
-          action: 'AUTO_GENERATE',
-          unit_id: unit.unit_id,
-          detail: `จัดตารางเวรอัตโนมัติ (D 07:00-19:00 / N 19:00-07:00) ประจำเดือน ${monthStr} จำนวน ${genInfo.staffCount} คน${preservedMsg}`
-        });
-
-        const payload = buildFullRosterResponse(unitId, monthStr);
-        return sendJson(res, 200, { success: true, genInfo, ...payload });
       }
 
       // 9. POST /api/roster/publish
@@ -1993,7 +1581,7 @@ function createApiHandler(storage, config = {}) {
         if (!requireAuth(MANAGER_ROLES, unitId)) return;
         const monthStr = body.month || getCurrentThaiMonth();
 
-        const horizon = checkAdvanceBookingHorizon(monthStr);
+        const horizon = checkHorizon(monthStr);
         if (!horizon.valid) {
           return sendJson(res, 400, { success: false, code: horizon.code, message: horizon.message });
         }
@@ -2034,21 +1622,7 @@ function createApiHandler(storage, config = {}) {
         if (!requireAuth(MANAGER_ROLES, unitId)) return;
         const monthStr = body.month || getCurrentThaiMonth();
         const inputPwd = String(body.confirm_password ?? '').trim();
-
-        const unitHeads = storage.getStaff({ unitId, activeOnly: true }).filter(s => s.clinical_ladder === 'HEAD' || s.system_role === 'HEAD_NURSE');
-        const allHeads = unitHeads.length > 0
-          ? unitHeads
-          : storage.getStaff({ activeOnly: true }).filter(s => s.clinical_ladder === 'HEAD' || s.system_role === 'HEAD_NURSE');
-
-        const curAuthRec = currentAuth.auth_id ? storage.getUserAuthById(currentAuth.auth_id) : null;
-        const isOwnSecretValid = curAuthRec ? storage.verifyAuthSecret(curAuthRec, inputPwd) : false;
-
-        const isValidPwd = Boolean(inputPwd) && (
-          isOwnSecretValid ||
-          storage.verifyMasterAdminPin(inputPwd) ||
-          allHeads.some(h => storage.verifyStaffPin(h, inputPwd))
-        );
-        if (!isValidPwd) {
+        if (!verifyActionConfirmPassword(inputPwd, unitId)) {
           return sendJson(res, 401, {
             success: false,
             code: 'INVALID_CLEAR_PASSWORD',
@@ -2157,12 +1731,12 @@ function createApiHandler(storage, config = {}) {
           if (!requester) {
             return sendJson(res, 400, { success: false, message: 'กรุณาเลือกผู้ยื่นคำขอ' });
           }
-          const unit = storage.getUnitById(body.unit_id || requester.assigned_units?.[0] || requester.primary_unit_id) || storage.getUnits()[0];
+          const unit = resolveUnitForStaff(requester, body.unit_id);
 
           // ตรวจห้ามจองล่วงหน้าเกิน 2 เดือนทุกประเภทคำขอ
           const datesToVerify = [body.requester_date, body.requester_end_date, body.target_date].filter(Boolean);
           for (const dt of datesToVerify) {
-            const horizon = checkAdvanceBookingHorizon(dt);
+            const horizon = checkHorizon(dt);
             if (!horizon.valid) {
               return sendJson(res, 400, { success: false, code: horizon.code, message: horizon.message });
             }
@@ -2175,6 +1749,13 @@ function createApiHandler(storage, config = {}) {
             }
             const endDate = body.requester_end_date || body.requester_date;
             const leaveCode = String(body.requester_shift_code || 'OFF').toUpperCase();
+            if (!OFF_CODES.has(leaveCode)) {
+              return sendJson(res, 400, {
+                success: false,
+                code: 'INVALID_LEAVE_CODE',
+                message: `รหัส "${leaveCode}" ไม่ใช่ประเภทวันหยุดหรือวันลาในฐานข้อมูล Master`
+              });
+            }
 
             // ตรวจไม่ให้ยื่นคำขอซ้ำวันเดิมที่ยังมีคำขอรออนุมัติค้างอยู่
             const existingPendingMap = getPendingBookingsMapForStaff({
@@ -2200,7 +1781,7 @@ function createApiHandler(storage, config = {}) {
               endDate,
               targetShiftCode: leaveCode,
               checkQuota: true,
-              checkDailyShiftCoverage: true,
+              checkDailyShiftCoverage: Boolean(body.strict_quota),
               includePendingBookings: true
             });
             if (!offCheck.valid) {
@@ -2216,13 +1797,15 @@ function createApiHandler(storage, config = {}) {
               requester_shift_code: leaveCode,
               reason: body.reason || 'ขอหยุดล่วงหน้า'
             });
+            const fifoAfter = computeFifoBookingQueue({ storage, unit });
+            const queueInfo = fifoAfter.bySwapId[created.swap_id] || null;
             storage.addAuditLog({
               action: 'PRE_OFF_REQUEST',
               actor: requester.full_name,
               unit_id: created.unit_id,
-              detail: `${requester.full_name} (${requester.staff_type}) ขอหยุด ${leaveCode} วันที่ ${created.requester_date} ถึง ${endDate} (${offCheck.requestedDaysCount} วัน)`
+              detail: `${requester.full_name} (${requester.staff_type}) ขอหยุด ${leaveCode} วันที่ ${created.requester_date} ถึง ${endDate} (${offCheck.requestedDaysCount} วัน)${queueInfo ? ` [${queueInfo.queue_label}]` : ''}`
             });
-            return sendJson(res, 200, { success: true, data: created });
+            return sendJson(res, 200, { success: true, data: created, queueInfo });
           }
 
           // โหมดที่ 2: ขอจองเวรล่วงหน้า (SHIFT_BOOKING — D หรือ N)
@@ -2260,22 +1843,24 @@ function createApiHandler(storage, config = {}) {
               return sendJson(res, 400, { success: false, code: ruleCheck.code, message: ruleCheck.message });
             }
 
-            const shiftQuotaCheck = checkShiftTotalQuotaRule({
-              storage,
-              unit,
-              staff: requester,
-              workDate: body.requester_date,
-              targetShiftCode: bookShift,
-              isOvertime: Boolean(body.is_overtime),
-              includePendingBookings: true
-            });
-            if (!shiftQuotaCheck.valid) {
-              return sendJson(res, 400, {
-                success: false,
-                code: shiftQuotaCheck.code,
-                roleCode: shiftQuotaCheck.roleCode || null,
-                message: shiftQuotaCheck.message
+            if (body.strict_quota) {
+              const shiftQuotaCheck = checkShiftTotalQuotaRule({
+                storage,
+                unit,
+                staff: requester,
+                workDate: body.requester_date,
+                targetShiftCode: bookShift,
+                isOvertime: Boolean(body.is_overtime),
+                includePendingBookings: true
               });
+              if (!shiftQuotaCheck.valid) {
+                return sendJson(res, 400, {
+                  success: false,
+                  code: shiftQuotaCheck.code,
+                  roleCode: shiftQuotaCheck.roleCode || null,
+                  message: shiftQuotaCheck.message
+                });
+              }
             }
 
             const created = storage.createSwapRequest({
@@ -2287,13 +1872,15 @@ function createApiHandler(storage, config = {}) {
               requester_shift_code: bookShift,
               reason: body.reason || `ขอจองเวร ${bookShift} ล่วงหน้า`
             });
+            const fifoAfter = computeFifoBookingQueue({ storage, unit });
+            const queueInfo = fifoAfter.bySwapId[created.swap_id] || null;
             storage.addAuditLog({
               action: 'SHIFT_BOOKING',
               actor: requester.full_name,
               unit_id: created.unit_id,
-              detail: `${requester.full_name} (${requester.staff_type}) ยื่นจองเวร ${bookShift} ล่วงหน้า วันที่ ${created.requester_date}`
+              detail: `${requester.full_name} (${requester.staff_type}) ยื่นจองเวร ${bookShift} ล่วงหน้า วันที่ ${created.requester_date}${queueInfo ? ` [${queueInfo.queue_label}]` : ''}`
             });
-            return sendJson(res, 200, { success: true, data: created });
+            return sendJson(res, 200, { success: true, data: created, queueInfo });
           }
 
           // โหมดที่ 3: ขอแลกเวร (SWAP)
@@ -2355,10 +1942,22 @@ function createApiHandler(storage, config = {}) {
               startDate: swap.requester_date,
               endDate,
               targetShiftCode: swap.requester_shift_code || 'OFF',
-              checkQuota: true
+              checkQuota: true,
+              checkDailyShiftCoverage: false
             });
             if (!offCheck.valid) {
               return { ok: false, statusCode: 409, code: offCheck.code, message: offCheck.message };
+            }
+            const capCheck = checkOffPolicyCapOnApprove({
+              storage,
+              unit,
+              staff: requester,
+              startDate: swap.requester_date,
+              endDate,
+              excludeSwapId: swap.swap_id
+            });
+            if (!capCheck.valid) {
+              return { ok: false, statusCode: 409, code: capCheck.code, message: capCheck.message };
             }
 
             const cells = offCheck.requestedDates.map(d => ({
@@ -2494,13 +2093,26 @@ function createApiHandler(storage, config = {}) {
         return { ok: true, data: updated };
       }
 
-      if (req.method === 'POST' && pathname === '/api/admin/swaps/approve-batch') {
+      if (req.method === 'POST' && (pathname === '/api/admin/swaps/approve-batch' || pathname === '/api/swaps/auto-allocate')) {
         const body = await readJsonBody(req);
-        const unitId = body.unitId;
+        const unitId = body.unitId || body.unit_id;
         if (!requireAuth(MANAGER_ROLES, unitId || null)) return;
         const reviewedBy = currentAuth.displayName || body.reviewed_by || 'หัวหน้าพยาบาล (Mobile Admin)';
-        const pendingSwaps = storage.getSwaps(unitId || null).filter(s => s.status === 'PENDING');
+        const monthFilter = String(body.month || '').trim();
+        const rejectWaitlist = Boolean(body.reject_waitlist);
+
+        // เรียงคำขอ PENDING ตามลำดับเวลาที่ส่งเข้ามาก่อน (FIFO: created_at ASC, swap_id ASC)
+        const pendingSwaps = storage.getSwaps(unitId || null)
+          .filter(s => s.status === 'PENDING' && (!monthFilter || String(s.requester_date || '').startsWith(monthFilter) || String(s.requester_end_date || '').startsWith(monthFilter)))
+          .sort((a, b) => {
+            const ta = String(a.created_at || '');
+            const tb = String(b.created_at || '');
+            if (ta !== tb) return ta.localeCompare(tb);
+            return String(a.swap_id || '').localeCompare(String(b.swap_id || ''));
+          });
+
         const approvedIds = [];
+        const rejectedIds = [];
         const skipped = [];
 
         for (const sw of pendingSwaps) {
@@ -2508,10 +2120,19 @@ function createApiHandler(storage, config = {}) {
             swapId: sw.swap_id,
             decision: 'APPROVED',
             reviewedBy,
-            reviewNote: body.review_note || 'อนุมัติรวดเดียวผ่าน Mobile Admin'
+            reviewNote: body.review_note || 'อนุมัติตามลำดับคิวการจอง (FIFO)'
           });
           if (outcome.ok) {
             approvedIds.push(sw.swap_id);
+          } else if (rejectWaitlist && (outcome.code === 'DAILY_RN_OFF_QUOTA_FULL' || outcome.code === 'DAILY_PN_OFF_QUOTA_FULL' || outcome.code === 'SHIFT_QUOTA_FULL')) {
+            const rej = applySwapReviewDecision({
+              swapId: sw.swap_id,
+              decision: 'REJECTED',
+              reviewedBy,
+              reviewNote: `เกินโควตาประจำวัน (คิวสำรอง FIFO): ${outcome.message}`
+            });
+            if (rej.ok) rejectedIds.push(sw.swap_id);
+            else skipped.push({ swap_id: sw.swap_id, code: outcome.code, message: outcome.message });
           } else {
             skipped.push({ swap_id: sw.swap_id, code: outcome.code, message: outcome.message });
           }
@@ -2519,9 +2140,12 @@ function createApiHandler(storage, config = {}) {
 
         return sendJson(res, 200, {
           success: true,
+          mode: 'FIFO',
           approvedCount: approvedIds.length,
+          rejectedCount: rejectedIds.length,
           skippedCount: skipped.length,
           approvedIds,
+          rejectedIds,
           skipped
         });
       }
@@ -2587,156 +2211,47 @@ function createApiHandler(storage, config = {}) {
         return sendJson(res, 200, { success: true, data: cancelled });
       }
 
-      // 13. GET /api/reports/payroll
-      if (req.method === 'GET' && pathname === '/api/reports/payroll') {
-        if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return;
-        const unitId = query.unitId || storage.getUnits()[0]?.unit_id;
-        const monthStr = query.month || getCurrentThaiMonth();
-        const full = buildFullRosterResponse(unitId, monthStr);
-        const stats = full.evaluation.staffStats;
-
-        const totals = stats.reduce((acc, s) => {
-          acc.totalHours += s.total_hours;
-          acc.totalD += s.count_d;
-          acc.totalN += s.count_n;
-          acc.totalOT += s.count_ot;
-          acc.totalHolidayWork += Number(s.count_holiday_work || 0);
-          acc.totalHolidayPay += Number(s.holiday_allowance || 0);
-          acc.totalPay += s.total_allowance;
-          if (s.staff_type === 'RN') acc.rnPay += s.total_allowance;
-          else acc.pnPay += s.total_allowance;
-          return acc;
-        }, { totalHours: 0, totalD: 0, totalN: 0, totalOT: 0, totalHolidayWork: 0, totalHolidayPay: 0, totalPay: 0, rnPay: 0, pnPay: 0 });
-
-        return sendJson(res, 200, {
-          success: true,
-          unit: full.unit,
-          month: monthStr,
-          shifts: full.shifts,
-          holidays: full.holidays,
-          staffStats: stats,
-          totals
+      // 13. Payroll Reports, DOCX Export & Monthly Snapshot Routes (extracted module)
+      if (pathname.startsWith('/api/reports/payroll') || pathname.startsWith('/api/payroll/snapshots')) {
+        const handled = await handleReportRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage, config,
+          requireAuth, logAudit, getCurrentAuth: () => currentAuth, getCurrentThaiMonth,
+          buildFullRosterResponse, ADMIN_ROLES, MANAGER_ROLES
         });
+        if (handled) return;
       }
 
-      // 13B. GET / POST / DELETE / SYNC วันหยุดราชการและวันหยุดนักขัตฤกษ์ประเทศไทย (/api/holidays)
-      if (pathname === '/api/holidays') {
-        if (req.method === 'GET') {
-          if (!requireAuth()) return;
-          const data = storage.getHolidays({
-            year: query.year || null,
-            month: query.month || null,
-            activeOnly: query.includeInactive !== 'true'
-          });
-          return sendJson(res, 200, { success: true, data });
-        }
-        if (req.method === 'POST') {
-          if (!requireAuth(MANAGER_ROLES)) return;
-          const body = await readJsonBody(req);
-          if (!body.holiday_date || !body.holiday_name_th) {
-            return sendJson(res, 400, { success: false, message: 'กรุณาระบุวันที่ (YYYY-MM-DD) และชื่อวันหยุด' });
-          }
-          const saved = storage.upsertHoliday({
-            holiday_date: body.holiday_date,
-            holiday_name_th: body.holiday_name_th,
-            holiday_type: body.holiday_type || 'SPECIAL',
-            source: 'CUSTOM',
-            is_active: body.is_active !== false
-          });
-          logAudit({
-            action: 'UPSERT_HOLIDAY',
-            unit_id: body.unit_id || null,
-            detail: `บันทึกวันหยุดพิเศษ/นักขัตฤกษ์: ${saved.holiday_date} — ${saved.holiday_name_th} (${saved.holiday_type})`
-          });
-          return sendJson(res, 200, { success: true, data: saved, allHolidays: storage.getHolidays({ activeOnly: true }) });
-        }
-      }
-
-      const holidayDeleteMatch = pathname.match(/^\/api\/holidays\/(\d{4}-\d{2}-\d{2})$/);
-      if (holidayDeleteMatch && req.method === 'DELETE') {
-        if (!requireAuth(MANAGER_ROLES)) return;
-        const dateIso = holidayDeleteMatch[1];
-        const delRes = storage.deleteHoliday(dateIso);
-        logAudit({
-          action: 'DELETE_HOLIDAY',
-          unit_id: query.unitId || null,
-          detail: `ลบวันหยุดออกจากปฏิทินระบบ: ${dateIso}`
+      // 13A. Strategic Nursing Workforce Planning, What-If Simulator & Executive DOCX Export
+      if (pathname.startsWith('/api/workforce')) {
+        const handled = await handleWorkforceRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage, config,
+          requireAuth, logAudit, getCurrentAuth: () => currentAuth, getCurrentThaiMonth,
+          ADMIN_ROLES, MANAGER_ROLES
         });
-        return sendJson(res, 200, { success: true, ...delRes, allHolidays: storage.getHolidays({ activeOnly: true }) });
+        if (handled) return;
       }
 
-      if (req.method === 'POST' && pathname === '/api/holidays/sync') {
-        if (!requireAuth(MANAGER_ROLES)) return;
-        const body = await readJsonBody(req);
-        const GOOGLE_TH_HOLIDAY_ICS = 'https://calendar.google.com/calendar/ical/th.th%23holiday%40group.v.calendar.google.com/public/basic.ics';
-        let syncMode = 'online_google_ics';
-        let syncedItems = [];
-
-        if (!body.offlineOnly) {
-          try {
-            const resp = await fetch(GOOGLE_TH_HOLIDAY_ICS, {
-              signal: AbortSignal.timeout ? AbortSignal.timeout(7000) : undefined
-            });
-            if (resp.ok) {
-              const icsText = await resp.text();
-              syncedItems = parseThaiHolidaysIcs(icsText);
-            }
-          } catch (netErr) {
-            // เครื่องอยู่ในเครือข่ายปิดหรือไม่มีอินเทอร์เน็ต -> ใช้ชุดวันหยุดราชการไทย Built-in ในเครื่องแทนโดยไม่เกิดข้อผิดพลาด
-          }
-        }
-
-        if (syncedItems.length === 0) {
-          syncMode = 'offline_builtin_seed';
-          syncedItems = INITIAL_THAI_HOLIDAYS;
-        } else {
-          // ผสานข้อมูลพื้นฐานในตัวร่วมกับข้อมูลออนไลน์เพื่อให้ครบทุกปี 2025-2028+
-          const onlineDates = new Set(syncedItems.map(x => x.holiday_date));
-          for (const seedH of INITIAL_THAI_HOLIDAYS) {
-            if (!onlineDates.has(seedH.holiday_date)) {
-              syncedItems.push(seedH);
-            }
-          }
-        }
-
-        const statsSync = storage.bulkSyncHolidays(syncedItems, { preserveCustom: true });
-        logAudit({
-          action: 'SYNC_THAI_HOLIDAYS',
-          unit_id: body.unit_id || null,
-          detail: `ซิงก์ปฏิทินวันหยุดประเทศไทยสำเร็จ (${syncMode === 'online_google_ics' ? 'Google Thai Holidays Online' : 'ฐานข้อมูลวันหยุดไทยในเครื่อง'} — อัปเดต ${statsSync.upsertedCount} วัน)`
+      // 13A-2. Time Attendance, Configurable Master Policy & Net Payroll Reconciliation
+      if (pathname.startsWith('/api/attendance/')) {
+        const handled = await handleAttendanceRoutes(req, res, {
+          pathname, query, readJsonBody, sendJson, storage, config,
+          requireAuth, logAudit, getCurrentAuth: () => currentAuth, getCurrentThaiMonth,
+          ADMIN_ROLES, MANAGER_ROLES
         });
+        if (handled) return;
+      }
 
-        return sendJson(res, 200, {
-          success: true,
-          syncMode,
-          ...statsSync,
-          allHolidays: storage.getHolidays({ activeOnly: true })
+      // 13A-3. Executive & Operations Command Dashboard Overview
+      if (pathname.startsWith('/api/dashboard/')) {
+        const handled = await handleDashboardRoutes(req, res, {
+          pathname, query, sendJson, storage,
+          requireAuth, getCurrentAuth: () => currentAuth, getCurrentThaiMonth,
+          MANAGER_ROLES
         });
+        if (handled) return;
       }
 
-      // 14. ENTERPRISE APIs: Auth Sessions, Attendance Logs, SBAR Handover, Payroll Snapshots, Notification Outbox
-      if (req.method === 'POST' && pathname === '/api/auth/logout') {
-        const body = await readJsonBody(req);
-        const token = body.token || extractSessionToken();
-        const revoked = storage.revokeSession(token);
-        if (currentAuth) {
-          logAudit({
-            action: 'USER_LOGOUT',
-            unit_id: null,
-            detail: `ออกจากระบบ (${currentAuth.username})`
-          });
-        }
-        return sendJson(res, 200, { success: true, revoked }, { 'Set-Cookie': buildSessionCookie('', 0) });
-      }
-
-      if (req.method === 'GET' && pathname === '/api/auth/sessions') {
-        if (!requireAuth(ADMIN_ROLES)) return;
-        return sendJson(res, 200, {
-          success: true,
-          data: storage.listActiveSessions(query.staffId || null)
-        });
-      }
-
+      // 14. ENTERPRISE APIs: Attendance Logs, SBAR Handover, Payroll Snapshots, Notification Outbox
       if (req.method === 'GET' && pathname === '/api/attendance') {
         if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return;
         return sendJson(res, 200, {
@@ -2800,7 +2315,7 @@ function createApiHandler(storage, config = {}) {
           });
           logAudit({
             action: 'UPSERT_HANDOVER_SBAR',
-            actor: currentAuth.displayName || body.actor || saved.outgoing_incharge_id || 'หัวหน้าเวร (In-Charge)',
+            actor: currentAuth.displayName || body.actor || saved.outgoing_incharge_id || DUTY_ROLE_LABELS.IN_CHARGE,
             unit_id: saved.unit_id,
             detail: `บันทึกส่งเวร SBAR (${saved.from_shift_code} ➔ ${saved.to_shift_code}) วันที่ ${saved.work_date} รหัส ${saved.handover_id}`
           });
@@ -2818,79 +2333,6 @@ function createApiHandler(storage, config = {}) {
           return sendJson(res, 404, { success: false, message: 'ไม่พบรายการส่งเวร SBAR' });
         }
         return sendJson(res, 200, { success: true, data: updated });
-      }
-
-      if (req.method === 'GET' && pathname === '/api/payroll/snapshots') {
-        if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return;
-        const unitId = query.unitId || storage.getUnits()[0]?.unit_id || '';
-        const monthStr = query.month || getCurrentThaiMonth();
-        return sendJson(res, 200, {
-          success: true,
-          unit_id: unitId,
-          month: monthStr,
-          data: unitId ? storage.getPayrollSnapshots(unitId, monthStr) : []
-        });
-      }
-
-      if (req.method === 'POST' && pathname === '/api/payroll/snapshots/lock') {
-        const body = await readJsonBody(req);
-        const unitId = body.unitId || storage.getUnits()[0]?.unit_id;
-        if (!requireAuth(MANAGER_ROLES, unitId || null)) return;
-        const monthStr = body.month || getCurrentThaiMonth();
-        if (!unitId) {
-          return sendJson(res, 400, { success: false, message: 'กรุณาระบุ unitId ที่ต้องการปิดงวดค่าตอบแทน' });
-        }
-        const full = buildFullRosterResponse(unitId, monthStr);
-        const rateSnapshot = {};
-        for (const sh of full.shifts) {
-          rateSnapshot[sh.shift_code] = {
-            rn_allowance_rate: sh.rn_allowance_rate,
-            pn_allowance_rate: sh.pn_allowance_rate,
-            rn_ot_rate: sh.rn_ot_rate,
-            pn_ot_rate: sh.pn_ot_rate
-          };
-        }
-        const statsByStaffId = {};
-        const statsList = Array.isArray(full.evaluation.staffStats)
-          ? full.evaluation.staffStats
-          : Object.values(full.evaluation.staffStats || {});
-        for (const s of statsList) {
-          if (s && s.staff_id) statsByStaffId[s.staff_id] = s;
-        }
-        const rowsToLock = full.allUnitStaff.map(st => {
-          const stat = statsByStaffId[st.staff_id] || {};
-          return {
-            staff_id: st.staff_id,
-            staff_type: st.staff_type,
-            count_d: stat.count_d || 0,
-            count_n: stat.count_n || 0,
-            count_ot: stat.count_ot || 0,
-            count_holiday_work: stat.count_holiday_work || 0,
-            total_hours: stat.total_hours || 0,
-            regular_pay: stat.regular_allowance ?? stat.regular_pay ?? 0,
-            holiday_pay: stat.holiday_allowance ?? stat.holiday_pay ?? 0,
-            ot_pay: stat.ot_allowance ?? stat.ot_pay ?? 0,
-            total_allowance: stat.total_allowance || 0,
-            rate_snapshot: rateSnapshot
-          };
-        });
-        const lockedBy = currentAuth.displayName || body.locked_by || 'หัวหน้าพยาบาล / การเงิน';
-        const lockedRows = storage.savePayrollSnapshots(unitId, monthStr, rowsToLock, lockedBy);
-        logAudit({
-          action: 'LOCK_PAYROLL_SNAPSHOT',
-          actor: lockedBy,
-          unit_id: unitId,
-          detail: `ปิดงวดและล็อกยอดค่าตอบแทนประจำเดือน ${monthStr} จำนวน ${lockedRows.length} คน`
-        });
-        storage.enqueueNotification({
-          event_type: 'PAYROLL_LOCKED',
-          channel: 'IN_APP',
-          unit_id: unitId,
-          title: `ปิดงวดค่าตอบแทนประจำเดือน ${monthStr}`,
-          message: `ล็อกยอดค่าตอบแทนเวรแผนก ${full.unit.unit_name} เรียบร้อยแล้ว (${lockedRows.length} คน)`,
-          payload: { unit_id: unitId, month: monthStr, staffCount: lockedRows.length }
-        });
-        return sendJson(res, 200, { success: true, count: lockedRows.length, data: lockedRows });
       }
 
       if (req.method === 'GET' && pathname === '/api/notifications/outbox') {
@@ -2918,15 +2360,6 @@ function createApiHandler(storage, config = {}) {
           return sendJson(res, 404, { success: false, message: 'ไม่พบรายการแจ้งเตือนในคิว Outbox' });
         }
         return sendJson(res, 200, { success: true, data: updated });
-      }
-
-      // 15. GET /api/audits
-      if (req.method === 'GET' && pathname === '/api/audits') {
-        if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return;
-        return sendJson(res, 200, {
-          success: true,
-          data: storage.getAuditLogs(query.unitId || null, Number(query.limit || 40))
-        });
       }
 
       return sendJson(res, 404, { success: false, message: `ไม่พบ API Endpoint: ${req.method} ${pathname}` });

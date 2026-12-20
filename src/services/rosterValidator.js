@@ -2,7 +2,7 @@
  * Roster Safety, Skill-Mix, Off-Quota & 12-Hour D/N Fatigue Validator + Payroll Calculator
  * กฎมาตรฐานครบชุด:
  *  - เวร D = Day (07:00 - 19:00, 12 ชม.) | เวร N = Night (19:00 - 07:00 วันถัดไป, 12 ชม. ข้ามคืน)
- *  1) รองรับการจัดเวรต่อเนื่องสลับกะรูปแบบ NNDDD และ DDDNN (อนุญาต N -> D และ D -> N ต่อกันโดยตรง) แต่ห้ามจัดรูปแบบ NXD (N -> หยุด 1 วัน -> D)
+ *  1) ห้ามจัดหรือจองเวรชน 24 ชม. รูปแบบ ND (N 19:00-07:00 ต่อ D 07:00-19:00 วันถัดไปทันที) และห้ามรูปแบบ NXD (N -> หยุด 1 วัน -> D) โดยต้องพักอย่างน้อย 2 วัน (NXXD) หลังเวร N; ส่วน DDDNN (D -> N) ยังอนุญาตตามปกติ
  *  2) ห้ามจัดเวร D ติดต่อกันเกิน 3 วัน (3 วันติดทำได้ สูงสุดไม่เกิน 3 วัน) และ ห้ามจัดเวร N ติดต่อกันเกิน 3 วัน (3 คืนติดทำได้ สูงสุดไม่เกิน 3 คืน)
  *  3) ขอหยุดต่อเนื่องห้ามเกิน 9 วัน (OFF / VAC / SICK / TRN ติดกันสูงสุดไม่เกิน 9 วัน)
  *  4) ระบบโควตาเชื่อมโยงครบวงจร (Coupled Off-Quota & Shift Total Quota):
@@ -13,11 +13,23 @@
  *  6) ทุกกะต้องมี RN ครบตามเกณฑ์ขั้นต่ำ + มี In-Charge RN 1 คน + แลกเวรเฉพาะสายวิชาชีพเดียวกัน (RN<->RN, PN<->PN)
  */
 
-const OFF_CODES = new Set(['OFF', 'VAC', 'SICK', 'TRN']);
+const {
+  OFF_CODES,
+  EXPLICIT_LEAVE_CODES,
+  WORK_SHIFT_CODES,
+  DUTY_ROLE_LABELS,
+  RULES,
+  getDayOfWeekOffCap,
+  clampMaxConsecutiveOffDays,
+  normalizeBookingOpenHour,
+  formatBookingOpenTime
+} = require('../config/rosterPolicy');
+
+const BOOKING_OPEN_HOUR_THAI = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI;
 
 function isOffOrUnassignedCode(code) {
   const upper = String(code || '').toUpperCase();
-  return upper !== 'D' && upper !== 'N';
+  return !WORK_SHIFT_CODES.has(upper);
 }
 
 function getPendingBookingsMapForStaff({ storage, staffId, startDate, endDate, excludeSwapId = null }) {
@@ -40,8 +52,6 @@ function getPendingBookingsMapForStaff({ storage, staffId, startDate, endDate, e
   }
   return map;
 }
-
-const BOOKING_OPEN_HOUR_THAI = 8; // เริ่มเปิดให้จองรอบเดือนใหม่ (+2 เดือน) ตั้งแต่วันที่ 1 เวลา 08:00 น. เป็นต้นไป
 
 function getCurrentThaiDateTimeParts(refInput = null) {
   if (refInput !== null && refInput !== undefined && refInput !== '') {
@@ -144,11 +154,16 @@ function diffDays(dateA, dateB) {
  *  - เมื่อเข้าวันที่ 2027-01-01 ช่วงเวลา 00:00 - 07:59 น. -> ยังไม่ปลดล็อกเดือน 2027-03 (ยังจองได้สูงสุดถึง 2027-02)
  *  - เมื่อถึงวันที่ 2027-01-01 เวลา 08:00 น. เป็นต้นไป -> เปิดให้จองเดือน 2027-03 ได้ทันที (ส่วน 2027-04 รอเปิด 2027-02-01 เวลา 08:00 น.)
  */
-function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null) {
+function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null, openHourOverride = null) {
+  const openHour = openHourOverride !== null && openHourOverride !== undefined
+    ? normalizeBookingOpenHour(openHourOverride)
+    : BOOKING_OPEN_HOUR_THAI;
+  const bookingOpenTime = formatBookingOpenTime(openHour);
+  const maxMonths = RULES.ADVANCE_BOOKING_MAX_MONTHS;
   const nowParts = getCurrentThaiDateTimeParts(baseThaiDateOrTime);
-  const isWaitingFor0800OnDay1 = nowParts.day === 1 && nowParts.hour < BOOKING_OPEN_HOUR_THAI;
+  const isWaitingFor0800OnDay1 = nowParts.day === 1 && nowParts.hour < openHour;
 
-  // หากเป็นวันที่ 1 ของเดือนแต่ยังไม่ถึง 08:00 น. ให้คงฐานการนับ +2 เดือนไว้ที่เดือนก่อนหน้า
+  // หากเป็นวันที่ 1 ของเดือนแต่ยังไม่ถึงเวลาเปิดรอบ ให้คงฐานการนับไว้ที่เดือนก่อนหน้า
   const effBaseObj = new Date(Date.UTC(
     nowParts.year,
     nowParts.month - 1 - (isWaitingFor0800OnDay1 ? 1 : 0),
@@ -157,17 +172,17 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
   const effBaseY = effBaseObj.getUTCFullYear();
   const effBaseM = effBaseObj.getUTCMonth() + 1;
 
-  const maxDateObj = new Date(Date.UTC(effBaseY, effBaseM - 1 + 2, 1));
+  const maxDateObj = new Date(Date.UTC(effBaseY, effBaseM - 1 + maxMonths, 1));
   const maxAllowedMonth = maxDateObj.toISOString().slice(0, 7);
 
-  const nextUnlockMonthObj = new Date(Date.UTC(effBaseY, effBaseM - 1 + 3, 1));
+  const nextUnlockMonthObj = new Date(Date.UTC(effBaseY, effBaseM - 1 + maxMonths + 1, 1));
   const nextUnlockMonth = nextUnlockMonthObj.toISOString().slice(0, 7);
 
   const nextUnlockDateObj = isWaitingFor0800OnDay1
     ? new Date(Date.UTC(nowParts.year, nowParts.month - 1, 1))
     : new Date(Date.UTC(nowParts.year, nowParts.month, 1));
   const nextUnlockDate = nextUnlockDateObj.toISOString().slice(0, 10);
-  const nextUnlockAtThai = `${nextUnlockDate} 08:00 น.`;
+  const nextUnlockAtThai = `${nextUnlockDate} ${bookingOpenTime} น.`;
 
   const targetPrefix = String(targetDateOrMonth || '').slice(0, 7);
   const [tgtY, tgtM] = targetPrefix.split('-').map(Number);
@@ -177,7 +192,7 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
       valid: false,
       code: 'INVALID_TARGET_DATE',
       maxAllowedMonth,
-      bookingOpenTime: '08:00',
+      bookingOpenTime,
       isWaitingFor0800OnDay1,
       nextUnlockMonth,
       nextUnlockDate,
@@ -187,18 +202,18 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
   }
 
   const monthDiff = (tgtY - effBaseY) * 12 + (tgtM - effBaseM);
-  if (monthDiff > 2) {
+  if (monthDiff > maxMonths) {
     const isPendingToday0800 = isWaitingFor0800OnDay1 && targetPrefix === nextUnlockMonth;
     const message = isPendingToday0800
-      ? `ระบบยังไม่เปิดให้จองตารางเดือน ${nextUnlockMonth}: เริ่มเปิดให้จองตั้งแต่วันนี้ (${nowParts.thaiDate}) เวลา 08:00 น. เป็นต้นไป (ขณะนี้เวลา ${nowParts.thaiTime.slice(0, 5)} น. จองได้สูงสุดถึงเดือน ${maxAllowedMonth})`
-      : `ห้ามจองเวรล่วงหน้าเกิน 2 เดือน: ขณะนี้อนุญาตให้จอง/จัดตารางได้สูงสุดถึงเดือน ${maxAllowedMonth} (รอบเดือน ${nextUnlockMonth} เริ่มเปิดให้จองวันที่ ${nextUnlockDate} เวลา 08:00 น. เป็นต้นไป)`;
+      ? `ระบบยังไม่เปิดให้จองตารางเดือน ${nextUnlockMonth}: เริ่มเปิดให้จองตั้งแต่วันนี้ (${nowParts.thaiDate}) เวลา ${bookingOpenTime} น. เป็นต้นไป (ขณะนี้เวลา ${nowParts.thaiTime.slice(0, 5)} น. จองได้สูงสุดถึงเดือน ${maxAllowedMonth})`
+      : `ห้ามจองเวรล่วงหน้าเกิน ${maxMonths} เดือน: ขณะนี้อนุญาตให้จอง/จัดตารางได้สูงสุดถึงเดือน ${maxAllowedMonth} (รอบเดือน ${nextUnlockMonth} เริ่มเปิดให้จองวันที่ ${nextUnlockDate} เวลา ${bookingOpenTime} น. เป็นต้นไป)`;
     return {
       valid: false,
       code: 'ADVANCE_BOOKING_LIMIT_EXCEEDED',
       subCode: isPendingToday0800 ? 'BOOKING_OPENS_AT_0800' : 'BEYOND_2_MONTH_HORIZON',
       monthDiff,
       maxAllowedMonth,
-      bookingOpenTime: '08:00',
+      bookingOpenTime,
       isWaitingFor0800OnDay1,
       nextUnlockMonth,
       nextUnlockDate,
@@ -211,7 +226,7 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
     valid: true,
     monthDiff,
     maxAllowedMonth,
-    bookingOpenTime: '08:00',
+    bookingOpenTime,
     isWaitingFor0800OnDay1,
     nextUnlockMonth,
     nextUnlockDate,
@@ -227,7 +242,7 @@ function formatQuotaRangeLabel(minVal, maxVal) {
 
 /**
  * คำนวณเกณฑ์โควตากะแยกสายวิชาชีพแบบช่วง Min-Max (เช่น RN Day 7-8, RN Night 6 | PN Day 4, PN Night 4)
- * เชื่อมโยงกับโควตาคนหยุดพร้อมกันสูงสุดรายวันแยกสาย RN และ PN อัตโนมัติ
+ * เชื่อมโยงกับโควตาคนหยุดพร้อมกันสูงสุดรายวันแยกสาย RN และ PN อัตโนมัติ (ดึงกติกาจาก SSOT rosterPolicy.js)
  */
 function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap = {}, workDate }) {
   const totalActiveStaff = activeStaff.length;
@@ -319,8 +334,16 @@ function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap 
     : (maxRnOffToday + maxPnOffToday);
   const maxOffToday = hasMaxOffOverride ? Math.max(0, Number(ov.max_off_override)) : autoMaxOffToday;
 
+  const dowCap = getDayOfWeekOffCap(workDate);
+  const rnRequestOffCap = hasRnOffOverride ? Math.max(0, Number(ov.max_rn_off_override)) : dowCap.rnRequestOffCap;
+  const pnRequestOffCap = hasPnOffOverride ? Math.max(0, Number(ov.max_pn_off_override)) : dowCap.pnRequestOffCap;
+
   return {
     workDate,
+    dow: dowCap.dow,
+    dayNameThai: dowCap.dayNameThai,
+    rnRequestOffCap,
+    pnRequestOffCap,
     totalActiveStaff,
     totalActiveRn,
     totalActivePn,
@@ -541,7 +564,7 @@ function checkOffDaysRules({
   }
 
   const requestedDates = enumerateDateRange(reqStart, reqEnd);
-  const maxConsecutiveOff = Math.min(9, Math.max(1, Number(unit?.max_consecutive_off_days ?? 9)));
+  const maxConsecutiveOff = clampMaxConsecutiveOffDays(unit?.max_consecutive_off_days);
 
   // 1. ตรวจช่วงวันที่ขอหยุดโดยตรงก่อน
   if (requestedDates.length > maxConsecutiveOff) {
@@ -765,8 +788,8 @@ function checkOffDaysRules({
 
 /**
  * ตรวจสอบกฎระดับเซลล์และการจองเวร เมื่อต้องการวาง/จองเวร D หรือ N ลงในวันที่ workDate (ตรวจหน้าต่าง -3 ถึง +3 วัน)
- * - อนุญาตรูปแบบสลับกะต่อเนื่อง เช่น NNDDD และ DDDNN (อนุญาต N -> D และ D -> N ต่อกันโดยตรง)
- * - บล็อก N -> X -> D (NXD ดึก-หยุด 1 วัน-เช้า ไม่สามารถจองหรือจัดเวรได้)
+ * - บล็อก N -> D (ND ชน 24 ชม. ไม่สามารถจองหรือจัดเวรได้) และบล็อก N -> X -> D (NXD ดึก-หยุด 1 วัน-เช้า)
+ * - อนุญาตรูปแบบ D -> N (เช่น DDDNN) และ N -> X -> X -> D (พักอย่างน้อย 2 วันหลังเวร N)
  * - อนุญาต D หรือ N ติดต่อกันได้สูงสุด 3 วัน และบล็อกเมื่อเกิน 3 วันติด (ตั้งแต่ 4 วันติดขึ้นไป)
  */
 function checkSingleAssignmentRules({
@@ -811,7 +834,23 @@ function checkSingleAssignmentRules({
     return aroundMap[d] || 'OFF';
   };
 
-  // 1. บล็อก NXD (N -> X หยุดพักเพียง 1 วัน -> D ไม่สามารถจองหรือจัดเวรได้; ส่วน NNDDD / ND ต่อตรงอนุญาตตามเกณฑ์กะ)
+  // 1. บล็อก ND ชน 24 ชม. (N 19:00-07:00 ต่อ D 07:00-19:00 วันถัดไปทันที — ห้ามจองและห้ามจัดเวร)
+  if (upperCode === 'D' && shiftAt(dMinus1) === 'N') {
+    return {
+      valid: false,
+      code: 'N_TO_D_24H_CLASH',
+      message: `ไม่สามารถจองหรือจัดเวรรูปแบบ ND (ชน 24 ชม.) ได้: ${staff.full_name} มีเวร N (19:00-07:00) วันที่ ${dMinus1} จึงไม่สามารถต่อเวร D (07:00-19:00) วันที่ ${workDate} ทันทีได้`
+    };
+  }
+  if (upperCode === 'N' && shiftAt(dPlus1) === 'D') {
+    return {
+      valid: false,
+      code: 'N_TO_D_24H_CLASH',
+      message: `ไม่สามารถจองหรือจัดเวรรูปแบบ ND (ชน 24 ชม.) ได้: ${staff.full_name} มีเวร D (07:00-19:00) วันที่ ${dPlus1} รออยู่ จึงไม่สามารถลงเวร N (19:00-07:00) วันที่ ${workDate} ได้`
+    };
+  }
+
+  // 2. บล็อก NXD (N -> X หยุดพักเพียง 1 วัน -> D ไม่สามารถจองหรือจัดเวรได้; ต้องพักอย่างน้อย 2 วัน NXXD)
   if (upperCode === 'D' && shiftAt(dMinus2) === 'N' && isOffOrUnassignedCode(shiftAt(dMinus1))) {
     return {
       valid: false,
@@ -855,9 +894,31 @@ function checkSingleAssignmentRules({
   return { valid: true };
 }
 
-function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, monthStr, quotaMap = {}, dailyShiftQuotaMap = {}, holidayMap = {} }) {
+function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, monthStr, quotaMap = {}, dailyShiftQuotaMap = {}, holidayMap = {}, mealGroupMap = {}, compensationPolicy = {} }) {
   const { days, lookbackStartIso } = getMonthDays(monthStr);
   const lookbackDates = enumerateDateRange(lookbackStartIso, addDaysIso(days[0], -1));
+
+  const compPolicy = {
+    rn_in_charge_rate: Math.max(0, Number(compensationPolicy?.rn_in_charge_rate ?? 0) || 0),
+    pn_in_charge_rate: Math.max(0, Number(compensationPolicy?.pn_in_charge_rate ?? 0) || 0),
+    ot_stack_shift_allowance: Boolean(compensationPolicy?.ot_stack_shift_allowance),
+    holiday_pay_mode: String(compensationPolicy?.holiday_pay_mode || 'AUTO_HOLIDAY_OT').toUpperCase() === 'EXPLICIT_OT_ONLY'
+      ? 'EXPLICIT_OT_ONLY'
+      : 'AUTO_HOLIDAY_OT',
+    std_hours_per_day: Math.max(1, Number(compensationPolicy?.std_hours_per_day ?? 8) || 8)
+  };
+
+  let standardWorkdays = 0;
+  let weekendAndHolidayCount = 0;
+  for (const dStr of days) {
+    const dt = new Date(`${dStr}T00:00:00Z`);
+    const dow = dt.getUTCDay();
+    const isWeekend = dow === 0 || dow === 6;
+    const isHol = Boolean(holidayMap && holidayMap[dStr]);
+    if (isWeekend || isHol) weekendAndHolidayCount++;
+    else standardWorkdays++;
+  }
+  const standardMonthlyHours = standardWorkdays * compPolicy.std_hours_per_day;
 
   const cellMap = {};
   for (const r of rosterEntries) {
@@ -875,7 +936,7 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
   };
 
   const maxConsecutiveWork = Number(unit?.max_consecutive_shifts || 6);
-  const maxConsecutiveOff = Math.min(9, Math.max(1, Number(unit?.max_consecutive_off_days ?? 9)));
+  const maxConsecutiveOff = clampMaxConsecutiveOffDays(unit?.max_consecutive_off_days);
   const unitDefaultOffQuota = Number(unit?.default_off_quota ?? 15);
 
   for (const st of staffList) {
@@ -931,6 +992,16 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       const prevCell = sCells[prevDate];
       const prev2Date = i >= 2 ? orderedDates[i - 2] : null;
       const prev2Cell = prev2Date ? sCells[prev2Date] : null;
+
+      if (prevCell?.shift_code === 'N' && code === 'D') {
+        addCellIssue(
+          st.staff_id,
+          dStr,
+          'CRITICAL',
+          'N_TO_D_24H_CLASH',
+          `ห้ามจัดเวรชน 24 ชม. รูปแบบ ND: ${st.full_name} ลงเวร N วันที่ ${prevDate} แล้วต่อเวร D วันที่ ${dStr} ทันที`
+        );
+      }
 
       if (prev2Cell?.shift_code === 'N' && isOffOrUnassignedCode(prevCell?.shift_code) && code === 'D') {
         addCellIssue(
@@ -1151,7 +1222,7 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
 
       if (bucket.rn > 0 && bucket.inCharge === 0) {
         if (bucket.status === 'OK') bucket.status = 'WARNING';
-        const msg = `วันที่ ${dStr} ${shiftTitle}: ยังไม่ได้กำหนดหัวหน้าเวร (In-Charge RN ⭐)`;
+        const msg = `วันที่ ${dStr} ${shiftTitle}: ยังไม่ได้กำหนด${DUTY_ROLE_LABELS.IN_CHARGE} (RN ⭐)`;
         bucket.issues.push(msg);
         violations.push({ severity: 'WARNING', code: 'MISSING_IN_CHARGE', staff_id: null, work_date: dStr, shift_code: shiftCode, message: msg });
       }
@@ -1195,10 +1266,15 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     let countHolidayWork = 0;
     let countOFF = 0;
     let countLeave = 0;
+    let countInCharge = 0;
     let totalHours = 0;
+    let inChargeAllowance = 0;
     let regularAllowance = 0;
     let holidayAllowance = 0;
+    let otBaseAllowance = 0;
+    let otShiftAllowance = 0;
     let otAllowance = 0;
+    let mealAllowance = 0;
     const holidayWorkDates = [];
 
     for (const dStr of days) {
@@ -1213,22 +1289,58 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       else if (def.shift_category === 'LEAVE') countLeave++;
 
       if (def.shift_category === 'WORK') {
-        totalHours += Number(def.hours_count || 12);
+        let shiftHours = Number(def.hours_count || 12);
+        const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (hmRe.test(String(cell.custom_start_time || '')) && hmRe.test(String(cell.custom_end_time || ''))) {
+          const [sh, sm] = String(cell.custom_start_time).split(':').map(Number);
+          const [eh, em] = String(cell.custom_end_time).split(':').map(Number);
+          let mins = (eh * 60 + em) - (sh * 60 + sm);
+          if (mins <= 0) mins += 24 * 60;
+          shiftHours = Math.round((mins / 60) * 100) / 100;
+        }
+        totalHours += shiftHours;
+        const regRate = Number(st.staff_type === 'RN' ? (def.rn_allowance_rate || 0) : (def.pn_allowance_rate || 0));
+        const otRate = Number(st.staff_type === 'RN' ? (def.rn_ot_rate || 0) : (def.pn_ot_rate || 0));
+        const icRate = st.staff_type === 'RN' ? compPolicy.rn_in_charge_rate : compPolicy.pn_in_charge_rate;
+
+        if (cell.duty_role === 'IN_CHARGE') {
+          countInCharge++;
+          inChargeAllowance += icRate;
+        }
+
+        const staffMealGroup = (st.meal_group_id && mealGroupMap && mealGroupMap[st.meal_group_id] && mealGroupMap[st.meal_group_id].is_active !== false)
+          ? mealGroupMap[st.meal_group_id]
+          : null;
+        const isNightShift = cell.shift_code === 'N' || cell.shift_code === 'ด' || Boolean(def.is_overnight) || /^0[0-5]:/.test(String(def.start_time || ''));
+        const isHeadUnitExempt = !staffMealGroup && String(st.clinical_ladder || '').toUpperCase() === 'HEAD';
+        const effectiveMealRate = staffMealGroup
+          ? Number(isNightShift ? (staffMealGroup.night_rate || 0) : (staffMealGroup.day_rate || 0))
+          : (isHeadUnitExempt ? 0 : Number(st.staff_type === 'RN' ? (def.rn_meal_rate || 0) : (def.pn_meal_rate || 0)));
+        mealAllowance += effectiveMealRate;
         const isHoliday = Boolean(holidayMap && holidayMap[dStr]);
         if (cell.is_overtime) {
           countOT++;
-          otAllowance += Number(st.staff_type === 'RN' ? def.rn_ot_rate : def.pn_ot_rate);
+          otBaseAllowance += otRate;
+          if (compPolicy.ot_stack_shift_allowance) {
+            otShiftAllowance += regRate;
+          }
+          otAllowance = otBaseAllowance + otShiftAllowance;
           if (isHoliday) {
             countHolidayWork++;
             holidayWorkDates.push(dStr);
           }
         } else if (isHoliday) {
-          // ขึ้นเวรปกติในวันหยุดราชการ/นักขัตฤกษ์ไทย -> คงโควตากะปกติ (RN 7-8/6, PN 4/4) แต่ดึงมาคำนวณด้วยเรตพิเศษ/OT อัตโนมัติ
           countHolidayWork++;
           holidayWorkDates.push(dStr);
-          holidayAllowance += Number(st.staff_type === 'RN' ? def.rn_ot_rate : def.pn_ot_rate);
+          if (compPolicy.holiday_pay_mode === 'EXPLICIT_OT_ONLY') {
+            // โหมดโรงพยาบาล (Excel): เวรปกติวันหยุดคิดค่าผลัดปกติ ส่วนวันหยุดใช้หักชั่วโมงทำงานมาตรฐาน
+            regularAllowance += regRate;
+          } else {
+            // โหมดวันหยุดพิเศษอัตโนมัติ: คงโควตากะปกติ แต่ดึงมาคำนวณด้วยเรตพิเศษ/OT อัตโนมัติ
+            holidayAllowance += otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0);
+          }
         } else {
-          regularAllowance += Number(st.staff_type === 'RN' ? def.rn_allowance_rate : def.pn_allowance_rate);
+          regularAllowance += regRate;
         }
       }
     }
@@ -1248,6 +1360,8 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       });
     }
 
+    const shiftTotalAllowance = inChargeAllowance + regularAllowance + holidayAllowance + otAllowance;
+
     return {
       staff_id: st.staff_id,
       employee_code: st.employee_code,
@@ -1257,6 +1371,7 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       count_d: countD,
       count_n: countN,
       count_work_total: countD + countN,
+      count_in_charge: countInCharge,
       count_ot: countOT,
       count_holiday_work: countHolidayWork,
       holiday_work_dates: holidayWorkDates,
@@ -1266,10 +1381,17 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       off_quota: effectiveOffQuota,
       remaining_off_quota: effectiveOffQuota - usedOffTotal,
       total_hours: totalHours,
+      standard_monthly_hours: standardMonthlyHours,
+      overtime_hours_diff: totalHours - standardMonthlyHours,
+      in_charge_allowance: inChargeAllowance,
       regular_allowance: regularAllowance,
       holiday_allowance: holidayAllowance,
+      ot_base_allowance: otBaseAllowance,
+      ot_shift_allowance: otShiftAllowance,
       ot_allowance: otAllowance,
-      total_allowance: regularAllowance + holidayAllowance + otAllowance
+      meal_allowance: mealAllowance,
+      shift_total_allowance: shiftTotalAllowance,
+      total_allowance: shiftTotalAllowance + mealAllowance
     };
   });
 
@@ -1351,6 +1473,10 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     cellWarnings,
     dailyHeatmap,
     staffStats,
+    compensationPolicy: compPolicy,
+    standardWorkdays,
+    weekendAndHolidayCount,
+    standardMonthlyHours,
     monthlyCapacityBalance,
     violations,
     summary: {
@@ -1365,7 +1491,7 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
  * ตรวจสอบคำขอแลกเวร:
  *  - ห้ามจอง/แลกเวรเกิน 2 เดือนล่วงหน้า
  *  - บังคับ RN <-> RN และ PN <-> PN
- *  - รองรับรูปแบบสลับกะต่อเนื่อง เช่น NNDDD และ DDDNN (แต่ห้าม NXD, ห้าม D เกิน 3 วันติด, ห้าม N เกิน 3 วันติด และห้ามหยุดต่อเนื่องเกิน 9 วัน)
+ *  - บล็อก ND (ชน 24 ชม.), บล็อก NXD (ดึก-หยุด 1 วัน-เช้า), ห้าม D เกิน 3 วันติด, ห้าม N เกิน 3 วันติด และห้ามหยุดต่อเนื่องเกิน 9 วัน (รองรับ DDDNN)
  */
 function validateSwapRequest({ requester, target, requesterDate, targetDate, storage, unit = null }) {
   if (!requester) return { valid: false, message: 'ไม่พบข้อมูลผู้ขอแลกเวร' };
@@ -1387,7 +1513,7 @@ function validateSwapRequest({ requester, target, requesterDate, targetDate, sto
     if (!horizon.valid) return horizon;
   }
 
-  const maxConsecutiveOff = Math.min(9, Math.max(1, Number(unit?.max_consecutive_off_days ?? 9)));
+  const maxConsecutiveOff = clampMaxConsecutiveOffDays(unit?.max_consecutive_off_days);
   const minD = [addDaysIso(swapDateA, -10), addDaysIso(swapDateB, -10)].sort()[0];
   const maxD = [addDaysIso(swapDateA, 10), addDaysIso(swapDateB, 10)].sort()[1];
   const rows = storage.getRosterRange({ startDate: minD, endDate: maxD });
@@ -1422,6 +1548,20 @@ function validateSwapRequest({ requester, target, requesterDate, targetDate, sto
       const dp1 = addDaysIso(centerDate, 1);
       const dp2 = addDaysIso(centerDate, 2);
       const dp3 = addDaysIso(centerDate, 3);
+
+      const ndPairs = [
+        [dm1, centerDate],
+        [centerDate, dp1]
+      ];
+      for (const [p1, p2] of ndPairs) {
+        if (simShift(person.staff_id, p1) === 'N' && simShift(person.staff_id, p2) === 'D') {
+          return {
+            valid: false,
+            code: 'N_TO_D_24H_CLASH',
+            message: `แลกเวรไม่ได้: จะทำให้ ${person.full_name} เกิดรูปแบบเวรต้องห้าม ND ชน 24 ชม. (เวร N วันที่ ${p1} ➔ เวร D วันที่ ${p2})`
+          };
+        }
+      }
 
       const nxdTriplets = [
         [dm2, dm1, centerDate],
@@ -1541,9 +1681,250 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
   };
 }
 
+/**
+ * คำนวณลำดับคิว FIFO (First-Come, First-Served) สำหรับคำขอขอหยุด (PRE_OFF_REQUEST) และจองเวร (SHIFT_BOOKING)
+ * - แยกนับตามวันที่ และแยกสายวิชาชีพ RN / PN อิสระ
+ * - โควตาขอหยุด RN: จ./อ./พ./ศ. <= 3 คน/วัน | พฤ./ส./อา. <= 4 คน/วัน
+ * - โควตาขอหยุด PN: ทุกวัน <= 5 คน/วัน
+ * - โควตาจองเวร Day (D) และ Night (N): แยกนับตาม RN และ PN
+ */
+function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap, swaps }) {
+  const staffList = activeStaff || (unit ? storage.getStaff({ unitId: unit.unit_id, activeOnly: true }) : []);
+  const staffMap = {};
+  for (const s of staffList) staffMap[s.staff_id] = s;
+
+  const allSwaps = swaps || (unit ? storage.getSwaps(unit.unit_id) : []);
+  const relevantSwaps = allSwaps.filter(
+    sw => (sw.request_type === 'PRE_OFF_REQUEST' || sw.request_type === 'SHIFT_BOOKING') &&
+          (sw.status === 'PENDING' || sw.status === 'APPROVED')
+  );
+
+  let minDate = null;
+  let maxDate = null;
+  for (const sw of relevantSwaps) {
+    const sDate = sw.requester_date;
+    const eDate = sw.requester_end_date || sw.requester_date;
+    if (sDate && (!minDate || sDate < minDate)) minDate = sDate;
+    if (eDate && (!maxDate || eDate > maxDate)) maxDate = eDate;
+  }
+
+  const committedShiftByKey = {}; // `${workDate}|${staffType}|${shiftCode}` -> Set(staff_id)
+  const approvedOffByKey = {};    // `${workDate}|${staffType}` -> Set(staff_id)
+
+  if (unit && minDate && maxDate) {
+    const rosterRows = storage.getRosterRange({ unitId: unit.unit_id, startDate: minDate, endDate: maxDate });
+    for (const r of rosterRows) {
+      const st = staffMap[r.staff_id];
+      if (!st) continue;
+      if (WORK_SHIFT_CODES.has(r.shift_code) && !r.is_overtime) {
+        const key = `${r.work_date}|${st.staff_type}|${r.shift_code}`;
+        if (!committedShiftByKey[key]) committedShiftByKey[key] = new Set();
+        committedShiftByKey[key].add(r.staff_id);
+      } else if (EXPLICIT_LEAVE_CODES.has(r.shift_code)) {
+        const key = `${r.work_date}|${st.staff_type}`;
+        if (!approvedOffByKey[key]) approvedOffByKey[key] = new Set();
+        approvedOffByKey[key].add(r.staff_id);
+      }
+    }
+  }
+
+  for (const sw of relevantSwaps) {
+    if (sw.status !== 'APPROVED' || sw.request_type !== 'PRE_OFF_REQUEST') continue;
+    const st = staffMap[sw.requester_staff_id];
+    if (!st) continue;
+    const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
+    for (const d of dates) {
+      const key = `${d}|${st.staff_type}`;
+      if (!approvedOffByKey[key]) approvedOffByKey[key] = new Set();
+      approvedOffByKey[key].add(sw.requester_staff_id);
+    }
+  }
+
+  const pendingSwaps = relevantSwaps
+    .filter(sw => sw.status === 'PENDING')
+    .sort((a, b) => {
+      const ta = String(a.created_at || '');
+      const tb = String(b.created_at || '');
+      if (ta !== tb) return ta.localeCompare(tb);
+      return String(a.swap_id || '').localeCompare(String(b.swap_id || ''));
+    });
+
+  const pendingOffCounter = {};
+  const pendingShiftCounter = {};
+  const bySwapId = {};
+  const dailySummary = {};
+
+  const effectiveOverrideMap = dailyOverrideMap || (unit && minDate && maxDate
+    ? storage.getDailyShiftQuotasMap(unit.unit_id, minDate, maxDate)
+    : {});
+
+  const ensureDailySummary = (d) => {
+    if (!dailySummary[d]) {
+      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff: staffList, dailyOverrideMap: effectiveOverrideMap, workDate: d });
+      const rnApproved = approvedOffByKey[`${d}|RN`]?.size || 0;
+      const pnApproved = approvedOffByKey[`${d}|PN`]?.size || 0;
+      dailySummary[d] = {
+        workDate: d,
+        dayNameThai: dq.dayNameThai,
+        rnOffCap: dq.rnRequestOffCap,
+        pnOffCap: dq.pnRequestOffCap,
+        rnOffApproved: rnApproved,
+        pnOffApproved: pnApproved,
+        rnOffPending: 0,
+        pnOffPending: 0,
+        rnDayCap: dq.effectiveMaxRnD,
+        rnNightCap: dq.effectiveMaxRnN,
+        pnDayCap: dq.effectiveMaxPnD,
+        pnNightCap: dq.effectiveMaxPnN
+      };
+    }
+    return dailySummary[d];
+  };
+
+  for (const sw of pendingSwaps) {
+    const st = staffMap[sw.requester_staff_id];
+    if (!st) continue;
+    const role = st.staff_type === 'PN' ? 'PN' : 'RN';
+
+    if (sw.request_type === 'PRE_OFF_REQUEST') {
+      const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
+      const dateEntries = [];
+      for (const d of dates) {
+        const sum = ensureDailySummary(d);
+        const cap = role === 'RN' ? sum.rnOffCap : sum.pnOffCap;
+        const key = `${d}|${role}`;
+        if (!pendingOffCounter[key]) pendingOffCounter[key] = new Set();
+        const baseCount = approvedOffByKey[key]?.size || 0;
+        if (!approvedOffByKey[key]?.has(st.staff_id)) {
+          pendingOffCounter[key].add(st.staff_id);
+        }
+        const rank = baseCount + pendingOffCounter[key].size;
+        if (role === 'RN') sum.rnOffPending = pendingOffCounter[key].size;
+        else sum.pnOffPending = pendingOffCounter[key].size;
+
+        dateEntries.push({
+          work_date: d,
+          dayNameThai: sum.dayNameThai,
+          rank,
+          cap,
+          status: rank <= cap ? 'IN_QUOTA' : 'WAITLIST'
+        });
+      }
+
+      const waitlistDates = dateEntries.filter(x => x.status === 'WAITLIST');
+      const worst = waitlistDates.length > 0
+        ? waitlistDates.reduce((a, b) => (b.rank - b.cap > a.rank - a.cap ? b : a), waitlistDates[0])
+        : dateEntries[0];
+      const overallStatus = waitlistDates.length > 0 ? 'WAITLIST' : 'IN_QUOTA';
+      bySwapId[sw.swap_id] = {
+        queue_status: overallStatus,
+        queue_rank: worst ? worst.rank : 1,
+        queue_cap: worst ? worst.cap : (role === 'RN' ? 3 : 5),
+        day_of_week_thai: worst ? worst.dayNameThai : '',
+        queue_label: worst
+          ? (overallStatus === 'IN_QUOTA'
+            ? `คิวที่ ${worst.rank}/${worst.cap} (อยู่ในโควตา ${role})`
+            : `คิวที่ ${worst.rank}/${worst.cap} (สำรอง Waitlist • เกินโควตา ${role} วัน${worst.dayNameThai})`)
+          : '',
+        dates: dateEntries
+      };
+    } else if (sw.request_type === 'SHIFT_BOOKING') {
+      const d = sw.requester_date;
+      const shiftCode = String(sw.requester_shift_code || 'D').toUpperCase();
+      const sum = ensureDailySummary(d);
+      const cap = role === 'RN'
+        ? (shiftCode === 'D' ? sum.rnDayCap : sum.rnNightCap)
+        : (shiftCode === 'D' ? sum.pnDayCap : sum.pnNightCap);
+      const key = `${d}|${role}|${shiftCode}`;
+      if (!pendingShiftCounter[key]) pendingShiftCounter[key] = new Set();
+      const baseCount = committedShiftByKey[key]?.size || 0;
+      if (!committedShiftByKey[key]?.has(st.staff_id)) {
+        pendingShiftCounter[key].add(st.staff_id);
+      }
+      const rank = baseCount + pendingShiftCounter[key].size;
+      const overallStatus = rank <= cap ? 'IN_QUOTA' : 'WAITLIST';
+      bySwapId[sw.swap_id] = {
+        queue_status: overallStatus,
+        queue_rank: rank,
+        queue_cap: cap,
+        day_of_week_thai: sum.dayNameThai,
+        queue_label: overallStatus === 'IN_QUOTA'
+          ? `คิวที่ ${rank}/${cap} (อยู่ในโควตา ${role} กะ ${shiftCode})`
+          : `คิวที่ ${rank}/${cap} (สำรอง Waitlist • เกินโควตา ${role} กะ ${shiftCode})`,
+        dates: [{ work_date: d, dayNameThai: sum.dayNameThai, rank, cap, status: overallStatus }]
+      };
+    }
+  }
+
+  return { bySwapId, dailySummary };
+}
+
+/**
+ * ตรวจสอบเพดานโควตาขอหยุดตามวันในสัปดาห์ตอนหัวหน้ากดอนุมัติ (Stage-2 Approval Check)
+ * - RN: จ./อ./พ./ศ. <= 3 คน | พฤ./ส./อา. <= 4 คน
+ * - PN: ทุกวัน <= 5 คน
+ */
+function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, excludeSwapId = null }) {
+  const requestedDates = enumerateDateRange(startDate, endDate || startDate);
+  const activeStaff = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
+  const staffMap = {};
+  for (const s of activeStaff) staffMap[s.staff_id] = s;
+  const role = staff.staff_type === 'PN' ? 'PN' : 'RN';
+
+  const dailyOverrideMap = requestedDates.length > 0
+    ? storage.getDailyShiftQuotasMap(unit.unit_id, requestedDates[0], requestedDates[requestedDates.length - 1])
+    : {};
+
+  const allSwaps = storage.getSwaps(unit.unit_id);
+  const rosterRows = requestedDates.length > 0
+    ? storage.getRosterRange({ unitId: unit.unit_id, startDate: requestedDates[0], endDate: requestedDates[requestedDates.length - 1] })
+    : [];
+
+  for (const d of requestedDates) {
+    const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d });
+    const cap = role === 'RN' ? dq.rnRequestOffCap : dq.pnRequestOffCap;
+
+    const approvedRoleOffIds = new Set();
+    for (const sw of allSwaps) {
+      if (sw.status !== 'APPROVED' || sw.request_type !== 'PRE_OFF_REQUEST') continue;
+      if (sw.swap_id === excludeSwapId || sw.requester_staff_id === staff.staff_id) continue;
+      const st = staffMap[sw.requester_staff_id];
+      if (!st || st.staff_type !== role) continue;
+      const sDate = sw.requester_date;
+      const eDate = sw.requester_end_date || sw.requester_date;
+      if (d >= sDate && d <= eDate) approvedRoleOffIds.add(sw.requester_staff_id);
+    }
+    for (const r of rosterRows) {
+      if (r.work_date !== d || r.staff_id === staff.staff_id) continue;
+      if (!EXPLICIT_LEAVE_CODES.has(r.shift_code)) continue;
+      const st = staffMap[r.staff_id];
+      if (st && st.staff_type === role) approvedRoleOffIds.add(r.staff_id);
+    }
+
+    if (approvedRoleOffIds.size + 1 > cap) {
+      const ruleHint = role === 'RN'
+        ? `จ./อ./พ./ศ. ไม่เกิน ${RULES.RN_OFF_CAP_MON_TUE_WED_FRI} คน, พฤ./ส./อา. ไม่เกิน ${RULES.RN_OFF_CAP_THU_SAT_SUN} คน`
+        : `PN ไม่เกิน ${RULES.PN_OFF_CAP_DAILY} คน/วัน`;
+      return {
+        valid: false,
+        code: role === 'RN' ? 'DAILY_RN_OFF_QUOTA_FULL' : 'DAILY_PN_OFF_QUOTA_FULL',
+        workDate: d,
+        currentCount: approvedRoleOffIds.size,
+        cap,
+        dayNameThai: dq.dayNameThai,
+        message: `โควตาขอหยุด ${role} วัน${dq.dayNameThai} (${d}) เต็มแล้ว (อนุมัติแล้ว ${approvedRoleOffIds.size}/${cap} คน — ${ruleHint})`
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
 module.exports = {
   OFF_CODES,
-  formatQuotaRangeLabel,
+  getDayOfWeekOffCap,
+  computeFifoBookingQueue,
+  checkOffPolicyCapOnApprove,
   isOffOrUnassignedCode,
   getPendingBookingsMapForStaff,
   getCurrentThaiDate,
@@ -1551,8 +1932,6 @@ module.exports = {
   enumerateDateRange,
   getMonthDays,
   checkAdvanceBookingHorizon,
-  getCurrentThaiDateTimeParts,
-  BOOKING_OPEN_HOUR_THAI,
   getEffectiveDailyShiftQuota,
   checkShiftTotalQuotaRule,
   checkOffDaysRules,

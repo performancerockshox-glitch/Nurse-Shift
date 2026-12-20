@@ -2,7 +2,7 @@
  * Smart 12-Hour D/N Auto-Roster Generator (RN & PN Balanced Scheduler)
  * กฎเหล็กที่บังคับ 100% ทุกกรณี:
  *  - เวร D = Day (07:00-19:00) และ เวร N = Night (19:00-07:00)
- *  1) รองรับรูปแบบสลับกะต่อเนื่อง เช่น NNDDD และ DDDNN (อนุญาต N -> D และ D -> N ต่อกันโดยตรง) และห้ามจัดรูปแบบ NXD (N -> หยุด 1 วัน -> D) เด็ดขาด
+ *  1) ห้ามจัดเวรชน 24 ชม. รูปแบบ ND (N -> D) และห้ามจัดรูปแบบ NXD (N -> หยุด 1 วัน -> D) เด็ดขาด (รองรับ DDDNN และ NXXD)
  *  2) ห้ามจัดเวร D ติดต่อกันเกิน 3 วันเด็ดขาด (3 วันติดได้ สูงสุดไม่เกิน 3 วันติด)
  *  3) ห้ามจัดเวร N ติดต่อกันเกิน 3 วันเด็ดขาด (3 คืนติดได้ สูงสุดไม่เกิน 3 คืนติด)
  *  4) ใช้ Lookahead Staggering ป้องกันการดึงคนเข้าวันที่ 3 ของเวร D หรือ N พร้อมกันมากเกินไปจนวันถัดไปขาดคน
@@ -10,6 +10,7 @@
  */
 
 const { getMonthDays, addDaysIso, getEffectiveDailyShiftQuota } = require('./rosterValidator');
+const { OFF_CODES, DUTY_ROLE_LABELS, RULES, clampMaxConsecutiveOffDays } = require('../config/rosterPolicy');
 
 const LADDER_RANK = {
   HEAD: 1,
@@ -21,10 +22,10 @@ const LADDER_RANK = {
   PN1: 7
 };
 
-const PRESERVED_LEAVE_CODES = new Set(['VAC', 'SICK', 'TRN']);
-const PRESERVED_OFF_CODES = new Set(['OFF', 'VAC', 'SICK', 'TRN']);
+const PRESERVED_LEAVE_CODES = new Set(['V', 'SICK', 'TRN']);
+const PRESERVED_OFF_CODES = OFF_CODES;
 
-function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = true, preserveApproved = true }) {
+function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = true, preserveApproved = true, preserveManual = false }) {
   const { days, prev3DayIso, prev2DayIso, prevDayIso } = getMonthDays(monthStr);
   const staffList = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
   const rnPool = staffList.filter(s => s.staff_type === 'RN');
@@ -35,7 +36,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
     endDate: days[days.length - 1]
   });
 
-  const lockedCells = {}; // `${staff_id}_${date}` -> existing cell (SWAPPED bookings/offs + preserved leaves + other-unit cells)
+  const lockedCells = {}; // `${staff_id}_${date}` -> existing cell (SWAPPED bookings/offs + preserved leaves + manual cells + other-unit cells)
   const prevHistory = {}; // `${staff_id}_${date}` -> shift_code on prev3DayIso / prev2DayIso / prevDayIso
 
   for (const r of existingAll) {
@@ -44,6 +45,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
     } else if (r.unit_id !== unit.unit_id) {
       lockedCells[`${r.staff_id}_${r.work_date}`] = { ...r, _otherUnit: true };
     } else if (
+      (preserveManual && r.shift_code) ||
       (preserveApproved && r.roster_status === 'SWAPPED' && r.shift_code) ||
       (preserveLeaves && PRESERVED_LEAVE_CODES.has(r.shift_code))
     ) {
@@ -93,8 +95,8 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
     };
   }
 
-  const maxConsecutive = Number(unit.max_consecutive_shifts || 6);
-  const maxConsecutiveOff = Math.min(9, Math.max(1, Number(unit.max_consecutive_off_days || 9)));
+  const maxConsecutive = Number(unit.max_consecutive_shifts || RULES.MAX_CONSECUTIVE_SHIFTS_DEFAULT);
+  const maxConsecutiveOff = clampMaxConsecutiveOffDays(unit.max_consecutive_off_days);
   const zones = Array.isArray(unit.zones_list) && unit.zones_list.length > 0
     ? unit.zones_list
     : ['โซนดูแลหลัก'];
@@ -148,13 +150,17 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
         const prev2 = assigned[st.staff_id][prev2Date]?.shift_code || 'OFF';
         const prev3 = assigned[st.staff_id][prev3Date]?.shift_code || 'OFF';
 
-        // กฎเหล็กข้อ 1: ห้าม N -> X -> D (NXD พักวันเดียวต่อเวรเช้า) ส่วน N -> D ต่อกันโดยตรง (เช่น NNDDD) อนุญาต
+        // กฎเหล็กข้อ 1: ห้าม ND ชน 24 ชม. (N -> D) และห้าม NXD (N -> พักวันเดียว -> D) เด็ดขาด
+        if (shiftCode === 'D' && prev1 === 'N') return false;
         if (shiftCode === 'D' && prev2 === 'N' && prev1 !== 'D' && prev1 !== 'N') return false;
 
-        // กฎเหล็กข้อ 1B (มองไปข้างหน้ากับช่องที่ถูกล็อก): หากวาง N วันนี้ แล้วพรุ่งนี้ล็อกหยุด/ลา และมะรืนล็อก D ➔ เกิด NXD ทันที!
+        // กฎเหล็กข้อ 1B (มองไปข้างหน้ากับช่องที่ถูกล็อก): หากวาง N วันนี้ แล้วพรุ่งนี้ล็อก D (ND) หรือพรุ่งนี้หยุด/ลาและมะรืนล็อก D (NXD) -> ห้ามวาง!
         const next1LockCode = lockedCells[`${st.staff_id}_${next1Date}`]?.shift_code || '';
         const next2LockCode = lockedCells[`${st.staff_id}_${next2Date}`]?.shift_code || '';
         const next3LockCode = lockedCells[`${st.staff_id}_${next3Date}`]?.shift_code || '';
+        if (shiftCode === 'N' && next1LockCode === 'D') {
+          return false;
+        }
         if (shiftCode === 'N' && PRESERVED_OFF_CODES.has(next1LockCode) && next2LockCode === 'D') {
           return false;
         }
@@ -176,7 +182,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
             if (next3LockCode === shiftCode) fwdSame = 3;
           }
         }
-        if (backSame + 1 + fwdSame > 3) return false;
+        if (backSame + 1 + fwdSame > RULES.MAX_CONSECUTIVE_SAME_SHIFT) return false;
 
         // กฎความเหนื่อยล้ารวม (เช่น D/N รวมติดกันไม่เกิน maxConsecutive)
         if (!allowRelaxedTotalStreak) {
@@ -481,7 +487,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
           rn,
           shiftCode,
           isActingInCharge ? 'IN_CHARGE' : (unit.unit_type === 'OPD' ? 'TRIAGE' : 'BEDSIDE'),
-          isActingInCharge ? 'หัวหน้าเวรรวม (In-Charge)' : zones[(idx + lockedRnOnShift) % zones.length]
+          isActingInCharge ? DUTY_ROLE_LABELS.IN_CHARGE_ZONE : zones[(idx + lockedRnOnShift) % zones.length]
         );
       });
 
@@ -497,7 +503,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
         if (icLocked && assigned[icLocked.staff_id][dStr]) {
           assigned[icLocked.staff_id][dStr].duty_role = 'IN_CHARGE';
           if (!assigned[icLocked.staff_id][dStr].assigned_zone) {
-            assigned[icLocked.staff_id][dStr].assigned_zone = 'หัวหน้าเวรรวม (In-Charge)';
+            assigned[icLocked.staff_id][dStr].assigned_zone = DUTY_ROLE_LABELS.IN_CHARGE_ZONE;
           }
           if (counters[icLocked.staff_id]) counters[icLocked.staff_id].inCharge++;
         }

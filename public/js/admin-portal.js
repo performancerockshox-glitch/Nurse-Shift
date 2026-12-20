@@ -3,7 +3,26 @@
  * สำหรับหัวหน้าหอผู้ป่วย / ผู้ดูแลระบบ พิจารณาอนุมัติหรือปฏิเสธคำขอจองเวร ขอหยุด และแลกเวรทางมือถือ
  */
 
-const ADMIN_SESSION_KEY = 'smart_nurse_roster_admin_session_v1';
+const AuthSession = window.SmartNurseAuth;
+const ADMIN_SESSION_KEY = AuthSession.KEYS.ADMIN_SESSION;
+const ADMIN_MANAGER_ROLES = AuthSession.MANAGER_ROLES;
+
+function getUnifiedAdminToken() {
+  return AuthSession.getToken();
+}
+
+let adminRedirectingToLogin = false;
+
+async function redirectAdminToLogin(reason = '') {
+  if (adminRedirectingToLogin) return;
+  adminRedirectingToLogin = true;
+  const tok = adminState.authToken || getUnifiedAdminToken();
+  adminState.profile = null;
+  adminState.authToken = '';
+  await AuthSession.logout(tok);
+  const reasonParam = reason ? `&reason=${encodeURIComponent(reason)}` : '';
+  window.location.replace(`/mobile?next=/admin${reasonParam}`);
+}
 
 const adminState = {
   directory: null,
@@ -19,23 +38,14 @@ const adminState = {
   pendingRejectSwapId: null
 };
 
-const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-
-function esc(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function formatDMY(iso) {
-  if (!iso || typeof iso !== 'string') return '-';
-  const clean = iso.slice(0, 10);
-  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return iso;
-  return `${m[3]}/${m[2]}/${Number(m[1]) + 543}`;
-}
+const { esc, formatDMY, createToast, THAI_MONTHS_SHORT, syncSelectPinHint } = window.SmartNurseUI;
+const showToast = createToast({
+  containerId: 'ap-toast-container',
+  toastClass: 'ap-toast',
+  durationMs: 3600,
+  fadeOutMs: 260,
+  formatDates: false
+});
 
 function formatMonthLabel(monthStr) {
   if (!monthStr) return '-';
@@ -58,20 +68,6 @@ function shiftMonth(monthStr, delta) {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function showToast(message, type = 'info') {
-  const box = document.getElementById('ap-toast-container');
-  if (!box) return;
-  const el = document.createElement('div');
-  el.className = `ap-toast ${type}`;
-  el.textContent = message;
-  box.appendChild(el);
-  setTimeout(() => {
-    el.style.opacity = '0';
-    el.style.transition = 'opacity 0.25s ease';
-    setTimeout(() => el.remove(), 260);
-  }, 3600);
-}
-
 async function adminApi(url, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (adminState.authToken && !headers.Authorization) {
@@ -85,11 +81,7 @@ async function adminApi(url, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.success === false) {
     if (res.status === 401 && !url.includes('/login')) {
-      localStorage.removeItem(ADMIN_SESSION_KEY);
-      adminState.profile = null;
-      adminState.authToken = '';
-      document.getElementById('admin-app').style.display = 'none';
-      document.getElementById('admin-login-screen').style.display = 'flex';
+      redirectAdminToLogin('expired');
     }
     const err = new Error(data.message || `เกิดข้อผิดพลาด (${res.status})`);
     err.code = data.code || '';
@@ -101,49 +93,72 @@ async function adminApi(url, options = {}) {
 // ==================== INITIALIZATION & LOGIN ====================
 async function initAdminPortal() {
   try {
+    // ตรวจสอบ Session กลางจากระบบ RBAC/ABAC ก่อนเสมอ
+    adminState.authToken = getUnifiedAdminToken();
+    const meHeaders = adminState.authToken ? { Authorization: `Bearer ${adminState.authToken}` } : {};
+    const meRes = await fetch('/api/auth/me', { credentials: 'same-origin', headers: meHeaders });
+    const me = await meRes.json().catch(() => ({}));
+
+    if (!me.authenticated || !me.user) {
+      await redirectAdminToLogin();
+      return;
+    }
+
+    if (!ADMIN_MANAGER_ROLES.has(me.user.rbac_role)) {
+      if (me.user.staff_id) {
+        window.location.replace('/nurse');
+      } else {
+        await redirectAdminToLogin('unlinked');
+      }
+      return;
+    }
+
     const dir = await adminApi('/api/admin/directory');
     adminState.directory = dir;
     adminState.currentMonth = dir.currentMonth;
     const hospEl = document.getElementById('admin-login-hospital');
     if (hospEl) hospEl.textContent = dir.hospitalName;
 
-    populateLoginSelectors();
     bindAdminEvents();
 
-    const savedRaw = localStorage.getItem(ADMIN_SESSION_KEY);
-    if (savedRaw) {
-      try {
-        const saved = JSON.parse(savedRaw);
-        if (saved && saved.profile && saved.token) {
-          adminState.profile = saved.profile;
-          adminState.authToken = saved.token;
-          adminState.unitId = saved.unitId || saved.profile.primary_unit_id || dir.units[0]?.unit_id || '';
-          enterWorkspace();
-          return;
-        }
-      } catch (e) {
-        localStorage.removeItem(ADMIN_SESSION_KEY);
-      }
+    const switchNurseBtn = document.getElementById('admin-btn-switch-nurse');
+    if (switchNurseBtn) {
+      switchNurseBtn.style.display = me.user.staff_id ? 'inline-flex' : 'none';
     }
+
+    const roleLabels = {
+      SUPER_ADMIN: 'SUPER ADMIN',
+      ADMIN: 'ADMIN',
+      HEAD_NURSE: 'HEAD NURSE'
+    };
+    const scope = Array.isArray(me.user.abac_unit_scope) ? me.user.abac_unit_scope : [];
+    const savedUnit = (() => {
+      try {
+        const raw = localStorage.getItem(ADMIN_SESSION_KEY);
+        return raw ? (JSON.parse(raw)?.unitId || '') : '';
+      } catch (e) {
+        return '';
+      }
+    })();
+
+    let preferredUnit = savedUnit || scope[0] || me.user.primary_unit_id || dir.units[0]?.unit_id || '';
+    if (me.user.rbac_role === 'HEAD_NURSE' && scope.length > 0 && !scope.includes(preferredUnit)) {
+      preferredUnit = scope[0];
+    }
+
+    adminState.profile = {
+      staff_id: me.user.staff_id || me.user.auth_id || me.user.username,
+      full_name: me.user.display_name || me.user.username || 'หัวหน้าพยาบาล',
+      role_label: roleLabels[me.user.rbac_role] || me.user.rbac_role,
+      rbac_role: me.user.rbac_role,
+      primary_unit_id: me.user.primary_unit_id || scope[0] || '',
+      abac_unit_scope: scope
+    };
+    adminState.unitId = preferredUnit;
+    enterWorkspace();
   } catch (err) {
     showToast(err.message || 'ไม่สามารถเชื่อมต่อระบบได้', 'error');
   }
-}
-
-function populateLoginSelectors() {
-  const dir = adminState.directory;
-  if (!dir) return;
-  const unitSel = document.getElementById('admin-login-unit');
-  if (!dir.units || dir.units.length === 0) {
-    unitSel.innerHTML = `<option value="">ยังไม่มีหอผู้ป่วยในระบบ (เข้าสู่ระบบกลาง)</option>`;
-  } else {
-    unitSel.innerHTML = dir.units.map(u => {
-      const badge = u.pending_count > 0 ? ` (รออนุมัติ ${u.pending_count})` : '';
-      return `<option value="${esc(u.unit_id)}">${esc(u.unit_name)}${badge}</option>`;
-    }).join('');
-  }
-
-  renderHeadNurseOptions();
 }
 
 function renderHeadNurseOptions() {
@@ -158,22 +173,22 @@ function renderHeadNurseOptions() {
   for (const h of unitHeads) {
     opts.push(`<option value="${esc(h.staff_id)}" data-pin="${esc(h.pin_demo_hint)}">${esc(h.full_name)} (หัวหน้าประจำแผนก)</option>`);
   }
-  opts.push(`<option value="ADMIN_MASTER" data-pin="${esc(dir.masterPinDemoHint || '1234')}">หัวหน้าพยาบาล / ผู้ดูแลระบบกลาง (PIN กลาง)</option>`);
+  opts.push(`<option value="ADMIN_MASTER" data-pin="${esc(dir.masterPinDemoHint || '')}">หัวหน้าพยาบาล / ผู้ดูแลระบบกลาง (PIN กลาง)</option>`);
   for (const h of otherHeads) {
     opts.push(`<option value="${esc(h.staff_id)}" data-pin="${esc(h.pin_demo_hint)}">${esc(h.full_name)} (${esc(h.primary_unit_id)})</option>`);
   }
   staffSel.innerHTML = opts.join('');
-  updateLoginPinHint();
+  refreshAdminPinHint();
 }
 
-function updateLoginPinHint() {
-  const staffSel = document.getElementById('admin-login-staff');
-  const opt = staffSel.options[staffSel.selectedIndex];
-  const hintPin = opt?.getAttribute('data-pin') || '1234';
-  const hintEl = document.getElementById('admin-pin-hint');
-  if (hintEl) {
-    hintEl.textContent = `PIN สำหรับทดสอบ: ${hintPin}`;
-  }
+function refreshAdminPinHint() {
+  syncSelectPinHint({
+    selectId: 'admin-login-staff',
+    hintId: 'admin-pin-hint',
+    attrName: 'data-pin',
+    formatMessage: pin => `PIN สำหรับทดสอบ: ${pin}`,
+    hideWhenEmpty: true
+  });
 }
 
 async function handleLoginSubmit(e) {
@@ -231,13 +246,21 @@ function renderHeaderAndKpis() {
   if (!d) return;
 
   document.getElementById('admin-unit-subtitle').textContent = d.unit ? d.unit.unit_name : 'ยังไม่มีหอผู้ป่วยในระบบ';
-  document.getElementById('admin-month-label').textContent = formatMonthLabel(d.month);
+  const monthInp = document.getElementById('admin-input-month');
+  if (monthInp) {
+    monthInp.value = d.month;
+    if (d.horizon?.maxAllowedMonth) monthInp.max = d.horizon.maxAllowedMonth;
+  }
 
   const unitSel = document.getElementById('admin-unit-select');
-  if (!d.units || d.units.length === 0) {
+  const abacScope = Array.isArray(adminState.profile?.abac_unit_scope) ? adminState.profile.abac_unit_scope : [];
+  const visibleUnits = (adminState.profile?.rbac_role === 'HEAD_NURSE' && abacScope.length > 0)
+    ? (d.units || []).filter(u => abacScope.includes(u.unit_id))
+    : (d.units || []);
+  if (visibleUnits.length === 0) {
     unitSel.innerHTML = `<option value="">ยังไม่มีหอผู้ป่วย (กรุณาเพิ่มที่หน้าหลัก)</option>`;
   } else {
-    unitSel.innerHTML = d.units.map(u => {
+    unitSel.innerHTML = visibleUnits.map(u => {
       const pendTxt = u.pending_count > 0 ? ` (รอ ${u.pending_count})` : '';
       return `<option value="${esc(u.unit_id)}" ${u.unit_id === d.unit?.unit_id ? 'selected' : ''}>${esc(u.unit_name)}${pendTxt}</option>`;
     }).join('');
@@ -299,6 +322,17 @@ function describeRequestType(type) {
   return 'ขอแลกเวร';
 }
 
+function getShiftIconSvg(code) {
+  const upper = String(code || '').toUpperCase();
+  if (upper === 'D') {
+    return '<svg class="shift-svg-icon day" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>';
+  }
+  if (upper === 'N') {
+    return '<svg class="shift-svg-icon night" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>';
+  }
+  return '';
+}
+
 function formatRequestShiftSummary(sw) {
   if (sw.request_type === 'PRE_OFF_REQUEST') {
     const endD = sw.requester_end_date || sw.requester_date;
@@ -315,12 +349,12 @@ function formatRequestShiftSummary(sw) {
     const code = sw.requester_shift_code || 'D';
     return {
       dateTxt: `วันที่ ${formatDMY(sw.requester_date)}`,
-      chipHtml: `<span class="shift-chip ${esc(code)}">เวร ${esc(code)}</span>`
+      chipHtml: `<span class="shift-chip ${esc(code)}">${getShiftIconSvg(code)}เวร ${esc(code)}</span>`
     };
   }
   return {
     dateTxt: `${formatDMY(sw.requester_date)} ↔ ${esc(sw.target_name)} (${formatDMY(sw.target_date)})`,
-    chipHtml: `<span class="shift-chip ${esc(sw.requester_shift_code)}">${esc(sw.requester_shift_code)} ↔ ${esc(sw.target_shift_code)}</span>`
+    chipHtml: `<span class="shift-chip ${esc(sw.requester_shift_code)}">${getShiftIconSvg(sw.requester_shift_code)}${esc(sw.requester_shift_code)} ↔ ${getShiftIconSvg(sw.target_shift_code)}${esc(sw.target_shift_code)}</span>`
   };
 }
 
@@ -348,10 +382,12 @@ function renderPendingQueue() {
   box.innerHTML = filtered.map(sw => {
     const roleCls = sw.requester_type === 'PN' ? 'pn' : 'rn';
     const summary = formatRequestShiftSummary(sw);
+    const fq = sw.fifo_queue;
+    const isWaitlist = fq && fq.queue_status === 'WAITLIST';
     const preCheckHtml = sw.can_approve
-      ? `<div class="req-quota-check safe">
+      ? `<div class="req-quota-check ${isWaitlist ? 'blocked' : 'safe'}">
           <span>${esc(sw.quota_snapshot || 'ผ่านเกณฑ์ความปลอดภัย')}</span>
-          <strong>พร้อมอนุมัติ</strong>
+          <strong>${isWaitlist ? 'คิวสำรอง (Waitlist)' : 'พร้อมอนุมัติ'}</strong>
         </div>`
       : `<div class="req-quota-check blocked">
           <span>${esc(sw.block_reason || 'ไม่สามารถอนุมัติได้ตามเงื่อนไข')}</span>
@@ -550,7 +586,7 @@ async function handleBatchApprove() {
   if (!d) return;
   const safeCount = (d.swaps || []).filter(s => s.status === 'PENDING' && s.can_approve).length;
   if (safeCount === 0) return;
-  if (!window.confirm(`ยืนยันอนุมัติคำขอที่ผ่านเกณฑ์ทั้งหมด ${safeCount} รายการในแผนก ${d.unit.unit_name} ใช่หรือไม่?`)) return;
+  if (!window.confirm(`ยืนยันคำนวณและอนุมัติคำขอตามลำดับคิว (FIFO) ในแผนก ${d.unit.unit_name} ใช่หรือไม่?`)) return;
 
   const btn = document.getElementById('btn-batch-approve');
   btn.disabled = true;
@@ -595,43 +631,39 @@ async function handlePublishMonth() {
 // ==================== EVENT BINDINGS ====================
 function bindAdminEvents() {
   document.getElementById('admin-login-unit').addEventListener('change', renderHeadNurseOptions);
-  document.getElementById('admin-login-staff').addEventListener('change', updateLoginPinHint);
+  document.getElementById('admin-login-staff').addEventListener('change', refreshAdminPinHint);
   document.getElementById('btn-fill-admin-pin').addEventListener('click', () => {
     const staffSel = document.getElementById('admin-login-staff');
     const opt = staffSel.options[staffSel.selectedIndex];
-    document.getElementById('admin-login-pin').value = opt?.getAttribute('data-pin') || '1234';
+    const hintPin = opt?.getAttribute('data-pin') || '';
+    if (hintPin) document.getElementById('admin-login-pin').value = hintPin;
   });
   document.getElementById('form-admin-login').addEventListener('submit', handleLoginSubmit);
 
   document.getElementById('btn-admin-logout').addEventListener('click', async () => {
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', ...(adminState.authToken ? { Authorization: `Bearer ${adminState.authToken}` } : {}) },
-        body: JSON.stringify({ token: adminState.authToken })
-      });
-    } catch (e) {}
-    localStorage.removeItem(ADMIN_SESSION_KEY);
+    await AuthSession.logout(adminState.authToken);
     adminState.profile = null;
     adminState.authToken = '';
-    document.getElementById('admin-app').style.display = 'none';
-    document.getElementById('admin-login-screen').style.display = 'flex';
-    document.getElementById('admin-login-pin').value = '';
+    window.location.replace('/mobile');
   });
 
-  document.getElementById('admin-btn-refresh').addEventListener('click', loadAdminDashboard);
   document.getElementById('admin-unit-select').addEventListener('change', (e) => {
     adminState.unitId = e.target.value;
     loadAdminDashboard();
   });
 
-  document.getElementById('admin-prev-month').addEventListener('click', () => {
+  document.getElementById('admin-prev-month')?.addEventListener('click', () => {
     adminState.currentMonth = shiftMonth(adminState.currentMonth, -1);
     loadAdminDashboard();
   });
-  document.getElementById('admin-next-month').addEventListener('click', () => {
+  document.getElementById('admin-next-month')?.addEventListener('click', () => {
     adminState.currentMonth = shiftMonth(adminState.currentMonth, 1);
+    loadAdminDashboard();
+  });
+  document.getElementById('admin-input-month')?.addEventListener('change', (e) => {
+    const chosen = String(e.target.value || '').trim();
+    if (!chosen) return;
+    adminState.currentMonth = chosen;
     loadAdminDashboard();
   });
 

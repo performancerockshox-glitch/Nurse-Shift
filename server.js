@@ -65,7 +65,7 @@ function readJsonBody(req) {
     let raw = '';
     req.on('data', chunk => {
       raw += chunk;
-      if (raw.length > 5 * 1024 * 1024) {
+      if (raw.length > 25 * 1024 * 1024) {
         reject(new Error('Payload too large'));
         req.destroy();
       }
@@ -111,10 +111,12 @@ function createNurseRosterServer(options = {}) {
       return apiHandler(req, res, { pathname, query, readJsonBody, sendJson });
     }
 
-    // Serve static files from ./public (รองรับเส้นทางสั้น /nurse และ /admin สำหรับมือถือ)
+    // Serve static files from ./public (รองรับเส้นทางสั้น /mobile, /login, /nurse และ /admin สำหรับมือถือ)
     let relPath;
     if (pathname === '/' || pathname === '') {
       relPath = 'index.html';
+    } else if (pathname === '/mobile' || pathname === '/mobile/' || pathname === '/login' || pathname === '/login/') {
+      relPath = 'mobile-login.html';
     } else if (pathname === '/nurse' || pathname === '/nurse/') {
       relPath = 'nurse.html';
     } else if (pathname === '/admin' || pathname === '/admin/' || pathname === '/approve' || pathname === '/approve/') {

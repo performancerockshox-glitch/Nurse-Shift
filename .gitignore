@@ -6,3 +6,8 @@ data/*.db
 data/*.json
 .env
 *.log
+
+# PDPA & Generated Report Exports (Do NOT commit real biometric spreadsheets or exported reports)
+Resource-Dev/*.xlsx
+exports/*.docx
+exports/*.xlsx

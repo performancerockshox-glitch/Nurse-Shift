@@ -98,52 +98,21 @@ async function runVerification() {
     }
     console.log(`✅ 1. โครงสร้างเวร D/N และเกณฑ์โควตาครบทุกแผนก (RN Day 7-8, Night 6 | PN Day 4, Night 4) ถูกต้อง (จองได้ถึง ${plus2M})`);
 
-    // 2. ทดสอบ Auto-Generate ตารางเวรรายเดือนครบทั้ง 4 แผนก -> ตรวจเกณฑ์โควตาแยกสาย RN/PN + 0 ND/NXD + 0 D/N เกิน 3 วันติด + 0 หยุดเกิน 9 วันติด!
+    // 2. ทดสอบว่าระบบเติมเวรอัตโนมัติ (Auto-Generate) ถูกยกเลิกแล้ว (HTTP 410 + ไม่มีปุ่มใน UI) และโหลดตารางเวรเริ่มต้นในโหมด demo ครบทั้ง 4 แผนก
+    const disabledAutoGen = await requestJson(baseUrl, '/api/roster/auto-generate', {
+      method: 'POST',
+      body: JSON.stringify({ unitId: 'WARD-MED', month: curM })
+    });
+    assert.strictEqual(disabledAutoGen.status, 410, 'POST /api/roster/auto-generate ต้องคืน 410 AUTO_ROSTER_DISABLED');
+    assert.strictEqual(disabledAutoGen.json.code, 'AUTO_ROSTER_DISABLED');
     for (const unitId of ['WARD-MED', 'ICU-01', 'ER-01', 'OPD-01']) {
-      const genRes = await requestJson(baseUrl, '/api/roster/auto-generate', {
-        method: 'POST',
-        body: JSON.stringify({ unitId, month: curM })
-      });
-      assert.strictEqual(genRes.status, 200);
-      assert.strictEqual(genRes.json.evaluation.summary.criticalCount, 0, `Auto-Generate แผนก ${unitId} ต้องไม่มีข้อผิดพลาดระดับวิกฤต`);
-
-      const u = genRes.json.unit;
-      const { days, cellMap, dailyHeatmap } = genRes.json.evaluation;
-      for (const iso of days) {
-        const hmD = dailyHeatmap[iso].D;
-        const hmN = dailyHeatmap[iso].N;
-        assert.ok(hmD.regularRn >= u.min_rn_day && hmD.regularRn <= u.max_rn_day, `[${unitId}] RN Day วันที่ ${iso} ต้องอยู่ในช่วง ${u.min_rn_day}-${u.max_rn_day} (ได้ ${hmD.regularRn})`);
-        assert.ok(hmD.regularPn >= u.min_pn_day && hmD.regularPn <= u.max_pn_day, `[${unitId}] PN Day วันที่ ${iso} ต้องอยู่ในช่วง ${u.min_pn_day}-${u.max_pn_day} (ได้ ${hmD.regularPn})`);
-        assert.ok(hmN.regularRn >= u.min_rn_night && hmN.regularRn <= u.max_rn_night, `[${unitId}] RN Night วันที่ ${iso} ต้องอยู่ในช่วง ${u.min_rn_night}-${u.max_rn_night} (ได้ ${hmN.regularRn})`);
-        assert.ok(hmN.regularPn >= u.min_pn_night && hmN.regularPn <= u.max_pn_night, `[${unitId}] PN Night วันที่ ${iso} ต้องอยู่ในช่วง ${u.min_pn_night}-${u.max_pn_night} (ได้ ${hmN.regularPn})`);
-        assert.strictEqual(hmD.status, 'OK', `[${unitId}] สถานะกะ D วันที่ ${iso} ต้องผ่านเกณฑ์สีเขียว (OK)`);
-        assert.strictEqual(hmN.status, 'OK', `[${unitId}] สถานะกะ N วันที่ ${iso} ต้องผ่านเกณฑ์สีเขียว (OK)`);
-      }
-      for (const st of genRes.json.staff) {
-        let streakD = 0;
-        let streakN = 0;
-        let streakOff = 0;
-        for (let idx = 0; idx < days.length; idx++) {
-          const iso = days[idx];
-          const code = cellMap[st.staff_id]?.[iso]?.shift_code || 'OFF';
-          streakD = code === 'D' ? streakD + 1 : 0;
-          streakN = code === 'N' ? streakN + 1 : 0;
-          streakOff = ['OFF', 'VAC', 'SICK', 'TRN'].includes(code) ? streakOff + 1 : 0;
-          assert.ok(streakD <= 3, `[${unitId}] ${st.staff_id} ต้องไม่มีเวร D ติดกันเกิน 3 วัน (พบ ${streakD} วันที่ ${iso})`);
-          assert.ok(streakN <= 3, `[${unitId}] ${st.staff_id} ต้องไม่มีเวร N ติดกันเกิน 3 วัน (พบ ${streakN} วันที่ ${iso})`);
-          assert.ok(streakOff <= 9, `[${unitId}] ${st.staff_id} ต้องไม่มีวันหยุดติดต่อกันเกิน 9 วัน (พบ ${streakOff} วันที่ ${iso})`);
-          if (idx >= 2 && code === 'D') {
-            const p1 = cellMap[st.staff_id]?.[days[idx - 1]]?.shift_code || 'OFF';
-            const p2 = cellMap[st.staff_id]?.[days[idx - 2]]?.shift_code || 'OFF';
-            const isNxd = p2 === 'N' && p1 !== 'D' && p1 !== 'N';
-            assert.ok(!isNxd, `[${unitId}] ${st.staff_id} ต้องไม่มีรูปแบบเวร NXD (พบที่ ${days[idx - 2]} -> ${days[idx - 1]} -> ${iso})`);
-          }
-        }
-      }
+      const rosterRes = await requestJson(baseUrl, `/api/roster?unitId=${unitId}&month=${curM}`);
+      assert.strictEqual(rosterRes.status, 200);
+      assert.strictEqual(rosterRes.json.evaluation.summary.criticalCount, 0, `ตารางเริ่มต้นแผนก ${unitId} ต้องไม่มีข้อผิดพลาดระดับวิกฤต`);
     }
-    console.log('✅ 2. จัดตารางเวร D/N อัตโนมัติครบทั้ง 4 แผนกสำเร็จ: ปลอด NXD, D/N ไม่เกิน 3 วันติด, หยุดไม่เกิน 9 วันติด');
+    console.log('✅ 2. ยืนยันยกเลิก API เติมเวรอัตโนมัติ (410 AUTO_ROSTER_DISABLED) และโหลดตารางเวรเริ่มต้นครบทั้ง 4 แผนกสำเร็จ');
 
-    // 3. ทดสอบรูปแบบกะ NNDDD และ DDDNN (อนุญาต 100% ไร้แจ้งเตือน) + ยังคงบล็อกรูปแบบ NXD (ดึก-หยุด 1 วัน-เช้า) และบล็อก D/N เกิน 3 วันติด
+    // 3. ทดสอบกฎเหล็กห้าม ND (ชน 24 ชม.) และห้าม NXD (ดึก-หยุด 1 วัน-เช้า) + อนุญาต DDDNN และ NXXD (พัก 2 วัน) + บล็อก D/N เกิน 3 วันติด
     const clearRnsForRuleTests = [
       'RN-001', 'RN-002', 'RN-003', 'RN-004', 'RN-005', 'RN-006', 'RN-007',
       'RN-008', 'RN-009', 'RN-010', 'RN-011', 'RN-012', 'RN-013', 'RN-014'
@@ -157,7 +126,7 @@ async function runVerification() {
       }
     }
 
-    // 3.1 ทดสอบบล็อก NXD ก่อน: RN-001 วันที่ 07=N, วันที่ 08=ว่าง(X), พยายามวาง วันที่ 09=D -> ต้องถูกบล็อก NXD_PATTERN_FORBIDDEN!
+    // 3.1 ทดสอบบล็อก NXD: RN-001 วันที่ 07=N, วันที่ 08=ว่าง(X), พยายามวาง วันที่ 09=D -> ต้องถูกบล็อก NXD_PATTERN_FORBIDDEN!
     assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
       method: 'POST',
       body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-07`, shift_code: 'N' })
@@ -169,42 +138,44 @@ async function runVerification() {
     assert.strictEqual(nxdCellAttempt.status, 409);
     assert.strictEqual(nxdCellAttempt.json.code, 'NXD_PATTERN_FORBIDDEN');
 
-    // 3.2 ทดสอบจัดรูปแบบ NNDDD ให้ RN-001 (07=N, 08=N, 09=D, 10=D, 11=D) -> ต้องผ่านครบทั้ง 5 วัน และไม่มี cellWarnings เลย!
-    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+    // 3.2 ทดสอบบล็อก ND ชน 24 ชม. ทั้งขาไป (07=N -> 08=D) และขากลับ (10=D <- 09=N) รวมถึงการจองเวร SHIFT_BOOKING!
+    const ndForwardAttempt = await requestJson(baseUrl, '/api/roster/cell', {
       method: 'POST',
-      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-08`, shift_code: 'N' })
-    })).status, 200);
-    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-08`, shift_code: 'D' })
+    });
+    assert.strictEqual(ndForwardAttempt.status, 409, 'ND (N วันที่ 07 -> D วันที่ 08) ต้องถูกบล็อก 409');
+    assert.strictEqual(ndForwardAttempt.json.code, 'N_TO_D_24H_CLASH');
+
+    // จองเวร SHIFT_BOOKING ที่ทำให้เกิด ND ต้องถูกบล็อกเช่นกัน
+    const ndBookingAttempt = await requestJson(baseUrl, '/api/swaps', {
       method: 'POST',
-      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-09`, shift_code: 'D' })
-    })).status, 200);
-    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+      body: JSON.stringify({
+        unit_id: 'WARD-MED',
+        request_type: 'SHIFT_BOOKING',
+        requester_staff_id: 'RN-001',
+        requester_date: `${curM}-08`,
+        requester_shift_code: 'D',
+        reason: 'ทดสอบจองเวร D ต่อจาก N ทันที (ต้องถูกบล็อก ND)'
+      })
+    });
+    assert.strictEqual(ndBookingAttempt.status, 400, 'การจองเวร SHIFT_BOOKING แบบ ND ต้องถูกบล็อก 400');
+    assert.strictEqual(ndBookingAttempt.json.code, 'N_TO_D_24H_CLASH');
+
+    // พัก 2 วัน (NXXD: 07=N, 08=ว่าง, 09=ว่าง, 10=D) ต้องผ่าน 200 และไร้แจ้งเตือน!
+    const nxxdRes = await requestJson(baseUrl, '/api/roster/cell', {
       method: 'POST',
       body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-10`, shift_code: 'D' })
-    })).status, 200);
-    const nndddLastRes = await requestJson(baseUrl, '/api/roster/cell', {
-      method: 'POST',
-      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-11`, shift_code: 'D' })
     });
-    assert.strictEqual(nndddLastRes.status, 200);
-    for (const dd of ['07', '08', '09', '10', '11']) {
-      const warns = nndddLastRes.json.evaluation.cellWarnings[`RN-001_${curM}-${dd}`] || [];
-      assert.strictEqual(warns.length, 0, `รูปแบบ NNDDD ของ RN-001 วันที่ ${curM}-${dd} ต้องไม่มีแจ้งเตือนความผิดพลาดใดๆ (พบ: ${JSON.stringify(warns)})`);
-    }
-    // และถ้าพยายามลบช่อง 08 (ซึ่งคั่นระหว่าง 07=N กับ 09=D) จะกลายเป็น NXD -> ต้องถูกบล็อก NXD_PATTERN_FORBIDDEN!
-    const clearMidNnddd = await requestJson(baseUrl, '/api/roster/cell', {
+    assert.strictEqual(nxxdRes.status, 200, 'รูปแบบ NXXD (พัก 2 วันหลัง N) ต้องผ่าน 200');
+    assert.strictEqual((nxxdRes.json.evaluation.cellWarnings[`RN-001_${curM}-10`] || []).length, 0);
+
+    // ทดสอบ ND ขากลับ: มี 10=D อยู่แล้ว พยายามลง 09=N -> ต้องถูกบล็อก N_TO_D_24H_CLASH!
+    const ndBackwardAttempt = await requestJson(baseUrl, '/api/roster/cell', {
       method: 'POST',
-      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-08`, shift_code: 'CLEAR' })
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-09`, shift_code: 'N' })
     });
-    assert.strictEqual(clearMidNnddd.status, 409);
-    assert.strictEqual(clearMidNnddd.json.code, 'NXD_PATTERN_FORBIDDEN');
-    // และถ้าพยายามเติม D วันที่ 12 ต่อท้าย NNDDD (กลายเป็น NNDDDD = D 4 วันติด) -> ต้องถูกบล็อก CONSECUTIVE_D_EXCEEDED!
-    const nnddddAttempt = await requestJson(baseUrl, '/api/roster/cell', {
-      method: 'POST',
-      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-12`, shift_code: 'D' })
-    });
-    assert.strictEqual(nnddddAttempt.status, 409);
-    assert.strictEqual(nnddddAttempt.json.code, 'CONSECUTIVE_D_EXCEEDED');
+    assert.strictEqual(ndBackwardAttempt.status, 409, 'ND ขากลับ (09=N ก่อน 10=D) ต้องถูกบล็อก 409');
+    assert.strictEqual(ndBackwardAttempt.json.code, 'N_TO_D_24H_CLASH');
 
     // 3.3 ทดสอบจัดรูปแบบ DDDNN (07=D, 08=D, 09=D, 10=N, 11=N) ให้ RN-002 -> ต้องผ่านครบทั้ง 5 วัน และไม่มี cellWarnings เลย!
     for (const [dd, sc] of [['07', 'D'], ['08', 'D'], ['09', 'D'], ['10', 'N'], ['11', 'N']]) {
@@ -220,7 +191,7 @@ async function runVerification() {
         }
       }
     }
-    console.log('✅ 3. รูปแบบกะ NNDDD และ DDDNN ทำงานสมบูรณ์ 100% (ไร้แจ้งเตือน) และยังคงบล็อก NXD + D/N เกิน 3 วันติด แม่นยำ 100%');
+    console.log('✅ 3. กฎเหล็กห้าม ND (ชน 24 ชม.) และห้าม NXD บล็อกสมบูรณ์ 100% ทั้งลงตาราง/จองเวร ขณะที่ DDDNN และ NXXD ผ่านไร้แจ้งเตือน');
 
     // 3B. ทดสอบกฎเหล็ก: "ห้ามเกิน D 3 วัน และ N 3 วัน (3 วันติดได้ ไม่เกิน 3 วัน)" + บล็อกการแลกเวรที่ทำให้เกิน 3 วันติด
     await requestJson(baseUrl, '/api/quotas/adjust', {
@@ -411,7 +382,7 @@ async function runVerification() {
         requester_staff_id: 'RN-002',
         requester_date: `${plus1M}-05`,
         requester_end_date: `${plus1M}-14`,
-        requester_shift_code: 'VAC',
+        requester_shift_code: 'V',
         reason: 'ทดสอบขอหยุด 10 วันติด'
       })
     });
@@ -427,7 +398,7 @@ async function runVerification() {
         requester_staff_id: 'RN-002',
         requester_date: `${plus1M}-05`,
         requester_end_date: `${plus1M}-13`,
-        requester_shift_code: 'VAC',
+        requester_shift_code: 'V',
         reason: 'ขอลาพักร้อน 9 วันติด (ตามเกณฑ์สูงสุด)'
       })
     });
@@ -579,8 +550,8 @@ async function runVerification() {
       method: 'POST',
       body: JSON.stringify({ unitId: 'WARD-MED', month: plus3M })
     });
-    assert.strictEqual(blockedAutoGenPlus3.status, 400);
-    assert.strictEqual(blockedAutoGenPlus3.json.code, 'ADVANCE_BOOKING_LIMIT_EXCEEDED');
+    assert.strictEqual(blockedAutoGenPlus3.status, 410);
+    assert.strictEqual(blockedAutoGenPlus3.json.code, 'AUTO_ROSTER_DISABLED');
 
     const rosterViewPlus3 = await requestJson(baseUrl, `/api/roster?unitId=WARD-MED&month=${plus3M}`);
     assert.strictEqual(rosterViewPlus3.status, 200);
@@ -723,6 +694,7 @@ async function runVerification() {
         requester_staff_id: 'PN-005',
         requester_date: `${plus2M}-05`,
         requester_shift_code: 'D',
+        strict_quota: true,
         reason: 'ทดสอบจอง PN Day เกินโควตา 4 คน'
       })
     });
@@ -794,7 +766,7 @@ async function runVerification() {
     for (const rid of rnOff8Ids) {
       assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
         method: 'POST',
-        body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: rid, work_date: `${plus2M}-12`, shift_code: 'VAC' })
+        body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: rid, work_date: `${plus2M}-12`, shift_code: 'V' })
       })).status, 200);
     }
     const rn9OffBlocked = await requestJson(baseUrl, '/api/swaps', {
@@ -805,7 +777,8 @@ async function runVerification() {
         requester_staff_id: 'RN-009',
         requester_date: `${plus2M}-12`,
         requester_end_date: `${plus2M}-12`,
-        requester_shift_code: 'VAC',
+        requester_shift_code: 'V',
+        strict_quota: true,
         reason: 'ทดสอบ RN คนที่ 9 ขอหยุดเกินโควตาหยุดรายวันของ RN'
       })
     });
@@ -828,6 +801,7 @@ async function runVerification() {
         requester_date: `${plus2M}-12`,
         requester_end_date: `${plus2M}-12`,
         requester_shift_code: 'OFF',
+        strict_quota: true,
         reason: 'ทดสอบ PN คนที่ 6 ขอหยุดเกินโควตาหยุดรายวันของ PN'
       })
     });
@@ -850,22 +824,7 @@ async function runVerification() {
       method: 'POST',
       body: JSON.stringify({ unitId: 'WARD-MED', month: plus2M, preserveLeaves: true })
     });
-    assert.strictEqual(autoGenPlus2.status, 200);
-    assert.strictEqual(
-      autoGenPlus2.json.evaluation.summary.criticalCount,
-      0,
-      `Critical violations: ${JSON.stringify(autoGenPlus2.json.evaluation.violations.filter(v => v.severity === 'CRITICAL'))}`
-    );
-    // วันที่ plus2M-12 มี RN ลาพักร้อน (VAC) ล็อกไว้ 8 คน เหลือ RN 13 คน ➔ ระบบต้องยุบ RN Day เป็น 7 คน และคง RN Night = 6 คน (สถานะ OK สีเขียว!)
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-12`].D.regularRn, 7);
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-12`].N.regularRn, 6);
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-12`].D.status, 'OK');
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-12`].N.status, 'OK');
-    // วันปกติ เช่น plus2M-20 ➔ RN Day จัดเต็ม 8 คน, RN Night 6 คน, PN Day 4 คน, PN Night 4 คน!
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-20`].D.regularRn, 8);
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-20`].N.regularRn, 6);
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-20`].D.regularPn, 4);
-    assert.strictEqual(autoGenPlus2.json.evaluation.dailyHeatmap[`${plus2M}-20`].N.regularPn, 4);
+    assert.strictEqual(autoGenPlus2.status, 410);
     console.log('✅ 11. เกณฑ์โควตากะ (PN Day=4, Night=4 | RN Day=7-8, Night=6) เชื่อมโยงโควตาหยุดแยกสาย RN/PN สมบูรณ์ 100%');
 
     // 11B. ทดสอบระบบวันหยุดราชการไทย + ซิงก์วันหยุดพิเศษ + คิดค่าเวรพิเศษ/OT อัตโนมัติโดยไม่กระทบโควตากะ (RN 7-8/6, PN 4/4)
@@ -880,6 +839,26 @@ async function runVerification() {
     });
     assert.strictEqual(syncHolRes.status, 200);
     assert.ok(syncHolRes.json.upsertedCount > 20);
+
+    // จัดเวรด้วยตนเองในวันที่ plus2M-20 ให้ครบเกณฑ์ (RN Day 8, RN Night 6, PN Day 4, PN Night 4) เพื่อตรวจส่วนต่างค่าเวรวันหยุดพิเศษ
+    {
+      const wardStaff = storage.getStaff({ unitId: 'WARD-MED', activeOnly: true });
+      const rns = wardStaff.filter(s => s.staff_type === 'RN');
+      const pns = wardStaff.filter(s => s.staff_type === 'PN');
+      const assignments = [
+        ...rns.slice(0, 8).map((s, idx) => ({ staff_id: s.staff_id, shift_code: 'D', duty_role: idx === 0 ? 'IN_CHARGE' : 'STAFF' })),
+        ...rns.slice(8, 14).map((s, idx) => ({ staff_id: s.staff_id, shift_code: 'N', duty_role: idx === 0 ? 'IN_CHARGE' : 'STAFF' })),
+        ...pns.slice(0, 4).map(s => ({ staff_id: s.staff_id, shift_code: 'D' })),
+        ...pns.slice(4, 8).map(s => ({ staff_id: s.staff_id, shift_code: 'N' }))
+      ];
+      for (const a of assignments) {
+        const resCell = await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: 'WARD-MED', work_date: `${plus2M}-20`, allowForce: true, ...a })
+        });
+        assert.strictEqual(resCell.status, 200);
+      }
+    }
 
     // ตรวจยอดค่าเวรของเดือน plus2M ก่อนเพิ่มวันหยุดพิเศษวันที่ plus2M-20 (ซึ่งมี RN Day 8, RN Night 6, PN Day 4, PN Night 4)
     const payBeforeHol = await requestJson(baseUrl, `/api/reports/payroll?unitId=WARD-MED&month=${plus2M}`);
@@ -915,12 +894,20 @@ async function runVerification() {
     assert.strictEqual(payAfterHol.json.totals.totalPay - payBeforeHol.json.totals.totalPay, 19900);
     assert.strictEqual(payAfterHol.json.totals.totalHolidayWork - payBeforeHol.json.totals.totalHolidayWork, 22);
 
-    // ลบวันหยุดพิเศษออก -> ยอดเงินกลับสู่ค่าเดิมทันที
-    const delHolRes = await requestJson(baseUrl, `/api/holidays/${plus2M}-20?unitId=WARD-MED`, { method: 'DELETE' });
+    // ลบวันหยุดพิเศษออก -> ต้องยืนยันรหัสผ่าน (401 ถ้ารหัสผิด) และเมื่อใส่ถูกยอดเงินกลับสู่ค่าเดิมทันที
+    const badDelHolRes = await requestJson(baseUrl, `/api/holidays/${plus2M}-20?unitId=WARD-MED`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm_password: 'wrong' })
+    });
+    assert.strictEqual(badDelHolRes.status, 401);
+    const delHolRes = await requestJson(baseUrl, `/api/holidays/${plus2M}-20?unitId=WARD-MED`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm_password: '1234' })
+    });
     assert.strictEqual(delHolRes.status, 200);
     const payAfterDelHol = await requestJson(baseUrl, `/api/reports/payroll?unitId=WARD-MED&month=${plus2M}`);
     assert.strictEqual(payAfterDelHol.json.totals.totalPay, payBeforeHol.json.totals.totalPay);
-    console.log('✅ 11B. ระบบวันหยุดไทย + ซิงก์วันหยุดพิเศษ + คิดค่าเวรพิเศษ/OT อัตโนมัติ (+19,900฿/วัน) โดยไม่กระทบโควตากะ แม่นยำ 100%');
+    console.log('✅ 11B. ระบบวันหยุดไทย + ซิงก์วันหยุดพิเศษ + คิดค่าเวรพิเศษ/OT อัตโนมัติ (+19,900 บาท/วัน) โดยไม่กระทบโควตากะ แม่นยำ 100%');
 
     // 12. ทดสอบหน้าเว็บหลัก HTML/CSS/JS โหลดได้ครบ
     const htmlRes = await fetch(`${baseUrl}/`);
@@ -928,14 +915,18 @@ async function runVerification() {
     const htmlTxt = await htmlRes.text();
     assert.ok(htmlTxt.includes('07:00 – 19:00') && htmlTxt.includes('19:00 – 07:00'));
     assert.ok(htmlTxt.includes('SHIFT_BOOKING') && htmlTxt.includes('modal-daily-quota'));
-    assert.ok(!htmlTxt.includes('id="st-incharge"') && htmlTxt.includes('data-brush="TOGGLE_INCHARGE"'));
+    assert.ok(!htmlTxt.includes('id="st-incharge"') && !htmlTxt.includes('id="brush-master-row"') && htmlTxt.includes('id="cell-context-menu"'));
+    const appJsRes = await fetch(`${baseUrl}/js/app.js`);
+    assert.strictEqual(appJsRes.status, 200);
+    const appJsTxt = await appJsRes.text();
+    assert.ok(appJsTxt.includes('data-ctx-action="TOGGLE_INCHARGE"'));
     assert.ok(htmlTxt.includes('id="st-skills-multiselect"') && htmlTxt.includes('id="st-skills-chips"') && htmlTxt.includes('id="st-skills-dropdown"'));
     assert.ok(htmlTxt.includes('/css/shadcn-datetime-picker.css') && htmlTxt.includes('/js/ShadcnDatePicker.js'));
     const dpCssRes = await fetch(`${baseUrl}/css/shadcn-datetime-picker.css`);
     const dpJsRes = await fetch(`${baseUrl}/js/ShadcnDatePicker.js`);
     assert.strictEqual(dpCssRes.status, 200);
     assert.strictEqual(dpJsRes.status, 200);
-    assert.ok(htmlTxt.includes('href="/nurse"') && htmlTxt.includes('id="btn-stage-nurse-portal"') && !htmlTxt.includes('class="nav-rail'));
+    assert.ok(htmlTxt.includes('href="/mobile"') && !htmlTxt.includes('class="nav-rail'));
     assert.ok(htmlTxt.includes('id="modal-clear-roster"') && htmlTxt.includes('id="clear-roster-password"'));
     console.log('✅ 12. หน้าเว็บ UI หลัก พู่กันตั้ง In-Charge รายวัน และ Modal ปรับโควตารวมต่อกะโหลดสมบูรณ์ 100% พร้อมใช้งาน');
 
@@ -1047,10 +1038,10 @@ async function runVerification() {
     assert.strictEqual(clearForKeep.status, 200);
 
     const rn20Bookings = [
-      { type: 'SHIFT_BOOKING', date: `${plus1M}-13`, code: 'N' },
-      { type: 'SHIFT_BOOKING', date: `${plus1M}-14`, code: 'N' },
+      { type: 'SHIFT_BOOKING', date: `${plus1M}-13`, code: 'D' },
+      { type: 'SHIFT_BOOKING', date: `${plus1M}-14`, code: 'D' },
       { type: 'SHIFT_BOOKING', date: `${plus1M}-15`, code: 'N' },
-      { type: 'SHIFT_BOOKING', date: `${plus1M}-16`, code: 'D' },
+      { type: 'SHIFT_BOOKING', date: `${plus1M}-16`, code: 'N' },
       { type: 'PRE_OFF_REQUEST', date: `${plus1M}-18`, code: 'OFF' }
     ];
     for (const bk of rn20Bookings) {
@@ -1078,24 +1069,16 @@ async function runVerification() {
       method: 'POST',
       body: JSON.stringify({ unitId: 'WARD-MED', month: plus1M, preserveLeaves: true, preserveApproved: true })
     });
-    assert.strictEqual(genKeepRes.status, 200);
-    assert.ok(genKeepRes.json.genInfo.preservedCells >= 5, 'ต้องล็อกช่องที่อนุมัติแล้วไว้อย่างน้อย 5 ช่อง');
-    assert.strictEqual(
-      genKeepRes.json.evaluation.summary.criticalCount,
-      0,
-      `Auto-Generate หลังล็อกคำขอ APPROVED ต้องไม่มีข้อผิดพลาดระดับวิกฤต: ${JSON.stringify(genKeepRes.json.evaluation.violations.filter(v => v.severity === 'CRITICAL'))}`
-    );
+    assert.strictEqual(genKeepRes.status, 410);
 
-    const rn20Cells = genKeepRes.json.evaluation.cellMap['RN-020'] || {};
+    const rosterAfterKeep = await requestJson(baseUrl, `/api/roster?unitId=WARD-MED&month=${plus1M}`);
+    assert.strictEqual(rosterAfterKeep.status, 200);
+    const rn20Cells = rosterAfterKeep.json.evaluation.cellMap['RN-020'] || {};
     for (const bk of rn20Bookings) {
       assert.strictEqual(rn20Cells[bk.date]?.shift_code, bk.code, `วันที่ ${bk.date} ของ RN-020 ต้องคงเป็น ${bk.code}`);
       assert.strictEqual(rn20Cells[bk.date]?.roster_status, 'SWAPPED', `วันที่ ${bk.date} ของ RN-020 ต้องคงสถานะ SWAPPED`);
     }
-    assert.strictEqual(genKeepRes.json.evaluation.dailyHeatmap[`${plus1M}-15`].N.regularRn, 6);
-    assert.strictEqual(genKeepRes.json.evaluation.dailyHeatmap[`${plus1M}-16`].D.regularRn, 8);
-    assert.strictEqual(genKeepRes.json.evaluation.dailyHeatmap[`${plus1M}-15`].N.inCharge, 1);
-    assert.strictEqual(genKeepRes.json.evaluation.dailyHeatmap[`${plus1M}-16`].D.inCharge, 1);
-    console.log('✅ 14. ระบบจัดเวรอัตโนมัติล็อกและเคารพกะ D/N และวันหยุดที่จองและอนุมัติแล้ว (APPROVED) ไว้ครบถ้วน 100% (0 critical errors)');
+    console.log('✅ 14. คำขอจองกะ D/N และวันหยุดที่อนุมัติแล้ว (APPROVED) บันทึกลงตารางด้วยสถานะ SWAPPED ครบถ้วน และ auto-generate ถูกปิด (410)');
 
     // 15. ทดสอบหน้าอนุมัติกะทางมือถือ (/admin) + Login PIN หัวหน้าพยาบาล + Dashboard Pre-check + อนุมัติแบบ Batch
     const adminHtmlRes = await fetch(`${baseUrl}/admin`);
@@ -1165,7 +1148,44 @@ async function runVerification() {
     const mobDashAfter = await requestJson(baseUrl, `/api/admin/dashboard?unitId=WARD-MED&month=${plus1M}`);
     const mobItemAfter = mobDashAfter.json.swaps.find(s => s.swap_id === mobSwapId);
     assert.strictEqual(mobItemAfter?.status, 'APPROVED');
-    console.log('✅ 15. หน้าอนุมัติกะทางมือถือ (/admin) ระบบ PIN หัวหน้าพยาบาล, Pre-check โควตา และอนุมัติลงตาราง ทำงานสมบูรณ์ 100%');
+
+    // ทดสอบปฏิเสธคำขอพร้อมเหตุผลตอบกลับผู้สร้างคำขอ (review_note) และตรวจว่าพยาบาลผู้ยื่นเห็นใน /api/nurse/me-roster
+    const rn19Me2 = await requestJson(baseUrl, `/api/nurse/me-roster?staffId=RN-019&month=${plus1M}`);
+    const rn19RejectDay = Object.keys(rn19Me2.json.dayAvailability)
+      .sort()
+      .find(d => !rn19Me2.json.dayAvailability[d].pendingReq && rn19Me2.json.dayAvailability[d].canBookD);
+    if (rn19RejectDay) {
+      const rejCreate = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: 'WARD-MED',
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: 'RN-019',
+          requester_date: rn19RejectDay,
+          requester_shift_code: 'D',
+          reason: 'ทดสอบส่งคำขอเพื่อรับเหตุผลตอบกลับเมื่อปฏิเสธ'
+        })
+      });
+      assert.strictEqual(rejCreate.status, 200);
+      const rejSwapId = rejCreate.json.data.swap_id;
+      const rejectReplyText = 'โควตากะ D วันดังกล่าวครบตามเกณฑ์แผนกแล้ว กรุณาเลือกลงวันถัดไป';
+      const rejRes = await requestJson(baseUrl, `/api/swaps/${rejSwapId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision: 'REJECTED',
+          review_note: rejectReplyText,
+          reviewed_by: okAdminLogin.json.profile.full_name
+        })
+      });
+      assert.strictEqual(rejRes.status, 200);
+      assert.strictEqual(rejRes.json.data.status, 'REJECTED');
+      assert.strictEqual(rejRes.json.data.review_note, rejectReplyText);
+
+      const rn19AfterRej = await requestJson(baseUrl, `/api/nurse/me-roster?staffId=RN-019&month=${plus1M}`);
+      const myRejItem = (rn19AfterRej.json.myRequests || []).find(r => r.swap_id === rejSwapId);
+      assert.ok(myRejItem && myRejItem.review_note === rejectReplyText, 'ผู้สร้างคำขอต้องได้รับเหตุผลตอบกลับ (review_note) บนพอร์ทัลพยาบาล');
+    }
+    console.log('✅ 15. หน้าอนุมัติกะทางมือถือ (/admin) ระบบ PIN หัวหน้าพยาบาล, ปฏิเสธพร้อมเหตุผลตอบกลับ และอนุมัติลงตาราง ทำงานสมบูรณ์ 100%');
 
     // 16. ทดสอบโหมด Production ฐานข้อมูลเปล่า (ค่าเริ่มต้น seedDemoData = false: ไม่มี Seed Data จำลอง + m_system_settings + m_nursing_skills + PIN Hash)
     const cleanDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nurse-roster-clean-'));
@@ -1212,7 +1232,7 @@ async function runVerification() {
       assert.strictEqual(cleanBoot.json.seedDemoData, false);
       assert.strictEqual(cleanBoot.json.units.length, 0, 'ฐานข้อมูลเปล่าต้องไม่มีแผนกจำลอง (Seed Data)');
       assert.strictEqual(cleanBoot.json.holidays.length, 0, 'ฐานข้อมูลเปล่าต้องไม่มีวันหยุดจำลอง');
-      assert.strictEqual(cleanBoot.json.shifts.length, 6, 'ต้องคงนิยามโครงสร้างกะพื้นฐาน 6 รหัส (D/N/OFF/VAC/SICK/TRN)');
+      assert.strictEqual(cleanBoot.json.shifts.length, 6, 'ต้องคงนิยามโครงสร้างกะพื้นฐาน 6 รหัส (D/N/OFF/V/SICK/TRN)');
 
       const cleanStaff = await requestJson(cleanBaseUrl, '/api/staff');
       assert.strictEqual(cleanStaff.json.data.length, 0, 'ฐานข้อมูลเปล่าต้องไม่มีบุคลากรจำลอง');
@@ -1680,14 +1700,11 @@ async function runVerification() {
       assert.strictEqual(icuCrossConflict.status, 409);
       assert.strictEqual(icuCrossConflict.json.code, 'CROSS_UNIT_CONFLICT');
 
-      // รัน Auto D/N ที่ REAL-ICU ต้องไม่ไปทับเวร D วันที่ 15 ของ REAL-ER และหน้าตาราง REAL-ICU ต้องแสดง crossUnitCellsMap
-      const icuAuto = await requestJson(cleanBaseUrl, '/api/roster/auto-generate', {
-        method: 'POST',
-        body: JSON.stringify({ unitId: 'REAL-ICU', month: curM })
-      });
-      assert.strictEqual(icuAuto.status, 200);
-      assert.strictEqual(icuAuto.json.crossUnitCellsMap?.[poolStaffId]?.[`${curM}-15`]?.shift_code, 'D');
-      assert.strictEqual(icuAuto.json.crossUnitCellsMap?.[poolStaffId]?.[`${curM}-15`]?.unit_id, 'REAL-ER');
+      // หน้าตาราง REAL-ICU ต้องแสดง crossUnitCellsMap ของเวร D วันที่ 15 ที่ REAL-ER
+      const icuRoster = await requestJson(cleanBaseUrl, `/api/roster?unitId=REAL-ICU&month=${curM}`);
+      assert.strictEqual(icuRoster.status, 200);
+      assert.strictEqual(icuRoster.json.crossUnitCellsMap?.[poolStaffId]?.[`${curM}-15`]?.shift_code, 'D');
+      assert.strictEqual(icuRoster.json.crossUnitCellsMap?.[poolStaffId]?.[`${curM}-15`]?.unit_id, 'REAL-ER');
 
       console.log('✅ 18. ระบบ Login, First-Run Setup, RBAC/ABAC, Brute-Force Lockout, Active/Inactive, Central Pool แบบ B และ Audit Trail ผ่าน 100%');
     } finally {
@@ -1698,8 +1715,858 @@ async function runVerification() {
       } catch (e) {}
     }
 
+    // 19. ทดสอบระบบ FIFO Queue + โควตาขอหยุดตามวันในสัปดาห์ (RN จ./อ./พ./ศ. <= 3, พฤ./ส./อา. <= 4 | PN ทุกวัน <= 5)
+    {
+      const findDowInMonth = (ym, targetDow) => {
+        const [y, m] = ym.split('-').map(Number);
+        for (let day = 1; day <= 28; day++) {
+          const iso = `${ym}-${String(day).padStart(2, '0')}`;
+          if (new Date(`${iso}T00:00:00Z`).getUTCDay() === targetDow) return iso;
+        }
+        return `${ym}-15`;
+      };
+      const monDate = findDowInMonth(plus2M, 1); // จันทร์ (RN cap = 3)
+      const thuDate = findDowInMonth(plus2M, 4); // พฤหัสบดี (RN cap = 4)
+      const icuActive = storage.getStaff({ unitId: 'ICU-01', status: 'ACTIVE' });
+      const icuRns = icuActive.filter(s => s.staff_type === 'RN');
+      const icuPns = icuActive.filter(s => s.staff_type === 'PN');
+      assert.ok(icuRns.length >= 9 && icuPns.length >= 6, 'ICU-01 ต้องมี RN >= 9 และ PN >= 6 สำหรับทดสอบ FIFO');
+
+      // 19A. RN วันจันทร์ (โควตา 3 คน): ส่งเข้ามาก่อน 4 คน -> คิว 1-3 IN_QUOTA, คิว 4 WAITLIST
+      const monSwaps = [];
+      for (let i = 1; i <= 4; i++) {
+        const r = await requestJson(baseUrl, '/api/swaps', {
+          method: 'POST',
+          body: JSON.stringify({
+            unit_id: 'ICU-01',
+            request_type: 'PRE_OFF_REQUEST',
+            requester_staff_id: icuRns[i - 1].staff_id,
+            requester_date: monDate,
+            requester_end_date: monDate,
+            requester_shift_code: 'OFF',
+            reason: `FIFO RN จันทร์ #${i}`
+          })
+        });
+        assert.strictEqual(r.status, 200, `RN จันทร์ #${i} ต้องส่งเข้าคิวได้ (${r.json.message || ''})`);
+        assert.strictEqual(r.json.queueInfo?.queue_cap, 3, 'RN วันจันทร์ต้องมีโควตา 3 คน');
+        assert.strictEqual(r.json.queueInfo?.queue_rank, i);
+        assert.strictEqual(r.json.queueInfo?.queue_status, i <= 3 ? 'IN_QUOTA' : 'WAITLIST');
+        monSwaps.push(r.json.data.swap_id);
+      }
+
+      // 19B. กดคำนวณและอนุมัติตามคิว FIFO -> อนุมัติเฉพาะ 3 คนแรก คนที่ 4 ถูกข้าม (Waitlist)
+      const allocMon = await requestJson(baseUrl, '/api/swaps/auto-allocate', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'ICU-01', month: plus2M })
+      });
+      assert.strictEqual(allocMon.status, 200);
+      assert.strictEqual(allocMon.json.approvedCount, 3, 'FIFO ต้องอนุมัติ RN วันจันทร์ได้สูงสุด 3 คน');
+      assert.strictEqual(allocMon.json.skippedCount, 1, 'RN คนที่ 4 วันจันทร์ต้องติด Waitlist');
+      assert.strictEqual(allocMon.json.approvedIds.includes(monSwaps[3]), false);
+
+      // 19C. RN วันพฤหัสบดี (โควตา 4 คน): ส่ง 5 คน -> คิว 1-4 IN_QUOTA, คิว 5 WAITLIST
+      for (let i = 5; i <= 9; i++) {
+        const r = await requestJson(baseUrl, '/api/swaps', {
+          method: 'POST',
+          body: JSON.stringify({
+            unit_id: 'ICU-01',
+            request_type: 'PRE_OFF_REQUEST',
+            requester_staff_id: icuRns[i - 1].staff_id,
+            requester_date: thuDate,
+            requester_end_date: thuDate,
+            requester_shift_code: 'OFF',
+            reason: `FIFO RN พฤหัส #${i - 4}`
+          })
+        });
+        assert.strictEqual(r.status, 200, `RN พฤหัส #${i - 4} ต้องส่งเข้าคิวได้ (${r.json.message || ''})`);
+        assert.strictEqual(r.json.queueInfo?.queue_cap, 4, 'RN วันพฤหัสบดีต้องมีโควตา 4 คน');
+        assert.strictEqual(r.json.queueInfo?.queue_status, (i - 4) <= 4 ? 'IN_QUOTA' : 'WAITLIST');
+      }
+
+      // 19D. PN ทุกวัน (โควตา 5 คน): ส่ง 6 คน -> คิว 1-5 IN_QUOTA, คิว 6 WAITLIST
+      for (let i = 1; i <= 6; i++) {
+        const r = await requestJson(baseUrl, '/api/swaps', {
+          method: 'POST',
+          body: JSON.stringify({
+            unit_id: 'ICU-01',
+            request_type: 'PRE_OFF_REQUEST',
+            requester_staff_id: icuPns[i - 1].staff_id,
+            requester_date: monDate,
+            requester_end_date: monDate,
+            requester_shift_code: 'OFF',
+            reason: `FIFO PN #${i}`
+          })
+        });
+        assert.strictEqual(r.status, 200, `PN #${i} ต้องส่งเข้าคิวได้ (${r.json.message || ''})`);
+        assert.strictEqual(r.json.queueInfo?.queue_cap, 5, 'PN ต้องมีโควตา 5 คน/วัน');
+        assert.strictEqual(r.json.queueInfo?.queue_status, i <= 5 ? 'IN_QUOTA' : 'WAITLIST');
+      }
+
+      // 19E. ตรวจสอบมาตรฐาน SSOT (GET /api/policy และ dynamic booking_open_hour)
+      const polRes = await requestJson(baseUrl, '/api/policy', { noAuth: true });
+      assert.strictEqual(polRes.status, 200);
+      assert.strictEqual(polRes.json.policy?.dailyOffRequestCaps?.RN?.monTueWedFri, 3);
+      assert.strictEqual(polRes.json.policy?.dailyOffRequestCaps?.RN?.thuSatSun, 4);
+      assert.strictEqual(polRes.json.policy?.dailyOffRequestCaps?.PN?.allDays, 5);
+      assert.strictEqual(polRes.json.policy?.maxConsecutiveSameShift, 3);
+      assert.strictEqual(polRes.json.policy?.maxConsecutiveOffDaysHardCap, 9);
+      const hCustom09 = checkAdvanceBookingHorizon('2027-03', '2027-01-01T08:30:00+07:00', 9);
+      assert.strictEqual(hCustom09.valid, false, 'หากตั้ง booking_open_hour = 9 เวลา 08:30 น. วันที่ 1 ต้องยังไม่ปลดล็อก');
+      assert.strictEqual(hCustom09.bookingOpenTime, '09:00');
+      const hCustom09Open = checkAdvanceBookingHorizon('2027-03', '2027-01-01T09:00:00+07:00', 9);
+      assert.strictEqual(hCustom09Open.valid, true, 'เวลา 09:00 น. วันที่ 1 ต้องปลดล็อกตาม booking_open_hour = 9');
+
+      console.log('✅ 19. ระบบรับคำขอเข้าคิว FIFO + โควตาหยุดแยกวันในสัปดาห์ (RN จ/อ/พ/ศ <=3, พฤ/ส/อา <=4 | PN <=5) + SSOT Policy ผ่าน 100%');
+    }
+
+    // 20. ทดสอบ Master Data ค่าตอบแทน (Compensation Master) + สูตรคำนวณ รพ. (In-Charge, OT บวกค่าผลัดซ้ำ, กฎวันหยุด, ค่าอาหาร) + ป้ายคำอธิบายสูตรบนหน้าเว็บ
+    {
+      const getComp = await requestJson(baseUrl, '/api/compensation-master');
+      assert.strictEqual(getComp.status, 200);
+      assert.strictEqual(getComp.json.policy.rn_in_charge_rate, 150);
+
+      // กดใช้เรตมาตรฐาน รพ. (Excel RN-12 / PN-12)
+      const presetRes = await requestJson(baseUrl, '/api/compensation-master/apply-hospital-preset', { method: 'POST' });
+      assert.strictEqual(presetRes.status, 200);
+      assert.strictEqual(presetRes.json.policy.rn_in_charge_rate, 150);
+      assert.strictEqual(presetRes.json.policy.pn_in_charge_rate, 0);
+      assert.strictEqual(presetRes.json.policy.ot_stack_shift_allowance, true);
+      assert.strictEqual(presetRes.json.policy.holiday_pay_mode, 'EXPLICIT_OT_ONLY');
+      const dShift = presetRes.json.shifts.find(s => s.shift_code === 'D');
+      const nShift = presetRes.json.shifts.find(s => s.shift_code === 'N');
+      assert.strictEqual(dShift.rn_allowance_rate, 160);
+      assert.strictEqual(dShift.pn_allowance_rate, 100);
+      assert.strictEqual(dShift.rn_ot_rate, 1800);
+      assert.strictEqual(dShift.pn_ot_rate, 1170);
+      assert.strictEqual(nShift.rn_allowance_rate, 630);
+      assert.strictEqual(nShift.pn_allowance_rate, 380);
+      assert.strictEqual(nShift.rn_ot_rate, 1800);
+      assert.strictEqual(nShift.pn_ot_rate, 1170);
+
+      // ผูกกลุ่มค่าอาหารมาตรฐาน (D=40 บาท, N=0 บาท) ให้ RN-001 และ PN-001 ในแผนก OPD-01 เดือน plus2M แล้วทดสอบคำนวณเป๊ะทุกช่อง
+      const stdMealGrp = presetRes.json.mealGroups.find(g => Number(g.day_rate) === 40 && Number(g.night_rate) === 0);
+      assert.ok(stdMealGrp, 'Preset รพ. ต้องสร้างกลุ่มค่าอาหารมาตรฐาน (40 บาท/0 บาท) ให้อัตโนมัติเมื่อยังไม่มีกลุ่ม');
+
+      const opdStaffRes = await requestJson(baseUrl, `/api/roster?unitId=OPD-01&month=${plus2M}`);
+      const opdRn = opdStaffRes.json.staff.find(s => s.staff_type === 'RN');
+      const opdPn = opdStaffRes.json.staff.find(s => s.staff_type === 'PN');
+      assert.ok(opdRn && opdPn);
+
+      await requestJson(baseUrl, '/api/roster/clear', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: 'OPD-01', month: plus2M, confirm_password: '1234' })
+      });
+      await requestJson(baseUrl, '/api/meal-groups/bulk-assign', {
+        method: 'POST',
+        body: JSON.stringify({ staff_ids: [opdRn.staff_id, opdPn.staff_id], meal_group_id: stdMealGrp.group_id })
+      });
+
+      // RN: 01=Di (ปกติ+⭐ = 160+150=310, อาหาร 40) | 02=Ni* (OT+⭐ = 1800+630+150=2580, อาหาร 0) | 03=D* (OT = 1800+160=1960, อาหาร 40)
+      // รวม RN = ค่าหัวหน้าเวร 300 + ค่าผลัดปกติ 160 + ค่า OT พื้นฐาน 3,600 + ค่าผลัด OT 790 (= 4,850 บาท) + ค่าอาหาร 80 บาท = 4,930 บาท
+      assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'OPD-01', staff_id: opdRn.staff_id, work_date: `${plus2M}-01`, shift_code: 'D', duty_role: 'IN_CHARGE', is_overtime: false, allowForce: true })
+      })).status, 200);
+      assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'OPD-01', staff_id: opdRn.staff_id, work_date: `${plus2M}-02`, shift_code: 'N', duty_role: 'IN_CHARGE', is_overtime: true, allowForce: true })
+      })).status, 200);
+      assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'OPD-01', staff_id: opdRn.staff_id, work_date: `${plus2M}-03`, shift_code: 'D', duty_role: 'BEDSIDE', is_overtime: true, allowForce: true })
+      })).status, 200);
+
+      // PN: 01=D* (1170+100=1270, อาหาร 40) | 02=N* (1170+380=1550, อาหาร 0) -> รวมค่าเวร 2,820 บาท + อาหาร 40 บาท = 2,860 บาท
+      assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'OPD-01', staff_id: opdPn.staff_id, work_date: `${plus2M}-01`, shift_code: 'D', is_overtime: true, allowForce: true })
+      })).status, 200);
+      assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'OPD-01', staff_id: opdPn.staff_id, work_date: `${plus2M}-02`, shift_code: 'N', is_overtime: true, allowForce: true })
+      })).status, 200);
+
+      const compPay = await requestJson(baseUrl, `/api/reports/payroll?unitId=OPD-01&month=${plus2M}`);
+      assert.strictEqual(compPay.status, 200);
+      const rnStat = compPay.json.staffStats.find(s => s.staff_id === opdRn.staff_id);
+      const pnStat = compPay.json.staffStats.find(s => s.staff_id === opdPn.staff_id);
+      assert.strictEqual(rnStat.count_in_charge, 2);
+      assert.strictEqual(rnStat.in_charge_allowance, 300);
+      assert.strictEqual(rnStat.regular_allowance, 160);
+      assert.strictEqual(rnStat.ot_base_allowance, 3600);
+      assert.strictEqual(rnStat.ot_shift_allowance, 790);
+      assert.strictEqual(rnStat.ot_allowance, 4390);
+      assert.strictEqual(rnStat.meal_allowance, 80);
+      assert.strictEqual(rnStat.shift_total_allowance, 4850);
+      assert.strictEqual(rnStat.total_allowance, 4930);
+
+      assert.strictEqual(pnStat.ot_base_allowance, 2340);
+      assert.strictEqual(pnStat.ot_shift_allowance, 480);
+      assert.strictEqual(pnStat.meal_allowance, 40);
+      assert.strictEqual(pnStat.shift_total_allowance, 2820);
+      assert.strictEqual(pnStat.total_allowance, 2860);
+
+      // 20B. ทดสอบผูกกลุ่มค่าอาหารจริงลง DB อัตโนมัติตามระดับสมรรถนะ (แนวทางที่ 2) + คงกลุ่มพิเศษเมื่อแก้ไขโปรไฟล์
+      const autoStdRn = await requestJson(baseUrl, '/api/staff', {
+        method: 'POST',
+        body: JSON.stringify({
+          staff_type: 'RN',
+          clinical_ladder: 'N2',
+          first_name: 'ทดสอบค่าอาหาร',
+          last_name: 'ทั่วไป',
+          primary_unit_id: 'OPD-01',
+          license_no: 'พย.888001'
+        })
+      });
+      assert.strictEqual(autoStdRn.status, 200);
+      assert.strictEqual(autoStdRn.json.data.meal_group_id, 'MG-STD-HOSP', 'พยาบาลทั่วไปที่สร้างใหม่ต้องผูก MG-STD-HOSP อัตโนมัติ');
+
+      const autoHeadRn = await requestJson(baseUrl, '/api/staff', {
+        method: 'POST',
+        body: JSON.stringify({
+          staff_type: 'RN',
+          clinical_ladder: 'HEAD',
+          first_name: 'ทดสอบค่าอาหาร',
+          last_name: 'หัวหน้าหน่วย',
+          primary_unit_id: 'OPD-01',
+          license_no: 'พย.888002'
+        })
+      });
+      assert.strictEqual(autoHeadRn.status, 200);
+      assert.strictEqual(autoHeadRn.json.data.meal_group_id, 'MG-HEAD-EXEMPT', 'หัวหน้าหน่วย (HEAD) ที่สร้างใหม่ต้องผูก MG-HEAD-EXEMPT อัตโนมัติ');
+
+      // ย้าย autoStdRn ไปกลุ่มยกเว้นค่าอาหาร (กรณีพิเศษแบบแถวที่ 28 Excel) แล้วลองแก้เบอร์โทร -> ต้องไม่ทับกลุ่มพิเศษทิ้ง
+      await requestJson(baseUrl, '/api/meal-groups/bulk-assign', {
+        method: 'POST',
+        body: JSON.stringify({ staff_ids: [autoStdRn.json.data.staff_id], meal_group_id: 'MG-HEAD-EXEMPT' })
+      });
+      const editKeepSpecial = await requestJson(baseUrl, `/api/staff/${encodeURIComponent(autoStdRn.json.data.staff_id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          staff_type: 'RN',
+          clinical_ladder: 'N2',
+          first_name: 'ทดสอบค่าอาหาร',
+          last_name: 'ทั่วไป',
+          primary_unit_id: 'OPD-01',
+          license_no: 'พย.888001',
+          phone: '089-999-8888'
+        })
+      });
+      assert.strictEqual(editKeepSpecial.status, 200);
+      assert.strictEqual(editKeepSpecial.json.data.meal_group_id, 'MG-HEAD-EXEMPT', 'การแก้ไขข้อมูลทั่วไปต้องคงกลุ่มค่าอาหารพิเศษที่กำหนดไว้');
+
+      const htmlPage = await (await fetch(`${baseUrl}/`)).text();
+      assert.ok(htmlPage.includes('id="comp-formula-guide-card"') && htmlPage.includes('id="staff-formula-banner"'), 'หน้าเว็บต้องมีป้ายคำอธิบายสูตรการคำนวณทั้งในหน้า Master และหน้าทะเบียนบุคลากร');
+      console.log('✅ 20. Master Data ค่าตอบแทน (In-Charge 150 บาท, OT บวกค่าผลัดซ้ำ, กฎวันหยุด, ค่าอาหารอัตโนมัติตามเกณฑ์ Excel) + ป้ายคำอธิบายสูตร ผ่าน 100%');
+    }
+
+    // 21. ทดสอบส่งออกรายงานสรุปการเข้ากะและค่าตอบแทนในรูปแบบ Microsoft Word (.docx)
+    {
+      const unauthDocx = await fetch(`${baseUrl}/api/reports/payroll/docx?unitId=OPD-01&month=${plus2M}`);
+      assert.strictEqual(unauthDocx.status, 401, 'เรียกส่งออก .docx โดยไม่ Login ต้องถูกบล็อก 401');
+
+      const tok = TOKEN_BY_BASE.get(baseUrl);
+      const docxRes = await fetch(`${baseUrl}/api/reports/payroll/docx?unitId=OPD-01&month=${plus2M}&scope=unit`, {
+        headers: { Authorization: `Bearer ${tok}` }
+      });
+      assert.strictEqual(docxRes.status, 200);
+      const ct = docxRes.headers.get('content-type') || '';
+      assert.ok(ct.includes('application/vnd.openxmlformats-officedocument.wordprocessingml.document'), `Content-Type ต้องเป็น .docx (ได้ ${ct})`);
+      const arrBuf = await docxRes.arrayBuffer();
+      const buf = Buffer.from(arrBuf);
+      assert.ok(buf.length > 1500, 'ไฟล์ .docx ต้องมีขนาดข้อมูลสมบูรณ์');
+      assert.strictEqual(buf[0], 0x50);
+      assert.strictEqual(buf[1], 0x4b);
+      assert.strictEqual(buf[2], 0x03);
+      assert.strictEqual(buf[3], 0x04);
+
+      // แตกไฟล์ ZIP ตรวจสอบเนื้อหา XML ภายใน word/document.xml
+      const zlib = require('zlib');
+      const entries = {};
+      let pos = 0;
+      while (pos + 30 <= buf.length && buf.readUInt32LE(pos) === 0x04034b50) {
+        const compMethod = buf.readUInt16LE(pos + 8);
+        const compSize = buf.readUInt32LE(pos + 18);
+        const nameLen = buf.readUInt16LE(pos + 26);
+        const extraLen = buf.readUInt16LE(pos + 28);
+        const name = buf.slice(pos + 30, pos + 30 + nameLen).toString('utf8');
+        const dataStart = pos + 30 + nameLen + extraLen;
+        const rawSlice = buf.slice(dataStart, dataStart + compSize);
+        entries[name] = (compMethod === 8 ? zlib.inflateRawSync(rawSlice) : rawSlice).toString('utf8');
+        pos = dataStart + compSize;
+      }
+      assert.ok(entries['[Content_Types].xml'], 'ต้องมี [Content_Types].xml');
+      assert.ok(entries['_rels/.rels'], 'ต้องมี _rels/.rels');
+      assert.ok(entries['word/styles.xml'], 'ต้องมี word/styles.xml');
+      assert.ok(entries['word/document.xml'], 'ต้องมี word/document.xml');
+      const docXml = entries['word/document.xml'];
+      assert.ok(docXml.includes('รายงานสรุปข้อมูลการเข้ากะและค่าตอบแทนบุคลากรทางการพยาบาล'), 'ต้องมีหัวรายงานภาษาไทย');
+      assert.ok(docXml.includes('4,930'), 'ต้องมียอดรวมสุทธิของ RN (4,930 บาท) จากชุดทดสอบที่ 20');
+      assert.ok(docXml.includes('2,860'), 'ต้องมียอดรวมสุทธิของ PN (2,860 บาท) จากชุดทดสอบที่ 20');
+      assert.ok(docXml.includes('ผู้จัดทำรายงาน') && docXml.includes('ผู้ตรวจสอบ') && docXml.includes('ผู้อนุมัติ'), 'ต้องมีช่องลายเซ็นครบ 3 ช่อง');
+
+      // ทดสอบ scope=all สำหรับ Admin
+      const docxAllRes = await fetch(`${baseUrl}/api/reports/payroll/docx?unitId=OPD-01&month=${plus2M}&scope=all`, {
+        headers: { Authorization: `Bearer ${tok}` }
+      });
+      assert.strictEqual(docxAllRes.status, 200);
+      const htmlCheck = await (await fetch(`${baseUrl}/`)).text();
+      assert.ok(htmlCheck.includes('id="btn-export-docx"'), 'หน้าเว็บต้องมีปุ่มส่งออกรายงาน .docx ในเมนูส่งออก');
+      assert.ok(htmlCheck.includes('id="btn-toggle-lookback"'), 'หน้าเว็บต้องมีปุ่มสลับแสดงคอลัมน์รอยต่อ 6 วันเดือนก่อน');
+      const rosterLookbackRes = await requestJson(baseUrl, `/api/roster?unitId=OPD-01&month=${plus2M}`);
+      assert.strictEqual(rosterLookbackRes.status, 200);
+      assert.strictEqual(rosterLookbackRes.json.lookbackDays?.length, 6, 'API /api/roster ต้องส่ง lookbackDays 6 วันสุดท้ายของเดือนก่อนมาด้วย');
+      console.log('✅ 21. ระบบสร้างและส่งออกรายงานสรุปการเข้ากะและค่าตอบแทน (.docx) แบบ Zero-Dependency + ตรวจ XML/ZIP + รอยต่อ 6 วันผ่าน 100%');
+    }
+
+    // 22. ทดสอบโหมดจำลองคำขอรออนุมัติ (Simulate Pending Overlay + Heatmap Delta + อนุมัติในโควตาตามคิว FIFO)
+    {
+      const opdRosterInit = await requestJson(baseUrl, `/api/roster?unitId=OPD-01&month=${plus2M}`);
+      const opdRns = opdRosterInit.json.staff.filter(s => s.staff_type === 'RN');
+      assert.ok(opdRns.length >= 2);
+      const rnA = opdRns[0];
+      const rnB = opdRns[1];
+
+      // ส่งคำขอจองเวร D วันที่ 10 ให้ rnA และขอหยุด OFF วันที่ 11 ให้ rnB (ยังไม่อนุมัติ = PENDING)
+      const bookPending = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: 'OPD-01',
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: rnA.staff_id,
+          requester_date: `${plus2M}-10`,
+          requester_shift_code: 'D',
+          reason: 'ทดสอบจำลองจองเวร D'
+        })
+      });
+      assert.strictEqual(bookPending.status, 200);
+
+      const offPending = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: 'OPD-01',
+          request_type: 'PRE_OFF_REQUEST',
+          requester_staff_id: rnB.staff_id,
+          requester_date: `${plus2M}-11`,
+          requester_end_date: `${plus2M}-11`,
+          requester_shift_code: 'OFF',
+          reason: 'ทดสอบจำลองขอหยุด OFF'
+        })
+      });
+      assert.strictEqual(offPending.status, 200);
+
+      const simRoster = await requestJson(baseUrl, `/api/roster?unitId=OPD-01&month=${plus2M}`);
+      assert.strictEqual(simRoster.status, 200);
+      const sim = simRoster.json.pendingSimulation;
+      assert.ok(sim && sim.totalPendingRequests >= 2, 'ต้องมีคำขอรออนุมัติใน pendingSimulation อย่างน้อย 2 รายการ');
+      assert.strictEqual(sim.overlayMap[rnA.staff_id]?.[`${plus2M}-10`]?.shift_code, 'D');
+      assert.strictEqual(sim.overlayMap[rnA.staff_id]?.[`${plus2M}-10`]?.queue_status, 'IN_QUOTA');
+      assert.strictEqual(sim.overlayMap[rnB.staff_id]?.[`${plus2M}-11`]?.shift_code, 'OFF');
+      assert.ok(sim.dailyDelta[`${plus2M}-10`].D.rn >= 1, 'Heatmap delta ของกะ D วันที่ 10 ต้องเพิ่มขึ้น >= 1');
+      assert.ok(sim.dailyDelta[`${plus2M}-11`].OFF.rn >= 1, 'Heatmap delta ของวันหยุด OFF วันที่ 11 ต้องเพิ่มขึ้น >= 1');
+
+      // อนุมัติคำขอในโควตาทั้งหมดจากโหมดจำลอง
+      const allocRes = await requestJson(baseUrl, '/api/swaps/auto-allocate', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'OPD-01', month: plus2M, reject_waitlist: false })
+      });
+      assert.strictEqual(allocRes.status, 200);
+      assert.ok(allocRes.json.approvedCount >= 2);
+
+      const afterAlloc = await requestJson(baseUrl, `/api/roster?unitId=OPD-01&month=${plus2M}`);
+      assert.strictEqual(afterAlloc.json.evaluation.cellMap[rnA.staff_id]?.[`${plus2M}-10`]?.shift_code, 'D');
+      assert.strictEqual(afterAlloc.json.evaluation.cellMap[rnB.staff_id]?.[`${plus2M}-11`]?.shift_code, 'OFF');
+      assert.strictEqual(afterAlloc.json.pendingSimulation.inQuotaRequests, 0);
+
+      const htmlSim = await (await fetch(`${baseUrl}/`)).text();
+      assert.ok(htmlSim.includes('id="btn-toggle-simulate-pending"') && htmlSim.includes('id="simulate-pending-banner"') && htmlSim.includes('id="btn-sim-approve-in-quota"'));
+
+      // ยืนยันว่าไม่มีปุ่มเติมเวรอัตโนมัติในหน้าหลัก และ API /api/roster/auto-generate คืน 410
+      assert.ok(!htmlSim.includes('id="btn-auto-generate"'), 'หน้าหลักต้องไม่มีปุ่ม btn-auto-generate แล้ว');
+      const fillEmptyRes = await requestJson(baseUrl, '/api/roster/auto-generate', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: 'OPD-01', month: plus2M, preserveLeaves: true, preserveApproved: true, preserveManual: true })
+      });
+      assert.strictEqual(fillEmptyRes.status, 410);
+
+      // ทดสอบป้องกันบั๊กส่ง unitId ผิดแผนก (พยาบาล OPD-01 ส่ง unitId=WARD-MED ทั้ง me-roster และ /api/swaps ต้องยึด OPD-01 เสมอ)
+      const wrongUnitMe = await requestJson(baseUrl, `/api/nurse/me-roster?staffId=${encodeURIComponent(rnA.staff_id)}&month=${plus2M}&unitId=WARD-MED`);
+      assert.strictEqual(wrongUnitMe.status, 200);
+      assert.strictEqual(wrongUnitMe.json.unit.unit_id, 'OPD-01', 'me-roster ต้องยึดแผนกที่พยาบาลสังกัดจริง (OPD-01) ไม่ใช่แผนกที่ไม่ได้สังกัด');
+
+      const wrongUnitSwap = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: 'WARD-MED',
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: rnA.staff_id,
+          requester_date: `${plus2M}-18`,
+          requester_end_date: `${plus2M}-18`,
+          requester_shift_code: 'D',
+          reason: 'ทดสอบป้องกันการบันทึกคำขอผิดแผนก'
+        })
+      });
+      assert.strictEqual(wrongUnitSwap.status, 200);
+      assert.strictEqual(wrongUnitSwap.json.data.unit_id, 'OPD-01', 'POST /api/swaps ต้องบันทึกเข้าแผนกต้นสังกัดจริง (OPD-01)');
+      const opdCheckAfterWrong = await requestJson(baseUrl, `/api/roster?unitId=OPD-01&month=${plus2M}`);
+      assert.strictEqual(opdCheckAfterWrong.json.pendingSimulation.overlayMap[rnA.staff_id]?.[`${plus2M}-18`]?.shift_code, 'D');
+
+      // ทดสอบ Ad-Hoc Activity (ช่วงเวลา 08:30-12:00 = 3.5 ชม., ชื่อกิจกรรม, ตัวย่อกิจกรรม, สี Badge Color)
+      const adhocSave = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: 'OPD-01',
+          staff_id: rnB.staff_id,
+          work_date: `${plus2M}-22`,
+          shift_code: 'D',
+          assigned_zone: 'อบรมช่วยฟื้นคืนชีพ (CPR)',
+          note: 'CPR',
+          badge_color: '#ec4899',
+          custom_start_time: '08:30',
+          custom_end_time: '12:00',
+          is_adhoc: true,
+          allowForce: true
+        })
+      });
+      assert.strictEqual(adhocSave.status, 200);
+      const savedAdhocCell = adhocSave.json.evaluation.cellMap[rnB.staff_id]?.[`${plus2M}-22`];
+      assert.strictEqual(savedAdhocCell?.note, 'CPR');
+      assert.strictEqual(savedAdhocCell?.badge_color, '#ec4899');
+      assert.strictEqual(savedAdhocCell?.custom_start_time, '08:30');
+      assert.strictEqual(savedAdhocCell?.custom_end_time, '12:00');
+      assert.strictEqual(savedAdhocCell?.is_adhoc, true);
+      assert.strictEqual(savedAdhocCell?.shift_start_at, `${plus2M}-22T08:30:00+07:00`);
+      assert.strictEqual(savedAdhocCell?.shift_end_at, `${plus2M}-22T12:00:00+07:00`);
+      const rnBStatAfterAdhoc = adhocSave.json.evaluation.staffStats.find(s => s.staff_id === rnB.staff_id);
+      assert.strictEqual(rnBStatAfterAdhoc?.total_hours, 3.5, 'กิจกรรม Ad-Hoc 08:30-12:00 ต้องคำนวณได้ 3.5 ชม.');
+      console.log('✅ 22. โหมดจำลองคำขอรออนุมัติ (Simulate Pending) + Ad-Hoc Activity (ช่วงเวลา/ตัวย่อ/สี) + ป้องกันจองผิดแผนก + ยืนยันปิดปุ่ม/API เติมเวรอัตโนมัติ ผ่าน 100%');
+    }
+
+    // 23. ทดสอบระบบคำนวณและวางแผนอัตรากำลังพลเชิงยุทธศาสตร์โรงพยาบาลรัฐ (A + B + C: FTE, OT Break-Even, What-If 1-3 ปี & Executive DOCX)
+    {
+      const profGet = await requestJson(baseUrl, '/api/workforce/profile');
+      assert.strictEqual(profGet.status, 200);
+      assert.strictEqual(profGet.json.profile.organization_type, 'PUBLIC_HOSPITAL');
+      assert.strictEqual(profGet.json.profile.working_days_per_year, 220);
+
+      const profPut = await requestJson(baseUrl, '/api/workforce/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...profGet.json.profile,
+          working_days_per_year: 225,
+          relief_factor_pct: 16,
+          rn_monthly_salary_cost: 34000
+        })
+      });
+      assert.strictEqual(profPut.status, 200);
+      assert.strictEqual(profPut.json.profile.working_days_per_year, 225);
+      assert.strictEqual(profPut.json.profile.rn_monthly_salary_cost, 34000);
+
+      const analysisRes = await requestJson(baseUrl, `/api/workforce/analysis?month=${curM}&unitId=ALL&mode=HYBRID_MAX`);
+      assert.strictEqual(analysisRes.status, 200);
+      const analysis = analysisRes.json.analysis;
+      assert.ok(analysis.organization_summary.units_count >= 4, 'ต้องวิเคราะห์ได้ครบทุกแผนกในองค์กร');
+      assert.ok(analysis.organization_summary.required_shift.total > 0, 'ต้องคำนวณ Shift-Based FTE ได้');
+      assert.ok(analysis.organization_summary.required_nhppd.total > 0, 'ต้องคำนวณ NHPPD-Based FTE ได้');
+      assert.ok(analysis.organization_summary.required_primary.total >= analysis.organization_summary.required_shift.total);
+      assert.ok(analysis.units.every(u => typeof u.ot_metrics.annual_ot_cost_total === 'number' && typeof u.gap.total === 'number'));
+
+      const simRes = await requestJson(baseUrl, '/api/workforce/simulate', {
+        method: 'POST',
+        body: JSON.stringify({
+          month: curM,
+          unitId: 'ALL',
+          calculation_mode: 'NHPPD_BASED',
+          scenario_name: 'แผนขยายเตียง IPD +20 และ ICU +10 ปีงบประมาณ 2570-2572',
+          horizon_years: 3,
+          add_ward_beds: 20,
+          add_icu_beds: 10,
+          target_bor_pct: 90,
+          nhppd_uplift_pct: 5,
+          target_ot_reduction_pct: 50,
+          expected_turnover_pct: 6
+        })
+      });
+      assert.strictEqual(simRes.status, 200);
+      const sim = simRes.json.simulation;
+      assert.strictEqual(sim.yearly_projections.length, 3, 'แผน 3 ปีต้องมีผลคาดการณ์ครบ 3 ปีงบประมาณ');
+      assert.strictEqual(sim.projected_target.total_beds, sim.baseline.total_beds + 30);
+      assert.ok(sim.projected_target.breakdown.from_icu_expansion.rn > 0, 'การเพิ่มเตียง ICU ต้องคำนวณ RN เพิ่มได้');
+      assert.ok(sim.hiring_summary.net_new_total > 0, 'การขยายเตียง +30 ต้องคำนวณกรอบอัตรากำลังใหม่ > 0');
+      assert.ok(Array.isArray(sim.recommendations) && sim.recommendations.length >= 2);
+
+      // ทดสอบ Export รายงานผู้บริหาร (.docx)
+      const docxRes = await fetch(`${baseUrl}/api/workforce/report/docx`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${TOKEN_BY_BASE.get(baseUrl)}`
+        },
+        body: JSON.stringify({
+          month: curM,
+          unitId: 'ALL',
+          calculation_mode: 'HYBRID_MAX',
+          include_simulation: true,
+          scenario: sim.scenario
+        })
+      });
+      assert.strictEqual(docxRes.status, 200);
+      assert.ok((docxRes.headers.get('content-type') || '').includes('wordprocessingml.document'));
+      const docxBuf = Buffer.from(await docxRes.arrayBuffer());
+      assert.strictEqual(docxBuf[0], 0x50);
+      assert.strictEqual(docxBuf[1], 0x4b);
+      assert.ok(docxBuf.length > 3000, 'ไฟล์รายงานผู้บริหาร .docx ต้องมีขนาดสมบูรณ์');
+      assert.ok(docxBuf.includes(Buffer.from('word/document.xml')), 'DOCX ต้องมี word/document.xml');
+
+      // ตรวจโหลดหน้า UI และสคริปต์ workforce-planner.js
+      const wfJsRes = await fetch(`${baseUrl}/js/workforce-planner.js`);
+      assert.strictEqual(wfJsRes.status, 200);
+      const mainHtml2 = await (await fetch(`${baseUrl}/`)).text();
+      assert.ok(mainHtml2.includes('id="tab-workforce"') && mainHtml2.includes('/js/workforce-planner.js'));
+      console.log('✅ 23. ระบบวางแผนอัตรากำลังพลเชิงยุทธศาสตร์ รพ.รัฐ (A: FTE & OT Break-Even + B: What-If 1–3 ปี + C: Executive DOCX) ผ่าน 100%');
+    }
+
+    // 24. Feature-Presence Zero-Regression Guard — ยืนยันว่าฟีเจอร์หลักทุกเวอร์ชันยังคงอยู่ครบ 100% ห้ามหลุดหายระหว่างพัฒนา
+    {
+      const mainHtml = await (await fetch(`${baseUrl}/`)).text();
+      const mainJs = await (await fetch(`${baseUrl}/js/app.js`)).text();
+      const mainCss = await (await fetch(`${baseUrl}/css/app.css`)).text();
+      const wfJs = await (await fetch(`${baseUrl}/js/workforce-planner.js`)).text();
+
+      const requiredHtmlTokens = [
+        // โหมดจำลองคำขอรออนุมัติ (Preview)
+        'id="btn-toggle-simulate-pending"',
+        'id="simulate-pending-banner"',
+        'id="btn-sim-approve-in-quota"',
+        // เมนูลัดดับเบิลคลิกเลือกกะ
+        'id="cell-context-menu"',
+        // ตัวกรองกรวยทะเบียนบุคลากร
+        'id="staff-type-filter-group"',
+        'id="btn-staff-filter-toggle"',
+        'id="staff-filter-menu"',
+        'id="staff-filter-count-all"',
+        'id="staff-filter-count-rn"',
+        'id="staff-filter-count-pn"',
+        'id="staff-filter-count-inactive"',
+        // วางแผนอัตรากำลังพล รพ.รัฐ (A+B+C)
+        'data-tab="workforce"',
+        'id="tab-workforce"',
+        'id="wf-kpi-grid"',
+        'id="wf-units-tbody"',
+        'id="form-wf-simulate"',
+        'id="btn-wf-export-docx"',
+        // Executive & Operations Command Dashboard (Type C)
+        'data-tab="dashboard"',
+        'id="tab-dashboard"',
+        'id="dash-kpi-grid"',
+        'id="dash-analytics-body"',
+        'id="dash-action-list"',
+        'id="dash-wards-tbody"',
+        'id="dash-recent-audits"',
+        '/js/dashboard-overview.js',
+        // ระบบตรวจสอบเวลาสแกนนิ้ว & Adjust Master Policy
+        'data-tab="attendance"',
+        'id="tab-attendance"',
+        'data-tab="attendance-master"',
+        'id="tab-attendance-master"',
+        'id="form-attendance-policy"',
+        'id="att-kpi-grid"',
+        'id="modal-att-verify"',
+        '/js/attendance-reconcile.js',
+        // ฟีเจอร์แกนหลักเดิมทั้งหมด (รอยต่อ 6 วัน, สลับ RN/PN, SBAR, ส่งออก Word/CSV/PDF, Master)
+        'id="btn-toggle-lookback"',
+        'id="matrix-role-switch"',
+        'id="tab-daily"',
+        'id="btn-export-csv"',
+        'id="btn-export-docx"',
+        'id="btn-print-roster"',
+        'id="tab-shift-master"',
+        'id="tab-units-master"',
+        'id="tab-holidays"',
+        'id="modal-swap-reject"',
+        'id="swap-reject-note"'
+      ];
+      for (const tok of requiredHtmlTokens) {
+        assert.ok(mainHtml.includes(tok), `[ZERO-REGRESSION GUARD] องค์ประกอบสำคัญใน index.html หายไป: ${tok}`);
+      }
+
+      const requiredJsTokens = [
+        'setSimulatePendingMode',
+        'sim-clock-mark',
+        'sim-pending-cell',
+        'sim-row-badge',
+        'sim-hm-delta',
+        'openCellContextMenu',
+        'openSwapRejectModal',
+        'data-ctx-action="TOGGLE_INCHARGE"',
+        'data-ctx-action="TOGGLE_OT"',
+        'data-ctx-action="CLEAR"',
+        'data-ctx-action="INSPECT"',
+        'syncStaffFilterTriggerUi',
+        'getShiftPillVisual',
+        'WorkforcePlannerModule',
+        'AttendanceReconcileModule',
+        'DashboardOverviewModule'
+      ];
+      for (const tok of requiredJsTokens) {
+        assert.ok(mainJs.includes(tok), `[ZERO-REGRESSION GUARD] ฟังก์ชัน/ตัวเชื่อมสำคัญใน app.js หายไป: ${tok}`);
+      }
+
+      const requiredCssTokens = [
+        '.sim-clock-mark',
+        '.sim-pending-banner',
+        '.sim-row-badge',
+        '.sim-hm-delta',
+        '.cell-context-menu',
+        '.staff-filter-dropdown',
+        '.swap-reply-note',
+        '.wf-kpi-grid',
+        '.att-policy-pill',
+        '.dash-mid-grid'
+      ];
+      for (const tok of requiredCssTokens) {
+        assert.ok(mainCss.includes(tok), `[ZERO-REGRESSION GUARD] สไตล์สำคัญใน app.css หายไป: ${tok}`);
+      }
+
+      const dashJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'dashboard-overview.js'), 'utf8');
+      assert.ok(dashJs.includes('/api/dashboard/overview') && dashJs.includes('DashboardOverviewModule'), 'dashboard-overview.js ต้องเชื่อมต่อ API ภาพรวมครบถ้วน');
+      assert.strictEqual(dashJs.includes('฿'), false, 'dashboard-overview.js ต้องไม่ใช้สัญลักษณ์ ฿ (ใช้คำว่า บาท แทน)');
+      assert.ok(wfJs.includes('/api/workforce/analysis') && wfJs.includes('/api/workforce/simulate') && wfJs.includes('/api/workforce/report/docx'));
+      const attJs = await (await fetch(`${baseUrl}/js/attendance-reconcile.js`)).text();
+      assert.ok(attJs.includes('/api/attendance/policy') && attJs.includes('/api/attendance/reconcile') && attJs.includes('/api/attendance/import'));
+      console.log('✅ 24. Feature-Presence Zero-Regression Guard (ตรวจครบทุกฟีเจอร์สำคัญ HTML/JS/CSS ทุกเวอร์ชันไม่ตกหล่น) ผ่าน 100%');
+    }
+
+    // 25. ระบบตรวจสอบเวลาสแกนนิ้ว (Biometric .xlsx/.csv), Adjust Master Data Policy และคำนวณรายได้สุทธิรายบุคคล
+    {
+      // 25A. ทดสอบ Master Policy GET / PUT / PRESET
+      const pol1 = await requestJson(baseUrl, '/api/attendance/policy');
+      assert.strictEqual(pol1.status, 200);
+      assert.strictEqual(pol1.json.policy.grace_late_minutes, 15);
+      assert.strictEqual(pol1.json.policy.max_waived_forgot_per_month, 3);
+
+      const polSave = await requestJson(baseUrl, '/api/attendance/policy', {
+        method: 'PUT',
+        body: JSON.stringify({
+          policy: {
+            grace_late_minutes: 15,
+            grace_early_out_minutes: 15,
+            count_late_from: 'SHIFT_START',
+            late_deduction_mode: 'TIERED_STEP',
+            tier1_threshold_mins: 30,
+            tier1_deduct_pct: 25,
+            tier1_cut_meal: true,
+            tier2_threshold_mins: 120,
+            tier2_deduct_pct: 50,
+            hold_pay_on_missing_scan: true,
+            max_waived_forgot_per_month: 1,
+            over_quota_action: 'DEDUCT_OVER_QUOTA_PCT',
+            over_quota_deduct_pct: 50,
+            require_verify_reason: true,
+            allow_wrong_button_fallback: true
+          }
+        })
+      });
+      assert.strictEqual(polSave.status, 200);
+      assert.strictEqual(polSave.json.policy.max_waived_forgot_per_month, 1);
+
+      // 25B. ทดสอบนำเข้าไฟล์ Excel เครื่องสแกนนิ้วจริงของโรงพยาบาล (แปลงปี พ.ศ. 2569 -> 2026 + Idempotent)
+      const realXlsxPath = path.join(__dirname, '..', 'Resource-Dev', '1-15 ธันวาคม 2569 IPD.xlsx');
+      if (fs.existsSync(realXlsxPath)) {
+        const xlsxB64 = fs.readFileSync(realXlsxPath).toString('base64');
+        const impReal = await requestJson(baseUrl, '/api/attendance/import', {
+          method: 'POST',
+          body: JSON.stringify({ filename: '1-15 ธันวาคม 2569 IPD.xlsx', file_base64: xlsxB64 })
+        });
+        assert.strictEqual(impReal.status, 200);
+        assert.strictEqual(impReal.json.format, 'XLSX');
+        assert.ok(impReal.json.totalReceived >= 19000, 'ต้องอ่านข้อมูลสแกนจริงครบมากกว่า 19,000 แถว');
+        assert.ok(String(impReal.json.minPunchAt).startsWith('2026-12-01'), 'ต้องแปลงปี พ.ศ. 2569 ใน Excel Serial เป็น ค.ศ. 2026 ถูกต้อง');
+        assert.ok(String(impReal.json.maxPunchAt).startsWith('2026-12-15'), 'วันสุดท้ายของไฟล์ 1-15 ต้องเป็น 2026-12-15');
+
+        // ทดสอบ Idempotent Re-Import (อัปโหลดซ้ำต้องข้าม 100%)
+        const impDup = await requestJson(baseUrl, '/api/attendance/import', {
+          method: 'POST',
+          body: JSON.stringify({ filename: '1-15 ธันวาคม 2569 IPD.xlsx', file_base64: xlsxB64 })
+        });
+        assert.strictEqual(impDup.status, 200);
+        assert.strictEqual(impDup.json.insertedCount, 0, 'อัปโหลดไฟล์เดิมซ้ำต้องไม่สร้างแถวซ้ำ');
+        assert.strictEqual(impDup.json.duplicateSkippedCount, impReal.json.totalReceived);
+      }
+
+      // 25C. สร้างตารางเวรจำลอง + นำเข้า CSV สแกนนิ้วครบทุกเคส (On-Time, Night ข้ามวัน, สลับปุ่ม, มาสาย 45 น., ลืมสแกน 2 ครั้งเกินโควตา 1)
+      const attTestMonth = '2026-11';
+      const firstUnit = (await requestJson(baseUrl, '/api/units')).json.data[0];
+      const uStaff = (await requestJson(baseUrl, `/api/staff?unitId=${encodeURIComponent(firstUnit.unit_id)}`)).json.data.filter(s => s.status === 'ACTIVE');
+      const testRn = uStaff.find(s => s.staff_type === 'RN');
+      assert.ok(testRn, 'ต้องมี RN Active สำหรับทดสอบ');
+
+      // ทดสอบ 1-Click ผูก SAP ID
+      const linkSapRes = await requestJson(baseUrl, '/api/attendance/link-sap', {
+        method: 'POST',
+        body: JSON.stringify({ staff_id: testRn.staff_id, sap_id: '99887766' })
+      });
+      assert.strictEqual(linkSapRes.status, 200);
+      assert.strictEqual(linkSapRes.json.staff.sap_id, '99887766');
+
+      // ลงกะในเดือน 2026-11: วันที่ 01=D (ตรงเวลา), 02=D (มาสาย 45 น.), 03=D (สลับปุ่ม), 05=N (ข้ามวัน 19:00->07:00+1), 08=D (ลืมสแกนออก #1), 09=D (ลืมสแกนเข้า #2)
+      const testCells = [
+        { work_date: '2026-11-01', shift_code: 'D' },
+        { work_date: '2026-11-02', shift_code: 'D' },
+        { work_date: '2026-11-03', shift_code: 'D' },
+        { work_date: '2026-11-05', shift_code: 'N' },
+        { work_date: '2026-11-08', shift_code: 'D' },
+        { work_date: '2026-11-09', shift_code: 'D' }
+      ];
+      for (const c of testCells) {
+        const cr = await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: testRn.staff_id, work_date: c.work_date, shift_code: c.shift_code })
+        });
+        assert.strictEqual(cr.status, 200);
+      }
+
+      const csvLines = [
+        'DMY,STATUS,SAP ID,NAME,DEP',
+        '01/11/2569 06:52:00,In,99887766,ทดสอบ ระบบ,Ward',
+        '01/11/2569 19:08:00,Out,99887766,ทดสอบ ระบบ,Ward',
+        '02/11/2569 07:45:00,In,99887766,ทดสอบ ระบบ,Ward',
+        '02/11/2569 19:05:00,Out,99887766,ทดสอบ ระบบ,Ward',
+        '03/11/2569 06:58:00,Out,99887766,ทดสอบ ระบบ,Ward',
+        '03/11/2569 19:04:00,In,99887766,ทดสอบ ระบบ,Ward',
+        '05/11/2569 18:48:00,In,99887766,ทดสอบ ระบบ,Ward',
+        '06/11/2569 07:12:00,Out,99887766,ทดสอบ ระบบ,Ward',
+        '08/11/2569 06:50:00,In,99887766,ทดสอบ ระบบ,Ward',
+        '09/11/2569 19:10:00,Out,99887766,ทดสอบ ระบบ,Ward',
+        '10/11/2569 08:00:00,In,99887766,ทดสอบ ระบบ,Ward'
+      ].join('\n');
+
+      const impCsv = await requestJson(baseUrl, '/api/attendance/import', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, filename: 'test_nov_2569.csv', csv_text: csvLines })
+      });
+      assert.strictEqual(impCsv.status, 200);
+      assert.strictEqual(impCsv.json.insertedCount, 11);
+
+      // 25D. ตรวจสอบผลการ Reconcile ภายใต้เกณฑ์ TIERED_STEP
+      const rec1 = await requestJson(baseUrl, `/api/attendance/reconcile?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${attTestMonth}`);
+      assert.strictEqual(rec1.status, 200);
+      const myRecs1 = rec1.json.reconcile.shift_records.filter(r => r.staff_id === testRn.staff_id);
+      const r01 = myRecs1.find(r => r.work_date === '2026-11-01');
+      const r02 = myRecs1.find(r => r.work_date === '2026-11-02');
+      const r03 = myRecs1.find(r => r.work_date === '2026-11-03');
+      const r05 = myRecs1.find(r => r.work_date === '2026-11-05');
+      const r08 = myRecs1.find(r => r.work_date === '2026-11-08');
+      const r09 = myRecs1.find(r => r.work_date === '2026-11-09');
+
+      assert.strictEqual(r01.raw_status, 'ON_TIME');
+      assert.strictEqual(r02.raw_status, 'LATE');
+      assert.strictEqual(r02.billable_late_minutes, 45);
+      assert.ok(r02.deducted_pay > 0, 'โหมด TIERED_STEP (≥30 นาที) ต้องหักค่าตอบแทนเมื่อสาย 45 นาที');
+      assert.strictEqual(r03.raw_status, 'ON_TIME', 'กดปุ่มสลับฝั่งต้องจับคู่ตรงเวลาได้');
+      assert.strictEqual(r03.wrong_button_in, true);
+      assert.strictEqual(r03.wrong_button_out, true);
+      assert.strictEqual(r05.raw_status, 'ON_TIME', 'กะดึก N ข้ามวัน (18:48 -> 07:12+1) ต้องจับคู่ตรงเวลาได้');
+      assert.strictEqual(r08.raw_status, 'MISSING_OUT');
+      assert.strictEqual(r08.held_pay, r08.scheduled_pay, 'ลืมสแกนออกต้องระงับค่าเวรกะนั้นไว้ก่อนจนกว่าหัวหน้ายืนยัน');
+      assert.strictEqual(r09.raw_status, 'MISSING_IN');
+      assert.strictEqual(r09.held_pay, r09.scheduled_pay);
+      assert.ok(rec1.json.reconcile.unscheduled_punches.some(u => u.punch_date === '2026-11-10'), 'ต้องตรวจพบการสแกนนอกตารางวันที่ 10');
+
+      // 25E. ทดสอบ Dynamic Master Policy Recalculation (ปรับ Master เป็น NONE -> ยอดหักสายเปลี่ยนเป็น 0 ทันทีโดยไม่อัปโหลดไฟล์ใหม่!)
+      const polNone = await requestJson(baseUrl, '/api/attendance/policy', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { ...polSave.json.policy, late_deduction_mode: 'NONE' } })
+      });
+      assert.strictEqual(polNone.status, 200);
+      const rec2 = await requestJson(baseUrl, `/api/attendance/reconcile?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${attTestMonth}`);
+      const r02After = rec2.json.reconcile.shift_records.find(r => r.staff_id === testRn.staff_id && r.work_date === '2026-11-02');
+      assert.strictEqual(r02After.deducted_pay, 0, 'หลังปรับ Master เป็น NONE ยอดหักสายต้องปรับเป็น 0 ทันที');
+
+      // 25F. ทดสอบหัวหน้ารับรองลืมสแกน + บังคับเหตุผล + โควตาลืมสแกนรายเดือน (โควตา 1 ครั้ง -> ครั้งที่ 2 เกินโควตาถูกหัก 50%)
+      const verNoReason = await requestJson(baseUrl, '/api/attendance/verify', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: testRn.staff_id, work_date: '2026-11-08', shift_code: 'D', decision: 'APPROVE_FULL', reason: '' })
+      });
+      assert.strictEqual(verNoReason.status, 400);
+      assert.strictEqual(verNoReason.json.code, 'REASON_REQUIRED');
+
+      const ver1 = await requestJson(baseUrl, '/api/attendance/verify', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: testRn.staff_id, work_date: '2026-11-08', shift_code: 'D', decision: 'APPROVE_FULL', reason: 'ยืนยันตาม SBAR ติดเคสฉุกเฉิน' })
+      });
+      assert.strictEqual(ver1.status, 200);
+
+      const ver2 = await requestJson(baseUrl, '/api/attendance/verify', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: testRn.staff_id, work_date: '2026-11-09', shift_code: 'D', decision: 'APPROVE_FULL', reason: 'ลืมสแกนเข้างานครั้งที่ 2' })
+      });
+      assert.strictEqual(ver2.status, 200);
+
+      const rec3 = await requestJson(baseUrl, `/api/attendance/reconcile?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${attTestMonth}`);
+      const r08v = rec3.json.reconcile.shift_records.find(r => r.staff_id === testRn.staff_id && r.work_date === '2026-11-08');
+      const r09v = rec3.json.reconcile.shift_records.find(r => r.staff_id === testRn.staff_id && r.work_date === '2026-11-09');
+      assert.strictEqual(r08v.effective_status, 'VERIFIED_APPROVED');
+      assert.strictEqual(r08v.held_pay, 0);
+      assert.strictEqual(r08v.deducted_pay, 0, 'ครั้งที่ 1 อยู่ในโควตา ต้องจ่ายเต็ม');
+      assert.strictEqual(r09v.effective_status, 'VERIFIED_OVER_QUOTA', 'ครั้งที่ 2 เกินโควตา 1 ครั้ง/ด. ต้องเข้ามาตรการเกินโควตา');
+      assert.strictEqual(r09v.deducted_pay, Math.round(r09v.scheduled_pay * 0.5), 'เกินโควตาต้องถูกหักอัตโนมัติ 50% ตาม Master Policy');
+
+      // 25G. ทดสอบส่งออกรายงาน Word (.docx)
+      const docxAttRes = await fetch(`${baseUrl}/api/attendance/report/docx`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN_BY_BASE.get(baseUrl)}` },
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, month: attTestMonth })
+      });
+      assert.strictEqual(docxAttRes.status, 200);
+      const docxAttBuf = Buffer.from(await docxAttRes.arrayBuffer());
+      assert.ok(docxAttBuf.length > 2000 && docxAttBuf[0] === 0x50 && docxAttBuf[1] === 0x4b, 'ไฟล์รายงานสแกนนิ้ว .docx ต้องเป็น ZIP/OOXML ที่สมบูรณ์');
+
+      // คืนค่า Preset มาตรฐาน
+      await requestJson(baseUrl, '/api/attendance/policy/preset', {
+        method: 'POST',
+        body: JSON.stringify({ preset: 'HOSPITAL_STRICT' })
+      });
+
+      console.log('✅ 25. ระบบตรวจสอบเวลาสแกนนิ้ว (.xlsx พ.ศ. + .csv), Adjust Master Data Policy (Dynamic Recalc), โควตาลืมสแกน, รับรองเวลา Audit Trail และรายงาน DOCX ผ่าน 100%');
+    }
+
+    // 26. ทดสอบหน้า Command Dashboard (Type C) รวมภาพรวมทั้งโรงพยาบาล/รายหอผู้ป่วย (GET /api/dashboard/overview)
+    {
+      // 26A. ป้องกันการเข้าถึงโดยไม่ยืนยันตัวตน (401)
+      const unauthDash = await requestJson(baseUrl, '/api/dashboard/overview?month=2026-11&unitId=ALL', { noAuth: true });
+      assert.strictEqual(unauthDash.status, 401, 'GET /api/dashboard/overview ต้องบังคับ Auth');
+
+      // 26B. โหลดภาพรวมทั้งโรงพยาบาล (unitId=ALL)
+      const dashAll = await requestJson(baseUrl, '/api/dashboard/overview?month=2026-11&unitId=ALL');
+      assert.strictEqual(dashAll.status, 200, `โหลด Command Dashboard ไม่สำเร็จ: ${dashAll.json?.message || ''}`);
+      const d = dashAll.json.data;
+      assert.strictEqual(d.month, '2026-11');
+      assert.strictEqual(d.unit_filter, 'ALL');
+      assert.ok(Array.isArray(d.wards) && d.wards.length >= 2, 'ต้องรวมข้อมูลครบทุกหอผู้ป่วย');
+      assert.strictEqual(d.summary.unit_count, d.wards.length);
+      assert.ok(d.summary.total_staff > 0, 'ต้องนับกำลังพลรวมได้');
+      assert.ok(typeof d.summary.payroll.total_scheduled_pay === 'number');
+      assert.ok(typeof d.summary.payroll.total_net_pay === 'number');
+      assert.ok(d.summary.attendance.has_biometric_data === true, 'เดือน 2026-11 ต้องตรวจพบข้อมูลสแกนนิ้วที่นำเข้าไว้ในหมวด 25');
+      assert.ok(d.summary.attendance.checked_shifts >= 6, 'ต้องรวมกะที่ตรวจสแกนนิ้วแล้วจาก SSOT ได้');
+      assert.ok(Array.isArray(d.action_items), 'ต้องส่งรายการ Action Center');
+      assert.ok(Array.isArray(d.recent_audits) && d.recent_audits.length > 0, 'ต้องส่ง Audit Trail ล่าสุด');
+
+      // 26C. โหลดแบบกรองเฉพาะ 1 หอผู้ป่วย
+      const targetUnitId = d.wards[0].unit_id;
+      const dashOne = await requestJson(baseUrl, `/api/dashboard/overview?month=2026-11&unitId=${encodeURIComponent(targetUnitId)}`);
+      assert.strictEqual(dashOne.status, 200);
+      assert.strictEqual(dashOne.json.data.unit_filter, targetUnitId);
+      assert.strictEqual(dashOne.json.data.summary.unit_count, 1, 'กรอง 1 หอผู้ป่วยต้องคืนค่า unit_count = 1');
+      assert.strictEqual(dashOne.json.data.wards.length, 1);
+      assert.strictEqual(dashOne.json.data.wards[0].unit_id, targetUnitId);
+
+      console.log('✅ 26. ระบบ Executive & Operations Command Dashboard (Type C: KPI รวมทั้ง รพ./รายแผนก, งบ & วินัยสแกนนิ้ว, Action Center, Ward Matrix, Recent Audit) ผ่าน 100%');
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 18 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 26 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

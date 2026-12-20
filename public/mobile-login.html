@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef2f9" />
+  <title>เข้าสู่ระบบ Mobile — Smart Nurse Roster</title>
+  <link rel="stylesheet" href="/css/nurse-portal.css" />
+  <link rel="stylesheet" href="/css/buttons.css" />
+  <style>
+    .ml-role-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .ml-role-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #e2e8f0;
+    }
+    .ml-role-chip.mgr {
+      background: #ecfdf5;
+      color: #065f46;
+      border-color: #a7f3d0;
+    }
+    .ml-password-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .ml-password-wrap input {
+      width: 100%;
+      padding-right: 44px;
+    }
+    .ml-eye-btn {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: none;
+      color: #64748b;
+      cursor: pointer;
+      padding: 6px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ml-eye-btn:hover {
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .ml-error-box {
+      display: none;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .ml-info-box {
+      display: none;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .ml-security-note {
+      margin-top: 14px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      font-size: 12px;
+      color: #475569;
+      line-height: 1.5;
+    }
+    .ml-security-note strong {
+      color: #0f172a;
+    }
+    .ml-loading-state {
+      text-align: center;
+      padding: 28px 12px;
+      color: #475569;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="mobile-login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-squircle">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="17" rx="4" fill="rgba(255,255,255,0.3)"></rect>
+            <path d="M8 2v4M16 2v4M3 10h18M9 15h6M12 12v6"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 id="ml-hospital-title">ศูนย์การแพทย์กาญจนาภิเษก</h1>
+          <p>ระบบตารางเวรพยาบาลบนมือถือ (Unified Login • RBAC/ABAC)</p>
+        </div>
+      </div>
+
+      <div class="shift-info-strip">
+        <span class="shift-pill day">
+          <svg class="shift-svg-icon day" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>
+          เวร D: 07:00 – 19:00
+        </span>
+        <span class="shift-pill night">
+          <svg class="shift-svg-icon night" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>
+          เวร N: 19:00 – 07:00
+        </span>
+      </div>
+
+      <div class="ml-role-badges" aria-label="สิทธิ์ที่รองรับ">
+        <span class="ml-role-chip">👩‍⚕️ พยาบาล (RN / PN) → หน้าจองกะ</span>
+        <span class="ml-role-chip mgr">✅ หัวหน้าเวร / Admin → หน้าอนุมัติ</span>
+      </div>
+
+      <div id="ml-loading" class="ml-loading-state">กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...</div>
+
+      <div id="ml-setup-notice" class="ml-info-box" style="margin-bottom:12px;">
+        ระบบยังไม่ได้ตั้งค่าผู้ดูแลระบบคนแรก กรุณาตั้งค่าที่ <a href="/" style="font-weight:600;color:#1d4ed8;">หน้าจัดการระบบหลัก (Desktop)</a> ก่อนเริ่มใช้งาน
+      </div>
+
+      <form id="form-mobile-login" class="login-form" style="display:none;" autocomplete="on">
+        <div class="np-field">
+          <label for="ml-username">ชื่อผู้ใช้ (Username) หรือรหัสพนักงาน</label>
+          <input
+            type="text"
+            id="ml-username"
+            name="username"
+            placeholder="เช่น admin, rn001 หรือรหัสพนักงาน"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+        </div>
+
+        <div class="np-field">
+          <label for="ml-secret">รหัสผ่าน หรือรหัส PIN 4 หลัก</label>
+          <div class="ml-password-wrap">
+            <input
+              type="password"
+              id="ml-secret"
+              name="password"
+              placeholder="กรอกรหัสผ่าน หรือ PIN 4 หลัก"
+              autocomplete="current-password"
+              required
+            />
+            <button type="button" class="ml-eye-btn" id="ml-toggle-secret" aria-label="แสดงหรือซ่อนรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน">
+              <svg id="ml-eye-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="ml-error" class="ml-error-box" role="alert"></div>
+
+        <button type="submit" class="np-btn np-btn-primary np-btn-lg" id="btn-ml-submit">
+          เข้าสู่ระบบ →
+        </button>
+      </form>
+
+      <div class="ml-security-note">
+        <strong>ระบบนำทางอัตโนมัติตามสิทธิ์ (RBAC/ABAC):</strong>
+        เข้าสู่ระบบด้วยบัญชีเดียว ระบบจะพาไปยังหน้าจองกะหรือหน้าอนุมัติเวรตามสิทธิ์และหอผู้ป่วยที่ได้รับมอบหมายโดยอัตโนมัติ
+      </div>
+
+      <div class="login-footer-links">
+        <a href="/" class="link-muted">🖥️ หน้าจัดการตารางรวม (สำหรับ Desktop)</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/auth-session.js"></script>
+  <script>
+    (function () {
+      const Auth = window.SmartNurseAuth;
+
+      function showError(msg) {
+        const el = document.getElementById('ml-error');
+        if (!el) return;
+        if (!msg) {
+          el.style.display = 'none';
+          el.textContent = '';
+          return;
+        }
+        el.textContent = msg;
+        el.style.display = 'block';
+      }
+
+      function getReasonMessage(reason) {
+        if (reason === 'unlinked') {
+          return 'บัญชีผู้ใช้นี้ยังไม่ได้ผูกกับทะเบียนบุคลากร (RN/PN) กรุณาติดต่อผู้ดูแลระบบเพื่อผูกบัญชีในหน้าจัดการผู้ใช้งานก่อนเข้าใช้งาน';
+        }
+        if (reason === 'forbidden') {
+          return 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลหน้าดังกล่าว กรุณาเข้าสู่ระบบด้วยบัญชีที่ถูกต้อง';
+        }
+        if (reason === 'expired') {
+          return 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
+        }
+        return '';
+      }
+
+      async function checkExistingSession() {
+        const loadingEl = document.getElementById('ml-loading');
+        const formEl = document.getElementById('form-mobile-login');
+        const setupEl = document.getElementById('ml-setup-notice');
+        const token = Auth.getToken();
+        const urlParams = new URLSearchParams(window.location.search);
+        const reason = String(urlParams.get('reason') || '').trim();
+        const reasonMsg = getReasonMessage(reason);
+
+        try {
+          const data = await Auth.fetchMe(token);
+          if (data.hospitalName) {
+            const titleEl = document.getElementById('ml-hospital-title');
+            if (titleEl) titleEl.textContent = data.hospitalName;
+          }
+          if (data.needsSetup && setupEl) {
+            setupEl.style.display = 'block';
+          }
+          if (data.authenticated && data.user) {
+            const landing = Auth.resolveMobileLandingPath(data.user);
+            if (!landing) {
+              await Auth.logout(token);
+              showError(`บัญชี "${data.user.display_name || data.user.username}" ยังไม่ได้ผูกกับทะเบียนบุคลากร (RN/PN) กรุณาให้ผู้ดูแลระบบผูกบัญชีในหน้าจัดการผู้ใช้งานก่อนเข้าใช้งาน`);
+            } else if (!reason) {
+              Auth.persistSession(token, data.user);
+              window.location.replace(landing);
+              return;
+            }
+          }
+        } catch (err) {
+          // Ignore network error during precheck and show login form
+        }
+
+        if (reasonMsg && !document.getElementById('ml-error')?.textContent) {
+          showError(reasonMsg);
+        }
+
+        if (loadingEl) loadingEl.style.display = 'none';
+        if (formEl) formEl.style.display = 'flex';
+        document.getElementById('ml-username')?.focus();
+      }
+
+      document.getElementById('ml-toggle-secret')?.addEventListener('click', () => {
+        const inp = document.getElementById('ml-secret');
+        if (!inp) return;
+        inp.type = inp.type === 'password' ? 'text' : 'password';
+        inp.focus();
+      });
+
+      document.getElementById('form-mobile-login')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showError('');
+        const username = String(document.getElementById('ml-username')?.value || '').trim();
+        const password = String(document.getElementById('ml-secret')?.value || '').trim();
+        const btn = document.getElementById('btn-ml-submit');
+
+        if (!username || !password) {
+          showError('กรุณากรอกชื่อผู้ใช้/รหัสพนักงาน และรหัสผ่านหรือ PIN');
+          return;
+        }
+
+        btn.disabled = true;
+        const origLabel = btn.textContent;
+        btn.textContent = 'กำลังตรวจสอบสิทธิ์...';
+
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success) {
+            showError(data.message || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+            return;
+          }
+
+          const newToken = data.session?.token || '';
+          const landing = Auth.resolveMobileLandingPath(data.user);
+          if (!landing) {
+            await Auth.logout(newToken);
+            showError(`บัญชี "${data.user?.display_name || username}" ยังไม่ได้ผูกกับทะเบียนบุคลากร (RN/PN) กรุณาให้ผู้ดูแลระบบผูกบัญชีในหน้าจัดการผู้ใช้งานก่อนเข้าใช้งาน`);
+            return;
+          }
+
+          Auth.clearAll();
+          Auth.persistSession(newToken, data.user);
+          window.location.replace(landing);
+        } catch (err) {
+          showError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        }
+      });
+
+      document.addEventListener('DOMContentLoaded', checkExistingSession);
+    })();
+  </script>
+</body>
+</html>

@@ -14,6 +14,11 @@
     'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
   ];
 
+  const MONTHS_SHORT_TH = [
+    'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+    'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+  ];
+
   const WEEKDAYS_TH = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 
   const SVG_ICONS = {
@@ -34,16 +39,18 @@
       this.input = inputElement;
       this.input._shadcnDatePicker = this;
 
-      const isDateTime = inputElement.type === 'datetime-local' || options.mode === 'datetime' || inputElement.getAttribute('data-mode') === 'datetime';
-      this.mode = isDateTime ? 'datetime' : 'date';
+      const isMonth = inputElement.type === 'month' || options.mode === 'month' || inputElement.getAttribute('data-mode') === 'month';
+      const isDateTime = !isMonth && (inputElement.type === 'datetime-local' || options.mode === 'datetime' || inputElement.getAttribute('data-mode') === 'datetime');
+      this.mode = isMonth ? 'month' : (isDateTime ? 'datetime' : 'date');
       const attrClearable = inputElement.getAttribute('data-clearable');
+      const defaultClearable = this.mode === 'month' ? false : (options.clearable !== false);
 
       this.options = {
         timezone: options.timezone || 'Asia/Bangkok (GMT+7)',
         minYear: options.minYear || 1920,
         maxYear: options.maxYear || (new Date().getFullYear() + 15),
-        placeholder: inputElement.placeholder || (this.mode === 'datetime' ? 'เลือกวันและเวลา' : 'เลือกวันที่'),
-        clearable: attrClearable === 'false' ? false : (options.clearable !== false),
+        placeholder: inputElement.placeholder || (this.mode === 'month' ? 'เลือกเดือน' : (this.mode === 'datetime' ? 'เลือกวันและเวลา' : 'เลือกวันที่')),
+        clearable: attrClearable === 'true' ? true : (attrClearable === 'false' ? false : defaultClearable),
         showThaiYear: options.showThaiYear !== false,
         ...options
       };
@@ -76,6 +83,9 @@
         if (clean.includes('T')) {
           const d = new Date(clean);
           return isNaN(d.getTime()) ? null : d;
+        } else if (/^\d{4}-\d{2}$/.test(clean)) {
+          const parts = clean.split('-').map(Number);
+          return new Date(parts[0], parts[1] - 1, 1, 0, 0, 0);
         } else if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
           const parts = clean.split('-').map(Number);
           return new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0);
@@ -93,6 +103,9 @@
       const y = date.getFullYear();
       const m = String(date.getMonth() + 1).padStart(2, '0');
       const d = String(date.getDate()).padStart(2, '0');
+      if (mode === 'month') {
+        return `${y}-${m}`;
+      }
       if (mode === 'date') {
         return `${y}-${m}-${d}`;
       }
@@ -105,6 +118,9 @@
     formatDisplayDate(date) {
       if (!date || isNaN(date.getTime())) return '';
       const yBe = date.getFullYear() + 543;
+      if (this.mode === 'month') {
+        return `${MONTHS_TH[date.getMonth()]} ${yBe}`;
+      }
       const m = String(date.getMonth() + 1).padStart(2, '0');
       const d = String(date.getDate()).padStart(2, '0');
       if (this.mode === 'date') {
@@ -114,6 +130,15 @@
       const mm = String(this.selectedMinutes).padStart(2, '0');
       const ss = String(this.selectedSeconds).padStart(2, '0');
       return `${d}/${m}/${yBe} ${hh}:${mm}:${ss}`;
+    }
+
+    isMonthOutOfBounds(year, monthIdx) {
+      const ym = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+      const minYm = this.input.min ? String(this.input.min).slice(0, 7) : '';
+      const maxYm = this.input.max ? String(this.input.max).slice(0, 7) : '';
+      if (minYm && ym < minYm) return true;
+      if (maxYm && ym > maxYm) return true;
+      return false;
     }
 
     isIsoOutOfBounds(isoDateStr) {
@@ -163,6 +188,33 @@
     }
 
     renderPopover() {
+      if (this.mode === 'month') {
+        this.popover.innerHTML = `
+          <div class="shadcn-dt-header shadcn-dt-month-header">
+            <button type="button" class="shadcn-dt-year-nav dt-prev-year" title="ปีก่อนหน้า" aria-label="ปีก่อนหน้า">‹</button>
+            <div class="shadcn-dt-select-wrapper shadcn-dt-year-select" style="flex:1;">
+              <select class="shadcn-dt-select dt-select-year">
+                ${this.buildYearOptions()}
+              </select>
+              <span class="shadcn-dt-select-icon">${SVG_ICONS.chevronDown}</span>
+            </div>
+            <button type="button" class="shadcn-dt-year-nav dt-next-year" title="ปีถัดไป" aria-label="ปีถัดไป">›</button>
+          </div>
+
+          <div class="shadcn-dt-month-grid"></div>
+
+          <div class="shadcn-dt-footer">
+            <div class="shadcn-dt-timezone">
+              Timezone: <span class="shadcn-dt-timezone-badge">${this.options.timezone}</span>
+            </div>
+            <button type="button" class="shadcn-dt-btn-done">ตกลง</button>
+          </div>
+        `;
+        this.renderMonthGrid();
+        this.attachPopoverEvents();
+        return;
+      }
+
       this.popover.innerHTML = `
         <div class="shadcn-dt-header">
           <div class="shadcn-dt-select-wrapper shadcn-dt-month-select">
@@ -221,6 +273,7 @@
           <div class="shadcn-dt-timezone">
             Timezone: <span class="shadcn-dt-timezone-badge">${this.options.timezone}</span>
           </div>
+          <button type="button" class="shadcn-dt-btn-done">ตกลง</button>
         </div>
       `;
 
@@ -242,6 +295,37 @@
       const mm = String(this.selectedMinutes).padStart(2, '0');
       const ss = String(this.selectedSeconds).padStart(2, '0');
       return `${hh}:${mm}:${ss}`;
+    }
+
+    renderMonthGrid() {
+      const grid = this.popover.querySelector('.shadcn-dt-month-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+      const now = new Date();
+      const nowY = now.getFullYear();
+      const nowM = now.getMonth();
+
+      for (let m = 0; m < 12; m++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shadcn-dt-month-btn';
+        btn.dataset.month = String(m);
+        btn.textContent = MONTHS_SHORT_TH[m];
+        btn.title = `${MONTHS_TH[m]} ${this.viewYear + 543}`;
+
+        const disabled = this.isMonthOutOfBounds(this.viewYear, m);
+        if (disabled) {
+          btn.classList.add('is-disabled');
+          btn.disabled = true;
+        }
+        if (this.viewYear === nowY && m === nowM) {
+          btn.classList.add('is-today');
+        }
+        if (this.selectedDate && this.selectedDate.getFullYear() === this.viewYear && this.selectedDate.getMonth() === m) {
+          btn.classList.add('is-selected');
+        }
+        grid.appendChild(btn);
+      }
     }
 
     renderDaysGrid() {
@@ -343,7 +427,51 @@
       if (yearSel) {
         yearSel.addEventListener('change', (e) => {
           this.viewYear = parseInt(e.target.value, 10);
-          this.renderDaysGrid();
+          if (this.mode === 'month') this.renderMonthGrid();
+          else this.renderDaysGrid();
+        });
+      }
+
+      const prevYearBtn = this.popover.querySelector('.dt-prev-year');
+      if (prevYearBtn) {
+        prevYearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.viewYear > this.options.minYear) {
+            this.viewYear--;
+            if (yearSel) yearSel.value = String(this.viewYear);
+            this.renderMonthGrid();
+          }
+        });
+      }
+
+      const nextYearBtn = this.popover.querySelector('.dt-next-year');
+      if (nextYearBtn) {
+        nextYearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.viewYear < this.options.maxYear) {
+            this.viewYear++;
+            if (yearSel) yearSel.value = String(this.viewYear);
+            this.renderMonthGrid();
+          }
+        });
+      }
+
+      const monthGrid = this.popover.querySelector('.shadcn-dt-month-grid');
+      if (monthGrid) {
+        monthGrid.addEventListener('click', (e) => {
+          const btn = e.target.closest('.shadcn-dt-month-btn');
+          if (!btn || btn.disabled || btn.classList.contains('is-disabled')) return;
+          const mIdx = parseInt(btn.dataset.month, 10);
+          this.selectDate(new Date(this.viewYear, mIdx, 1));
+          this.renderMonthGrid();
+        });
+        monthGrid.addEventListener('dblclick', (e) => {
+          const btn = e.target.closest('.shadcn-dt-month-btn');
+          if (!btn || btn.disabled || btn.classList.contains('is-disabled')) return;
+          if (this.selectedDate) {
+            this.commitValue();
+            this.close();
+          }
         });
       }
 
@@ -374,8 +502,12 @@
             this.selectDate(new Date(this.viewYear, this.viewMonth, day));
             this.renderDaysGrid();
           }
+        });
 
-          if (this.mode === 'date') {
+        grid.addEventListener('dblclick', (e) => {
+          const btn = e.target.closest('.shadcn-dt-day');
+          if (!btn || btn.disabled || btn.classList.contains('is-disabled')) return;
+          if (this.mode === 'date' && this.selectedDate) {
             this.commitValue();
             this.close();
           }
@@ -461,6 +593,14 @@
     }
 
     bindEvents() {
+      this._onReposition = () => {
+        if (this.isOpen) this.positionPopover();
+      };
+
+      this.popover.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+
       this.trigger.addEventListener('click', (e) => {
         if (this.input.disabled) return;
         if (e.target.closest('.dt-clear-btn')) {
@@ -472,7 +612,7 @@
       });
 
       document.addEventListener('click', (e) => {
-        if (this.isOpen && !this.wrapper.contains(e.target)) {
+        if (this.isOpen && !this.wrapper.contains(e.target) && !this.popover.contains(e.target)) {
           this.close();
         }
       });
@@ -494,6 +634,35 @@
       }
     }
 
+    positionPopover() {
+      if (!this.popover || !this.trigger) return;
+      if (this.popover.parentNode !== document.body) {
+        document.body.appendChild(this.popover);
+      }
+      this.popover.classList.add('is-portal');
+      this.popover.classList.remove('align-right');
+
+      const rect = this.trigger.getBoundingClientRect();
+      const popW = this.popover.offsetWidth || 292;
+      const popH = this.popover.offsetHeight || 300;
+      const margin = 10;
+
+      let left = rect.left;
+      if (left + popW > window.innerWidth - margin) {
+        left = rect.right - popW;
+      }
+      left = Math.max(margin, Math.min(left, window.innerWidth - popW - margin));
+
+      let top = rect.bottom + 6;
+      if (top + popH > window.innerHeight - margin && rect.top - 6 - popH >= margin) {
+        top = rect.top - popH - 6;
+      }
+      top = Math.max(margin, Math.min(top, Math.max(margin, window.innerHeight - popH - margin)));
+
+      this.popover.style.left = `${Math.round(left)}px`;
+      this.popover.style.top = `${Math.round(top)}px`;
+    }
+
     open() {
       document.querySelectorAll('.shadcn-dt-popover.is-open').forEach(p => {
         if (p !== this.popover) p.classList.remove('is-open');
@@ -501,13 +670,6 @@
       document.querySelectorAll('.shadcn-dt-trigger.is-active').forEach(t => {
         if (t !== this.trigger) t.classList.remove('is-active');
       });
-
-      const rect = this.wrapper.getBoundingClientRect();
-      if (rect.right + 292 > window.innerWidth) {
-        this.popover.classList.add('align-right');
-      } else {
-        this.popover.classList.remove('align-right');
-      }
 
       const currentVal = this.parseDate(this.input.value);
       if (currentVal) {
@@ -520,9 +682,16 @@
       }
 
       this.renderPopover();
-      this.popover.classList.add('is-open');
+      if (this.popover.parentNode !== document.body) {
+        document.body.appendChild(this.popover);
+      }
+      this.popover.classList.add('is-portal', 'is-open');
       this.trigger.classList.add('is-active');
       this.isOpen = true;
+      this.positionPopover();
+
+      window.addEventListener('resize', this._onReposition);
+      window.addEventListener('scroll', this._onReposition, true);
     }
 
     close() {
@@ -530,6 +699,8 @@
       this.trigger.classList.remove('is-active');
       this.isOpen = false;
       this.isTimeDrawerOpen = false;
+      window.removeEventListener('resize', this._onReposition);
+      window.removeEventListener('scroll', this._onReposition, true);
     }
 
     toggle() {
@@ -583,7 +754,7 @@
   };
 
   ShadcnDatePicker.enhanceAll = function (container = document) {
-    const inputs = container.querySelectorAll('input[type="date"], input[type="datetime-local"], input.shadcn-date');
+    const inputs = container.querySelectorAll('input[type="date"], input[type="datetime-local"], input[type="month"], input.shadcn-date');
     inputs.forEach(input => {
       if (input.getAttribute('data-no-shadcn') === 'true') return;
       ShadcnDatePicker.enhance(input);
@@ -597,7 +768,7 @@
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
           if (node.nodeType === Node.ELEMENT_NODE) {
-            if (node.matches && node.matches('input[type="date"], input[type="datetime-local"], input.shadcn-date')) {
+            if (node.matches && node.matches('input[type="date"], input[type="datetime-local"], input[type="month"], input.shadcn-date')) {
               ShadcnDatePicker.enhance(node);
             } else if (node.querySelectorAll) {
               ShadcnDatePicker.enhanceAll(node);

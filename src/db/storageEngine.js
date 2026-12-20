@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { SHIFT_DEFINITIONS, INITIAL_UNITS, INITIAL_STAFF } = require('./seedData');
 const { INITIAL_THAI_HOLIDAYS } = require('./thaiHolidaysSeed');
+const { LOCKED_SHIFT_CODES, DUTY_ROLE_LABELS, syncShiftCodeSets } = require('../config/rosterPolicy');
 
 function hashPin(rawPin) {
   const plain = String(rawPin ?? '').trim();
@@ -35,7 +36,19 @@ function verifyPinHash(rawPin, storedHash) {
   }
 }
 
-function computeShiftWindow(workDate, shiftDef) {
+function computeShiftWindow(workDate, shiftDef, customStart = '', customEnd = '') {
+  const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const cStart = String(customStart || '').trim();
+  const cEnd = String(customEnd || '').trim();
+  if (hmRe.test(cStart) && hmRe.test(cEnd)) {
+    const startAt = `${workDate}T${cStart}:00+07:00`;
+    if (cEnd > cStart) {
+      return { startAt, endAt: `${workDate}T${cEnd}:00+07:00` };
+    }
+    const [y, m, d] = workDate.split('-').map(Number);
+    const nextIso = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+    return { startAt, endAt: `${nextIso}T${cEnd}:00+07:00` };
+  }
   if (!shiftDef || shiftDef.shift_category !== 'WORK' || !shiftDef.start_time || !shiftDef.end_time) {
     return { startAt: null, endAt: null };
   }
@@ -122,6 +135,7 @@ class StorageEngine {
         shift_code TEXT PRIMARY KEY,
         shift_name_th TEXT NOT NULL,
         short_label TEXT NOT NULL,
+        sub_label TEXT DEFAULT '',
         shift_category TEXT NOT NULL,
         start_time TEXT,
         end_time TEXT,
@@ -131,15 +145,22 @@ class StorageEngine {
         pn_allowance_rate REAL NOT NULL DEFAULT 0,
         rn_ot_rate REAL NOT NULL DEFAULT 0,
         pn_ot_rate REAL NOT NULL DEFAULT 0,
-        badge_color TEXT NOT NULL DEFAULT '#0284c7'
+        rn_meal_rate REAL NOT NULL DEFAULT 0,
+        pn_meal_rate REAL NOT NULL DEFAULT 0,
+        badge_color TEXT NOT NULL DEFAULT '#0284c7',
+        sort_order INTEGER NOT NULL DEFAULT 10,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        is_system_locked INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS m_nursing_staff (
         staff_id TEXT PRIMARY KEY,
         employee_code TEXT NOT NULL,
+        sap_id TEXT DEFAULT '',
         prefix TEXT NOT NULL,
         first_name TEXT NOT NULL,
         last_name TEXT NOT NULL,
+        nickname TEXT DEFAULT '',
         staff_type TEXT NOT NULL,
         clinical_ladder TEXT NOT NULL DEFAULT 'N1',
         license_no TEXT DEFAULT '',
@@ -150,9 +171,21 @@ class StorageEngine {
         is_in_charge INTEGER NOT NULL DEFAULT 0,
         is_float_pool INTEGER NOT NULL DEFAULT 0,
         base_off_quota INTEGER,
+        meal_group_id TEXT DEFAULT NULL,
         pin_hash TEXT DEFAULT '',
         system_role TEXT NOT NULL DEFAULT 'RN',
         status TEXT NOT NULL DEFAULT 'ACTIVE'
+      );
+
+      CREATE TABLE IF NOT EXISTS m_meal_allowance_groups (
+        group_id TEXT PRIMARY KEY,
+        group_name TEXT NOT NULL,
+        day_rate REAL NOT NULL DEFAULT 0,
+        night_rate REAL NOT NULL DEFAULT 0,
+        description TEXT DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 10,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS m_system_settings (
@@ -212,6 +245,10 @@ class StorageEngine {
         is_overtime INTEGER NOT NULL DEFAULT 0,
         roster_status TEXT NOT NULL DEFAULT 'DRAFT',
         note TEXT DEFAULT '',
+        badge_color TEXT DEFAULT '',
+        custom_start_time TEXT DEFAULT '',
+        custom_end_time TEXT DEFAULT '',
+        is_adhoc INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
         UNIQUE(staff_id, work_date)
       );
@@ -258,6 +295,7 @@ class StorageEngine {
       CREATE TABLE IF NOT EXISTS sys_users_auth (
         auth_id TEXT PRIMARY KEY,
         staff_id TEXT UNIQUE,
+        sap_id TEXT DEFAULT '',
         username TEXT NOT NULL UNIQUE,
         display_name TEXT DEFAULT '',
         password_hash TEXT DEFAULT '',
@@ -308,6 +346,41 @@ class StorageEngine {
       );
 
       CREATE INDEX IF NOT EXISTS idx_attendance_unit_date ON nurse_attendance_logs(unit_id, work_date);
+
+      CREATE TABLE IF NOT EXISTS nurse_biometric_punches (
+        punch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sap_id TEXT NOT NULL,
+        punch_at TEXT NOT NULL,
+        punch_date TEXT NOT NULL,
+        direction TEXT NOT NULL DEFAULT 'IN',
+        raw_name TEXT DEFAULT '',
+        raw_dep TEXT DEFAULT '',
+        source_file TEXT DEFAULT '',
+        imported_at TEXT NOT NULL,
+        UNIQUE(sap_id, punch_at, direction)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_bio_punches_date_sap ON nurse_biometric_punches(punch_date, sap_id);
+      CREATE INDEX IF NOT EXISTS idx_bio_punches_sap_at ON nurse_biometric_punches(sap_id, punch_at);
+
+      CREATE TABLE IF NOT EXISTS nurse_attendance_verifications (
+        verify_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        unit_id TEXT NOT NULL,
+        staff_id TEXT NOT NULL,
+        work_date TEXT NOT NULL,
+        shift_code TEXT NOT NULL,
+        decision TEXT NOT NULL DEFAULT 'APPROVE_FULL',
+        manual_check_in TEXT DEFAULT '',
+        manual_check_out TEXT DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        verified_by TEXT NOT NULL DEFAULT '',
+        verified_role TEXT NOT NULL DEFAULT '',
+        verified_at TEXT NOT NULL,
+        UNIQUE(staff_id, work_date, shift_code)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_att_verify_unit_date ON nurse_attendance_verifications(unit_id, work_date);
+      CREATE INDEX IF NOT EXISTS idx_att_verify_staff_date ON nurse_attendance_verifications(staff_id, work_date);
 
       CREATE TABLE IF NOT EXISTS nurse_shift_handover_sbar (
         handover_id TEXT PRIMARY KEY,
@@ -401,7 +474,10 @@ class StorageEngine {
     safeAlter('ALTER TABLE m_nursing_staff ADD COLUMN base_off_quota INTEGER');
     safeAlter("ALTER TABLE m_nursing_staff ADD COLUMN pin_hash TEXT DEFAULT ''");
     safeAlter("ALTER TABLE m_nursing_staff ADD COLUMN system_role TEXT NOT NULL DEFAULT 'NURSE'");
+    safeAlter("ALTER TABLE m_nursing_staff ADD COLUMN sap_id TEXT DEFAULT ''");
+    safeAlter("ALTER TABLE m_nursing_staff ADD COLUMN nickname TEXT DEFAULT ''");
     safeAlter("ALTER TABLE sys_users_auth ADD COLUMN display_name TEXT DEFAULT ''");
+    safeAlter("ALTER TABLE sys_users_auth ADD COLUMN sap_id TEXT DEFAULT ''");
     safeAlter('ALTER TABLE nurse_shift_swap_requests ADD COLUMN requester_end_date TEXT');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN min_rn_day INTEGER');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_rn_day INTEGER');
@@ -411,8 +487,22 @@ class StorageEngine {
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_rn_night INTEGER');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN min_pn_night INTEGER');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_pn_night INTEGER');
+    safeAlter("ALTER TABLE nurse_shift_definitions ADD COLUMN sub_label TEXT DEFAULT ''");
+    safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 10');
+    safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1');
+    safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN is_system_locked INTEGER NOT NULL DEFAULT 0');
+    safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN rn_meal_rate REAL NOT NULL DEFAULT 0');
+    safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN pn_meal_rate REAL NOT NULL DEFAULT 0');
+    safeAlter('ALTER TABLE m_nursing_staff ADD COLUMN meal_group_id TEXT DEFAULT NULL');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_rn_off_override INTEGER');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_pn_off_override INTEGER');
+    safeAlter("ALTER TABLE nurse_roster_schedules ADD COLUMN badge_color TEXT DEFAULT ''");
+    safeAlter("ALTER TABLE nurse_roster_schedules ADD COLUMN custom_start_time TEXT DEFAULT ''");
+    safeAlter("ALTER TABLE nurse_roster_schedules ADD COLUMN custom_end_time TEXT DEFAULT ''");
+    safeAlter('ALTER TABLE nurse_roster_schedules ADD COLUMN is_adhoc INTEGER NOT NULL DEFAULT 0');
+    if (staffCols.includes('seniority_level')) {
+      safeAlter('ALTER TABLE m_nursing_staff DROP COLUMN seniority_level');
+    }
 
     const assignCount = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM m_unit_staff_assignments').get().c;
     if (assignCount === 0) {
@@ -435,24 +525,64 @@ class StorageEngine {
     if (countShifts === 0) {
       const ins = this.sqliteDb.prepare(`
         INSERT INTO nurse_shift_definitions (
-          shift_code, shift_name_th, short_label, shift_category, start_time, end_time,
-          is_overnight, hours_count, rn_allowance_rate, pn_allowance_rate, rn_ot_rate, pn_ot_rate, badge_color
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          shift_code, shift_name_th, short_label, sub_label, shift_category, start_time, end_time,
+          is_overnight, hours_count, rn_allowance_rate, pn_allowance_rate, rn_ot_rate, pn_ot_rate,
+          rn_meal_rate, pn_meal_rate,
+          badge_color, sort_order, is_active, is_system_locked
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const s of SHIFT_DEFINITIONS) {
         ins.run(
-          s.shift_code, s.shift_name_th, s.short_label, s.shift_category, s.start_time, s.end_time,
-          s.is_overnight ? 1 : 0, s.hours_count, s.rn_allowance_rate, s.pn_allowance_rate, s.rn_ot_rate, s.pn_ot_rate, s.badge_color
+          s.shift_code, s.shift_name_th, s.short_label, s.sub_label || '', s.shift_category, s.start_time, s.end_time,
+          s.is_overnight ? 1 : 0, s.hours_count, s.rn_allowance_rate, s.pn_allowance_rate, s.rn_ot_rate, s.pn_ot_rate,
+          Number(s.rn_meal_rate ?? 0), Number(s.pn_meal_rate ?? 0),
+          s.badge_color, Number(s.sort_order ?? 10), s.is_active === false ? 0 : 1, s.is_system_locked ? 1 : 0
         );
       }
+    } else {
+      // ย้ายรหัสเดิม VAC -> V ให้ฐานข้อมูลที่มีอยู่แล้ว (เฉพาะกรณีที่ยังไม่มี V)
+      const hasVacDef = this.sqliteDb.prepare("SELECT COUNT(*) AS c FROM nurse_shift_definitions WHERE shift_code = 'VAC'").get().c > 0;
+      const hasVDef = this.sqliteDb.prepare("SELECT COUNT(*) AS c FROM nurse_shift_definitions WHERE shift_code = 'V'").get().c > 0;
+      if (hasVacDef && !hasVDef) {
+        this.sqliteDb.prepare(`
+          UPDATE nurse_shift_definitions
+          SET shift_code = 'V',
+              short_label = CASE WHEN short_label = 'VAC' THEN 'V' ELSE short_label END
+          WHERE shift_code = 'VAC'
+        `).run();
+      } else if (hasVacDef && hasVDef) {
+        this.sqliteDb.prepare("DELETE FROM nurse_shift_definitions WHERE shift_code = 'VAC'").run();
+      }
+      this.sqliteDb.prepare("UPDATE nurse_roster_schedules SET shift_code = 'V' WHERE shift_code = 'VAC'").run();
+      this.sqliteDb.prepare("UPDATE nurse_shift_swap_requests SET requester_shift_code = 'V' WHERE requester_shift_code = 'VAC'").run();
+      this.sqliteDb.prepare("UPDATE nurse_shift_swap_requests SET target_shift_code = 'V' WHERE target_shift_code = 'VAC'").run();
+      this.sqliteDb.prepare("UPDATE nurse_attendance_logs SET shift_code = 'V' WHERE shift_code = 'VAC'").run();
+
+      // Backfill sub_label, sort_order, is_system_locked สำหรับฐานข้อมูลเดิมที่ยังไม่มีค่า
+      for (const s of SHIFT_DEFINITIONS) {
+        this.sqliteDb.prepare(`
+          UPDATE nurse_shift_definitions
+          SET sub_label = CASE WHEN sub_label IS NULL OR sub_label = '' THEN ? ELSE sub_label END,
+              short_label = CASE WHEN shift_code = 'D' AND short_label = 'D' THEN 'เวร D' WHEN shift_code = 'N' AND short_label = 'N' THEN 'เวร N' ELSE short_label END,
+              sort_order = CASE WHEN sort_order = 10 THEN ? ELSE sort_order END,
+              is_system_locked = CASE WHEN shift_code IN ('D', 'N', 'OFF') THEN 1 ELSE is_system_locked END
+          WHERE shift_code = ?
+        `).run(s.sub_label || '', Number(s.sort_order ?? 10), s.shift_code);
+      }
     }
+    syncShiftCodeSets(this.getShifts({ includeInactive: true }));
 
     const defaultSettings = [
       ['hospital_name', process.env.HOSPITAL_NAME || 'ศูนย์การแพทย์กาญจนาภิเษก', 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล'],
       ['clear_roster_password_hash', hashPin(process.env.CLEAR_ROSTER_PASSWORD || '1234'), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)'],
       ['advance_booking_max_months', '2', 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า'],
       ['booking_open_day', '1', 'วันที่เปิดรอบการจองเดือนใหม่'],
-      ['booking_open_hour', '8', 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)']
+      ['booking_open_hour', '8', 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)'],
+      ['comp_rn_in_charge_rate', '150', 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)'],
+      ['comp_pn_in_charge_rate', '0', 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)'],
+      ['comp_ot_stack_allowance', '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)'],
+      ['comp_holiday_pay_mode', 'AUTO_HOLIDAY_OT', 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)'],
+      ['comp_std_hours_per_day', '8', 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)']
     ];
     const nowInitIso = new Date().toISOString();
     const insSetting = this.sqliteDb.prepare(`
@@ -509,6 +639,9 @@ class StorageEngine {
 
     // ประกันให้แต่ละกะ (unit_id, work_date, shift_code) มีผู้ถือดาว IN_CHARGE สูงสุดเพียง 1 คนต่อกะเสมอ
     this.normalizeSingleInChargePerShift();
+
+    // ประกันกลุ่มค่าอาหารมาตรฐานตามไฟล์ Excel รพ. (D=40/N=0, หัวหน้าหน่วย=0) และเติมกลุ่มให้บุคลากรที่ยังว่าง
+    this._ensureDefaultMealGroupsAndBackfill();
   }
 
   _initJsonStore() {
@@ -543,15 +676,18 @@ class StorageEngine {
         usersAuth: [],
         sessions: [],
         attendanceLogs: [],
+        biometricPunches: [],
+        attendanceVerifications: [],
         handoverSbars: [],
         payrollSnapshots: [],
         notifications: [],
-        unitStaffAssignments: []
+        unitStaffAssignments: [],
+        mealAllowanceGroups: []
       };
       this._flushJson();
     }
     let jsonChanged = false;
-    for (const arrKey of ['usersAuth', 'sessions', 'attendanceLogs', 'handoverSbars', 'payrollSnapshots', 'notifications', 'unitStaffAssignments']) {
+    for (const arrKey of ['usersAuth', 'sessions', 'attendanceLogs', 'biometricPunches', 'attendanceVerifications', 'handoverSbars', 'payrollSnapshots', 'notifications', 'unitStaffAssignments', 'mealAllowanceGroups']) {
       if (!Array.isArray(this.mem[arrKey])) {
         this.mem[arrKey] = [];
         jsonChanged = true;
@@ -583,6 +719,41 @@ class StorageEngine {
     if (!Array.isArray(this.mem.holidays)) {
       this.mem.holidays = this.seedDemoData ? JSON.parse(JSON.stringify(INITIAL_THAI_HOLIDAYS)) : [];
       jsonChanged = true;
+    }
+    if (Array.isArray(this.mem.shifts)) {
+      const hasVInJson = this.mem.shifts.some(s => s.shift_code === 'V');
+      if (!hasVInJson) {
+        for (const s of this.mem.shifts) {
+          if (s.shift_code === 'VAC') {
+            s.shift_code = 'V';
+            if (s.short_label === 'VAC') s.short_label = 'V';
+            jsonChanged = true;
+          }
+        }
+      } else {
+        const beforeLen = this.mem.shifts.length;
+        this.mem.shifts = this.mem.shifts.filter(s => s.shift_code !== 'VAC');
+        if (this.mem.shifts.length !== beforeLen) jsonChanged = true;
+      }
+      for (const r of (this.mem.roster || [])) {
+        if (r.shift_code === 'VAC') { r.shift_code = 'V'; jsonChanged = true; }
+      }
+      for (const sw of (this.mem.swaps || [])) {
+        if (sw.requester_shift_code === 'VAC') { sw.requester_shift_code = 'V'; jsonChanged = true; }
+        if (sw.target_shift_code === 'VAC') { sw.target_shift_code = 'V'; jsonChanged = true; }
+      }
+      for (const att of (this.mem.attendanceLogs || [])) {
+        if (att.shift_code === 'VAC') { att.shift_code = 'V'; jsonChanged = true; }
+      }
+
+      const defMap = Object.fromEntries(SHIFT_DEFINITIONS.map(s => [s.shift_code, s]));
+      for (const s of this.mem.shifts) {
+        const def = defMap[s.shift_code];
+        if (s.sub_label === undefined && def) { s.sub_label = def.sub_label || ''; jsonChanged = true; }
+        if (s.sort_order === undefined) { s.sort_order = def?.sort_order ?? 10; jsonChanged = true; }
+        if (s.is_active === undefined) { s.is_active = true; jsonChanged = true; }
+        if (s.is_system_locked === undefined) { s.is_system_locked = LOCKED_SHIFT_CODES.has(s.shift_code); jsonChanged = true; }
+      }
     }
     if (this.seedDemoData) {
       const existingIds = new Set((this.mem.staff || []).map(s => s.staff_id));
@@ -622,6 +793,8 @@ class StorageEngine {
       }
     }
     if (jsonChanged) this._flushJson();
+    syncShiftCodeSets(this.getShifts({ includeInactive: true }));
+    this._ensureDefaultMealGroupsAndBackfill();
   }
 
   _flushJson() {
@@ -631,52 +804,197 @@ class StorageEngine {
     fs.renameSync(tmpPath, this.jsonFilePath);
   }
 
-  // ==================== SHIFTS ====================
-  getShifts() {
-    if (this.sqliteDb) {
-      return this.sqliteDb.prepare("SELECT * FROM nurse_shift_definitions ORDER BY CASE shift_code WHEN 'D' THEN 1 WHEN 'N' THEN 2 WHEN 'OFF' THEN 3 ELSE 4 END").all().map(r => ({
-        ...r,
-        is_overnight: Boolean(r.is_overnight)
-      }));
-    }
-    return this.mem.shifts;
+  // ==================== SHIFTS (MASTER DATA) ====================
+  _normalizeShiftRecord(r) {
+    if (!r) return null;
+    const code = String(r.shift_code || '').trim().toUpperCase();
+    const fallbackDef = SHIFT_DEFINITIONS.find(x => x.shift_code === code);
+    const startTime = r.start_time || null;
+    const endTime = r.end_time || null;
+    const defaultSub = (startTime && endTime) ? `${startTime}-${endTime}` : (fallbackDef?.sub_label || '');
+    return {
+      ...r,
+      shift_code: code,
+      shift_name_th: String(r.shift_name_th || code).trim(),
+      short_label: String(r.short_label || fallbackDef?.short_label || code).trim(),
+      sub_label: String(r.sub_label || defaultSub).trim(),
+      shift_category: String(r.shift_category || 'LEAVE').trim().toUpperCase(),
+      start_time: startTime,
+      end_time: endTime,
+      is_overnight: Boolean(r.is_overnight),
+      hours_count: Number(r.hours_count ?? 0),
+      rn_allowance_rate: Number(r.rn_allowance_rate ?? 0),
+      pn_allowance_rate: Number(r.pn_allowance_rate ?? 0),
+      rn_ot_rate: Number(r.rn_ot_rate ?? 0),
+      pn_ot_rate: Number(r.pn_ot_rate ?? 0),
+      rn_meal_rate: Number(r.rn_meal_rate ?? 0),
+      pn_meal_rate: Number(r.pn_meal_rate ?? 0),
+      badge_color: String(r.badge_color || '#0284c7').trim(),
+      sort_order: Number(r.sort_order ?? fallbackDef?.sort_order ?? 10),
+      is_active: r.is_active === undefined ? true : Boolean(r.is_active),
+      is_system_locked: LOCKED_SHIFT_CODES.has(code) || Boolean(r.is_system_locked)
+    };
   }
 
-  getShiftMap() {
+  getShifts({ includeInactive = false } = {}) {
+    let list;
+    if (this.sqliteDb) {
+      list = this.sqliteDb
+        .prepare('SELECT * FROM nurse_shift_definitions ORDER BY sort_order ASC, CASE shift_code WHEN \'D\' THEN 1 WHEN \'N\' THEN 2 WHEN \'OFF\' THEN 3 ELSE 4 END, shift_code ASC')
+        .all()
+        .map(r => this._normalizeShiftRecord(r));
+    } else {
+      list = (this.mem.shifts || [])
+        .map(r => this._normalizeShiftRecord(r))
+        .sort((a, b) => (a.sort_order - b.sort_order) || a.shift_code.localeCompare(b.shift_code));
+    }
+    return includeInactive ? list : list.filter(s => s.is_active);
+  }
+
+  getShiftMap({ includeInactive = true } = {}) {
     const map = {};
-    for (const s of this.getShifts()) {
+    for (const s of this.getShifts({ includeInactive })) {
       map[s.shift_code] = s;
     }
     return map;
   }
 
-  updateShiftRates(shiftCode, payload) {
+  upsertShiftDefinition(payload = {}) {
+    const code = String(payload.shift_code || '').trim().toUpperCase();
+    if (!code || !/^[A-Z0-9_-]{1,12}$/.test(code)) {
+      throw new Error('รหัสเวร/การลาต้องเป็นตัวอักษรภาษาอังกฤษหรือตัวเลข 1–12 ตัวอักษร (เช่น BIZ, MAT, EDU)');
+    }
+    const prev = this.getShiftMap({ includeInactive: true })[code] || null;
+    const isLocked = LOCKED_SHIFT_CODES.has(code) || Boolean(prev?.is_system_locked);
+    let category = String(payload.shift_category ?? prev?.shift_category ?? 'LEAVE').trim().toUpperCase();
+    if (!['WORK', 'OFF', 'LEAVE'].includes(category)) category = 'LEAVE';
+    if (isLocked && prev) category = prev.shift_category; // ห้ามเปลี่ยนหมวดของรหัสแกนหลัก D/N/OFF
+
+    const startTime = payload.start_time !== undefined
+      ? (String(payload.start_time || '').trim() || null)
+      : (prev?.start_time ?? null);
+    const endTime = payload.end_time !== undefined
+      ? (String(payload.end_time || '').trim() || null)
+      : (prev?.end_time ?? null);
+    const isActive = isLocked
+      ? true
+      : (payload.is_active !== undefined ? Boolean(payload.is_active) : (prev ? Boolean(prev.is_active) : true));
+
+    const record = this._normalizeShiftRecord({
+      shift_code: code,
+      shift_name_th: String(payload.shift_name_th ?? prev?.shift_name_th ?? code).trim(),
+      short_label: String(payload.short_label ?? prev?.short_label ?? code).trim(),
+      sub_label: String(payload.sub_label ?? prev?.sub_label ?? ((startTime && endTime) ? `${startTime}-${endTime}` : '')).trim(),
+      shift_category: category,
+      start_time: category === 'WORK' ? startTime : null,
+      end_time: category === 'WORK' ? endTime : null,
+      is_overnight: category === 'WORK'
+        ? (payload.is_overnight !== undefined ? Boolean(payload.is_overnight) : Boolean(prev?.is_overnight))
+        : false,
+      hours_count: category === 'WORK'
+        ? Number(payload.hours_count ?? prev?.hours_count ?? 12.0)
+        : 0,
+      rn_allowance_rate: Number(payload.rn_allowance_rate ?? prev?.rn_allowance_rate ?? 0),
+      pn_allowance_rate: Number(payload.pn_allowance_rate ?? prev?.pn_allowance_rate ?? 0),
+      rn_ot_rate: Number(payload.rn_ot_rate ?? prev?.rn_ot_rate ?? 0),
+      pn_ot_rate: Number(payload.pn_ot_rate ?? prev?.pn_ot_rate ?? 0),
+      rn_meal_rate: Number(payload.rn_meal_rate ?? prev?.rn_meal_rate ?? 0),
+      pn_meal_rate: Number(payload.pn_meal_rate ?? prev?.pn_meal_rate ?? 0),
+      badge_color: String(payload.badge_color ?? prev?.badge_color ?? '#0d9488').trim(),
+      sort_order: Number(payload.sort_order ?? prev?.sort_order ?? 10),
+      is_active: isActive,
+      is_system_locked: isLocked
+    });
+
     if (this.sqliteDb) {
       this.sqliteDb.prepare(`
-        UPDATE nurse_shift_definitions
-        SET rn_allowance_rate = ?, pn_allowance_rate = ?, rn_ot_rate = ?, pn_ot_rate = ?
-        WHERE shift_code = ?
+        INSERT INTO nurse_shift_definitions (
+          shift_code, shift_name_th, short_label, sub_label, shift_category, start_time, end_time,
+          is_overnight, hours_count, rn_allowance_rate, pn_allowance_rate, rn_ot_rate, pn_ot_rate,
+          rn_meal_rate, pn_meal_rate,
+          badge_color, sort_order, is_active, is_system_locked
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(shift_code) DO UPDATE SET
+          shift_name_th = excluded.shift_name_th,
+          short_label = excluded.short_label,
+          sub_label = excluded.sub_label,
+          shift_category = excluded.shift_category,
+          start_time = excluded.start_time,
+          end_time = excluded.end_time,
+          is_overnight = excluded.is_overnight,
+          hours_count = excluded.hours_count,
+          rn_allowance_rate = excluded.rn_allowance_rate,
+          pn_allowance_rate = excluded.pn_allowance_rate,
+          rn_ot_rate = excluded.rn_ot_rate,
+          pn_ot_rate = excluded.pn_ot_rate,
+          rn_meal_rate = excluded.rn_meal_rate,
+          pn_meal_rate = excluded.pn_meal_rate,
+          badge_color = excluded.badge_color,
+          sort_order = excluded.sort_order,
+          is_active = excluded.is_active,
+          is_system_locked = excluded.is_system_locked
       `).run(
-        Number(payload.rn_allowance_rate || 0),
-        Number(payload.pn_allowance_rate || 0),
-        Number(payload.rn_ot_rate || 0),
-        Number(payload.pn_ot_rate || 0),
-        shiftCode
+        record.shift_code, record.shift_name_th, record.short_label, record.sub_label, record.shift_category,
+        record.start_time, record.end_time, record.is_overnight ? 1 : 0, record.hours_count,
+        record.rn_allowance_rate, record.pn_allowance_rate, record.rn_ot_rate, record.pn_ot_rate,
+        record.rn_meal_rate, record.pn_meal_rate,
+        record.badge_color, record.sort_order, record.is_active ? 1 : 0, record.is_system_locked ? 1 : 0
       );
-      return this.getShiftMap()[shiftCode];
+      syncShiftCodeSets(this.getShifts({ includeInactive: true }));
+      return this.getShiftMap({ includeInactive: true })[code];
     }
-    const idx = this.mem.shifts.findIndex(s => s.shift_code === shiftCode);
-    if (idx >= 0) {
-      Object.assign(this.mem.shifts[idx], {
-        rn_allowance_rate: Number(payload.rn_allowance_rate || 0),
-        pn_allowance_rate: Number(payload.pn_allowance_rate || 0),
-        rn_ot_rate: Number(payload.rn_ot_rate || 0),
-        pn_ot_rate: Number(payload.pn_ot_rate || 0)
-      });
-      this._flushJson();
-      return this.mem.shifts[idx];
+
+    const idx = (this.mem.shifts || []).findIndex(s => s.shift_code === code);
+    if (idx >= 0) this.mem.shifts[idx] = record;
+    else this.mem.shifts.push(record);
+    this._flushJson();
+    syncShiftCodeSets(this.getShifts({ includeInactive: true }));
+    return record;
+  }
+
+  setShiftActive(shiftCode, isActive) {
+    const code = String(shiftCode || '').trim().toUpperCase();
+    const prev = this.getShiftMap({ includeInactive: true })[code];
+    if (!prev) return null;
+    if (prev.is_system_locked && !isActive) {
+      throw new Error(`ไม่อนุญาตให้ปิดใช้งานรหัสแกนหลักของระบบ (${code})`);
     }
-    return null;
+    return this.upsertShiftDefinition({ ...prev, is_active: Boolean(isActive) });
+  }
+
+  deleteShiftDefinition(shiftCode) {
+    const code = String(shiftCode || '').trim().toUpperCase();
+    const prev = this.getShiftMap({ includeInactive: true })[code];
+    if (!prev) return { deleted: false, reason: 'NOT_FOUND' };
+    if (prev.is_system_locked) {
+      throw new Error(`ไม่อนุญาตให้ลบรหัสแกนหลักของระบบ (${code})`);
+    }
+    if (this.sqliteDb) {
+      const used = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM nurse_roster_schedules WHERE shift_code = ?').get(code).c;
+      if (used > 0) {
+        return { deleted: false, reason: 'IN_USE', usedCount: used };
+      }
+      this.sqliteDb.prepare('DELETE FROM nurse_shift_definitions WHERE shift_code = ?').run(code);
+      syncShiftCodeSets(this.getShifts({ includeInactive: true }));
+      return { deleted: true };
+    }
+    const used = (this.mem.roster || []).filter(r => r.shift_code === code).length;
+    if (used > 0) return { deleted: false, reason: 'IN_USE', usedCount: used };
+    this.mem.shifts = (this.mem.shifts || []).filter(s => s.shift_code !== code);
+    this._flushJson();
+    syncShiftCodeSets(this.getShifts({ includeInactive: true }));
+    return { deleted: true };
+  }
+
+  updateShiftRates(shiftCode, payload) {
+    const code = String(shiftCode || '').trim().toUpperCase();
+    const prev = this.getShiftMap({ includeInactive: true })[code];
+    if (!prev) return null;
+    return this.upsertShiftDefinition({
+      ...prev,
+      ...payload,
+      shift_code: code
+    });
   }
 
   // ==================== UNITS ====================
@@ -734,7 +1052,7 @@ class StorageEngine {
     };
   }
 
-  getUnits() {
+  getUnits({ includeInactive = false } = {}) {
     const unitRank = (id) => {
       if (id === 'WARD-MED') return 0;
       if (id === 'ICU-01') return 1;
@@ -745,36 +1063,40 @@ class StorageEngine {
     const list = this.sqliteDb
       ? this.sqliteDb.prepare('SELECT * FROM m_nursing_units ORDER BY unit_id ASC').all().map(u => this._normalizeUnitRecord(u, true))
       : this.mem.units.map(u => this._normalizeUnitRecord(u, false));
-    return list.sort((a, b) => (unitRank(a.unit_id) - unitRank(b.unit_id)) || String(a.unit_id).localeCompare(String(b.unit_id)));
+    const filtered = includeInactive ? list : list.filter(u => u.is_active !== false);
+    return filtered.sort((a, b) => (unitRank(a.unit_id) - unitRank(b.unit_id)) || String(a.unit_id).localeCompare(String(b.unit_id)));
   }
 
   getUnitById(unitId) {
-    return this.getUnits().find(u => u.unit_id === unitId) || null;
+    return this.getUnits({ includeInactive: true }).find(u => u.unit_id === unitId) || null;
   }
 
   upsertUnit(u) {
-    const rawMaxOff = Number(u.max_consecutive_off_days ?? 9);
+    const targetId = String(u.unit_id || `UNIT-${Date.now()}`).trim();
+    const prev = this.getUnitById(targetId);
+
+    const rawMaxOff = Number(u.max_consecutive_off_days ?? prev?.max_consecutive_off_days ?? 9);
     const cappedMaxOff = Math.min(9, Math.max(1, isNaN(rawMaxOff) ? 9 : rawMaxOff));
-    const rawQuota = Number(u.default_off_quota ?? 15);
+    const rawQuota = Number(u.default_off_quota ?? prev?.default_off_quota ?? 15);
     const validQuota = Math.min(31, Math.max(0, isNaN(rawQuota) ? 15 : rawQuota));
 
-    const minRnD = Math.max(0, Math.round(Number(u.min_rn_day ?? 7)));
+    const minRnD = Math.max(0, Math.round(Number(u.min_rn_day ?? prev?.min_rn_day ?? 7)));
     const maxRnD = (u.max_rn_day !== undefined && u.max_rn_day !== null && u.max_rn_day !== '')
       ? Math.max(minRnD, Math.round(Number(u.max_rn_day)))
-      : minRnD;
-    const minPnD = Math.max(0, Math.round(Number(u.min_pn_day ?? 4)));
+      : (prev?.max_rn_day !== undefined ? Math.max(minRnD, Number(prev.max_rn_day)) : minRnD);
+    const minPnD = Math.max(0, Math.round(Number(u.min_pn_day ?? prev?.min_pn_day ?? 4)));
     const maxPnD = (u.max_pn_day !== undefined && u.max_pn_day !== null && u.max_pn_day !== '')
       ? Math.max(minPnD, Math.round(Number(u.max_pn_day)))
-      : minPnD;
+      : (prev?.max_pn_day !== undefined ? Math.max(minPnD, Number(prev.max_pn_day)) : minPnD);
 
-    const minRnN = Math.max(0, Math.round(Number(u.min_rn_night ?? 6)));
+    const minRnN = Math.max(0, Math.round(Number(u.min_rn_night ?? prev?.min_rn_night ?? 6)));
     const maxRnN = (u.max_rn_night !== undefined && u.max_rn_night !== null && u.max_rn_night !== '')
       ? Math.max(minRnN, Math.round(Number(u.max_rn_night)))
-      : minRnN;
-    const minPnN = Math.max(0, Math.round(Number(u.min_pn_night ?? 4)));
+      : (prev?.max_rn_night !== undefined ? Math.max(minRnN, Number(prev.max_rn_night)) : minRnN);
+    const minPnN = Math.max(0, Math.round(Number(u.min_pn_night ?? prev?.min_pn_night ?? 4)));
     const maxPnN = (u.max_pn_night !== undefined && u.max_pn_night !== null && u.max_pn_night !== '')
       ? Math.max(minPnN, Math.round(Number(u.max_pn_night)))
-      : minPnN;
+      : (prev?.max_pn_night !== undefined ? Math.max(minPnN, Number(prev.max_pn_night)) : minPnN);
 
     const computedMaxTotalD = maxRnD + maxPnD;
     const computedMaxTotalN = maxRnN + maxPnN;
@@ -786,13 +1108,19 @@ class StorageEngine {
       ? Math.max(0, Math.round(Number(u.quota_total_night)))
       : computedMaxTotalN;
 
+    const parsedZones = Array.isArray(u.zones_list)
+      ? u.zones_list.map(z => String(z || '').trim()).filter(Boolean)
+      : (typeof u.zones_list === 'string'
+        ? u.zones_list.split(',').map(z => z.trim()).filter(Boolean)
+        : (prev?.zones_list || []));
+
     const unit = {
-      unit_id: String(u.unit_id || `UNIT-${Date.now()}`).trim(),
-      unit_code: String(u.unit_code || u.unit_id || '').trim(),
-      unit_name: String(u.unit_name || '').trim(),
-      unit_type: String(u.unit_type || 'WARD').toUpperCase(),
-      bed_or_room_count: Number(u.bed_or_room_count ?? 20),
-      zones_list: Array.isArray(u.zones_list) ? u.zones_list : [],
+      unit_id: targetId,
+      unit_code: String(u.unit_code ?? prev?.unit_code ?? targetId).trim(),
+      unit_name: String(u.unit_name ?? prev?.unit_name ?? '').trim(),
+      unit_type: String(u.unit_type ?? prev?.unit_type ?? 'WARD').toUpperCase(),
+      bed_or_room_count: Math.max(0, Number(u.bed_or_room_count ?? prev?.bed_or_room_count ?? 20)),
+      zones_list: parsedZones,
       min_rn_day: minRnD,
       max_rn_day: maxRnD,
       min_pn_day: minPnD,
@@ -807,10 +1135,10 @@ class StorageEngine {
       max_total_night: computedMaxTotalN,
       quota_total_day: quotaTotalDay,
       quota_total_night: quotaTotalNight,
-      max_consecutive_shifts: Number(u.max_consecutive_shifts ?? 6),
+      max_consecutive_shifts: Number(u.max_consecutive_shifts ?? prev?.max_consecutive_shifts ?? 6),
       max_consecutive_off_days: cappedMaxOff,
       default_off_quota: validQuota,
-      is_active: u.is_active !== false
+      is_active: u.is_active !== undefined ? Boolean(u.is_active) : (prev ? prev.is_active !== false : true)
     };
 
     if (this.sqliteDb) {
@@ -859,6 +1187,40 @@ class StorageEngine {
     else this.mem.units.push(unit);
     this._flushJson();
     return this._normalizeUnitRecord(unit, false);
+  }
+
+  setUnitActive(unitId, isActive) {
+    const prev = this.getUnitById(unitId);
+    if (!prev) return null;
+    return this.upsertUnit({ ...prev, is_active: Boolean(isActive) });
+  }
+
+  deleteUnit(unitId) {
+    const prev = this.getUnitById(unitId);
+    if (!prev) return { deleted: false, reason: 'NOT_FOUND' };
+    if (this.sqliteDb) {
+      const rosterCount = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM nurse_roster_schedules WHERE unit_id = ?').get(unitId).c;
+      const swapCount = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM nurse_shift_swap_requests WHERE unit_id = ?').get(unitId).c;
+      const staffCount = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM m_unit_staff_assignments WHERE unit_id = ?').get(unitId).c;
+      if (rosterCount > 0 || swapCount > 0 || staffCount > 0) {
+        return { deleted: false, reason: 'IN_USE', rosterCount, swapCount, staffCount };
+      }
+      this.sqliteDb.prepare('DELETE FROM nurse_daily_shift_quotas WHERE unit_id = ?').run(unitId);
+      this.sqliteDb.prepare('DELETE FROM m_nursing_units WHERE unit_id = ?').run(unitId);
+      return { deleted: true };
+    }
+    const rosterCount = (this.mem.roster || []).filter(r => r.unit_id === unitId).length;
+    const swapCount = (this.mem.swaps || []).filter(s => s.unit_id === unitId).length;
+    const staffCount = (this.mem.unitStaffAssignments || []).filter(a => a.unit_id === unitId).length;
+    if (rosterCount > 0 || swapCount > 0 || staffCount > 0) {
+      return { deleted: false, reason: 'IN_USE', rosterCount, swapCount, staffCount };
+    }
+    if (this.mem.dailyShiftQuotas && this.mem.dailyShiftQuotas[unitId]) {
+      delete this.mem.dailyShiftQuotas[unitId];
+    }
+    this.mem.units = (this.mem.units || []).filter(u => u.unit_id !== unitId);
+    this._flushJson();
+    return { deleted: true };
   }
 
   // ==================== UNIT STAFF ASSIGNMENTS (MANY-TO-MANY) ====================
@@ -944,6 +1306,213 @@ class StorageEngine {
     return cleanIds;
   }
 
+  // ==================== MEAL ALLOWANCE GROUPS (MASTER) ====================
+  _ensureDefaultMealGroupsAndBackfill() {
+    const existingGroups = this.getMealGroups({ includeInactive: true });
+    if (existingGroups.length === 0) {
+      this.upsertMealGroup({
+        group_id: 'MG-STD-HOSP',
+        group_name: 'กลุ่มผู้ปฏิบัติงานทั่วไป (RN / PN)',
+        day_rate: 40,
+        night_rate: 0,
+        sort_order: 1,
+        description: 'ได้ค่าอาหาร 40 บาท/กะ เฉพาะเวรกลางวัน/บ่าย (D, Di, ช, บ ทั้งปกติและ OT) • เวรดึก/กะ N = 0 บาท (ตามเกณฑ์ Excel รพ.)'
+      });
+      this.upsertMealGroup({
+        group_id: 'MG-HEAD-EXEMPT',
+        group_name: 'หัวหน้าหน่วย (ยกเว้นค่าอาหาร)',
+        day_rate: 0,
+        night_rate: 0,
+        sort_order: 2,
+        description: 'ตำแหน่งหัวหน้าหน่วย ไม่คำนวณค่าอาหารรายเวร (0 บาท ตามเกณฑ์ Excel รพ.)'
+      });
+    }
+
+    const stdGroupId = this._resolveDefaultMealGroupId('N1');
+    const headGroupId = this._resolveDefaultMealGroupId('HEAD');
+    if (!stdGroupId && !headGroupId) return;
+
+    if (this.sqliteDb) {
+      if (headGroupId) {
+        this.sqliteDb.prepare(`
+          UPDATE m_nursing_staff
+          SET meal_group_id = ?
+          WHERE (meal_group_id IS NULL OR TRIM(meal_group_id) = '')
+            AND UPPER(COALESCE(clinical_ladder, '')) = 'HEAD'
+        `).run(headGroupId);
+      }
+      if (stdGroupId) {
+        this.sqliteDb.prepare(`
+          UPDATE m_nursing_staff
+          SET meal_group_id = ?
+          WHERE (meal_group_id IS NULL OR TRIM(meal_group_id) = '')
+            AND UPPER(COALESCE(clinical_ladder, '')) != 'HEAD'
+        `).run(stdGroupId);
+      }
+    } else if (this.mem && Array.isArray(this.mem.staff)) {
+      let changed = false;
+      for (const s of this.mem.staff) {
+        if (s.meal_group_id && String(s.meal_group_id).trim()) continue;
+        const isHead = String(s.clinical_ladder || '').toUpperCase() === 'HEAD';
+        const nextId = isHead ? headGroupId : stdGroupId;
+        if (nextId) {
+          s.meal_group_id = nextId;
+          changed = true;
+        }
+      }
+      if (changed) this._flushJson();
+    }
+  }
+
+  _resolveDefaultMealGroupId(clinicalLadder) {
+    const groups = this.getMealGroups({ includeInactive: false });
+    if (groups.length === 0) return null;
+    const isHead = String(clinicalLadder || '').toUpperCase() === 'HEAD';
+    if (isHead) {
+      const headGrp = groups.find(g => g.group_id === 'MG-HEAD-EXEMPT')
+        || groups.find(g => Number(g.day_rate) === 0 && Number(g.night_rate) === 0);
+      return headGrp ? headGrp.group_id : null;
+    }
+    const stdGrp = groups.find(g => g.group_id === 'MG-STD-HOSP')
+      || groups.find(g => Number(g.day_rate) > 0)
+      || groups[0];
+    return stdGrp ? stdGrp.group_id : null;
+  }
+
+  getMealGroups({ includeInactive = true } = {}) {
+    const allStaff = this.getStaff({ activeOnly: false });
+    const countMap = {};
+    for (const s of allStaff) {
+      if (s.meal_group_id) countMap[s.meal_group_id] = (countMap[s.meal_group_id] || 0) + 1;
+    }
+    let rows;
+    if (this.sqliteDb) {
+      rows = this.sqliteDb.prepare(`
+        SELECT * FROM m_meal_allowance_groups
+        ORDER BY sort_order ASC, group_name ASC
+      `).all().map(r => ({
+        group_id: String(r.group_id),
+        group_name: String(r.group_name || '').trim(),
+        day_rate: Number(r.day_rate ?? 0),
+        night_rate: Number(r.night_rate ?? 0),
+        description: String(r.description || '').trim(),
+        sort_order: Number(r.sort_order ?? 10),
+        is_active: Boolean(r.is_active),
+        staff_count: countMap[r.group_id] || 0,
+        updated_at: r.updated_at || null
+      }));
+    } else {
+      rows = (this.mem.mealAllowanceGroups || [])
+        .map(r => ({
+          ...r,
+          day_rate: Number(r.day_rate ?? 0),
+          night_rate: Number(r.night_rate ?? 0),
+          sort_order: Number(r.sort_order ?? 10),
+          is_active: r.is_active !== false,
+          staff_count: countMap[r.group_id] || 0
+        }))
+        .sort((a, b) => (a.sort_order - b.sort_order) || a.group_name.localeCompare(b.group_name, 'th'));
+    }
+    return includeInactive ? rows : rows.filter(r => r.is_active);
+  }
+
+  getMealGroupsMap() {
+    const map = {};
+    for (const g of this.getMealGroups({ includeInactive: true })) {
+      map[g.group_id] = g;
+    }
+    return map;
+  }
+
+  upsertMealGroup(payload = {}) {
+    const now = new Date().toISOString();
+    const rawId = String(payload.group_id || '').trim().toUpperCase();
+    const groupId = rawId || `MG-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+    const existing = this.getMealGroups({ includeInactive: true }).find(g => g.group_id === groupId) || null;
+    const record = {
+      group_id: groupId,
+      group_name: String(payload.group_name ?? existing?.group_name ?? '').trim(),
+      day_rate: Math.max(0, Number(payload.day_rate ?? existing?.day_rate ?? 0) || 0),
+      night_rate: Math.max(0, Number(payload.night_rate ?? existing?.night_rate ?? 0) || 0),
+      description: String(payload.description ?? existing?.description ?? '').trim(),
+      sort_order: Number.isFinite(Number(payload.sort_order)) ? Number(payload.sort_order) : (existing?.sort_order ?? 10),
+      is_active: payload.is_active !== undefined ? Boolean(payload.is_active) : (existing ? existing.is_active : true),
+      updated_at: now
+    };
+    if (!record.group_name) throw new Error('กรุณาระบุชื่อกลุ่มค่าอาหาร');
+    if (this.sqliteDb) {
+      this.sqliteDb.prepare(`
+        INSERT INTO m_meal_allowance_groups (
+          group_id, group_name, day_rate, night_rate, description, sort_order, is_active, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(group_id) DO UPDATE SET
+          group_name = excluded.group_name,
+          day_rate = excluded.day_rate,
+          night_rate = excluded.night_rate,
+          description = excluded.description,
+          sort_order = excluded.sort_order,
+          is_active = excluded.is_active,
+          updated_at = excluded.updated_at
+      `).run(
+        record.group_id, record.group_name, record.day_rate, record.night_rate,
+        record.description, record.sort_order, record.is_active ? 1 : 0, record.updated_at
+      );
+    } else {
+      const idx = this.mem.mealAllowanceGroups.findIndex(g => g.group_id === record.group_id);
+      if (idx >= 0) this.mem.mealAllowanceGroups[idx] = record;
+      else this.mem.mealAllowanceGroups.push(record);
+      this._flushJson();
+    }
+    return this.getMealGroups({ includeInactive: true }).find(g => g.group_id === record.group_id);
+  }
+
+  deleteMealGroup(groupId) {
+    const id = String(groupId || '').trim();
+    if (!id) return false;
+    if (this.sqliteDb) {
+      this.sqliteDb.prepare('UPDATE m_nursing_staff SET meal_group_id = NULL WHERE meal_group_id = ?').run(id);
+      const info = this.sqliteDb.prepare('DELETE FROM m_meal_allowance_groups WHERE group_id = ?').run(id);
+      return Number(info.changes || 0) > 0;
+    }
+    const before = this.mem.mealAllowanceGroups.length;
+    this.mem.mealAllowanceGroups = this.mem.mealAllowanceGroups.filter(g => g.group_id !== id);
+    for (const s of this.mem.staff) {
+      if (s.meal_group_id === id) s.meal_group_id = null;
+    }
+    if (this.mem.mealAllowanceGroups.length !== before) {
+      this._flushJson();
+      return true;
+    }
+    return false;
+  }
+
+  bulkAssignMealGroup(staffIds = [], mealGroupId = null) {
+    const ids = Array.from(new Set((Array.isArray(staffIds) ? staffIds : []).map(x => String(x || '').trim()).filter(Boolean)));
+    const targetGroupId = mealGroupId ? String(mealGroupId).trim() : null;
+    if (targetGroupId) {
+      const exists = this.getMealGroups({ includeInactive: true }).some(g => g.group_id === targetGroupId);
+      if (!exists) throw new Error('ไม่พบกลุ่มค่าอาหารที่เลือก');
+    }
+    if (ids.length === 0) return 0;
+    let updated = 0;
+    if (this.sqliteDb) {
+      const stmt = this.sqliteDb.prepare('UPDATE m_nursing_staff SET meal_group_id = ? WHERE staff_id = ?');
+      for (const sid of ids) {
+        const info = stmt.run(targetGroupId, sid);
+        updated += Number(info.changes || 0);
+      }
+      return updated;
+    }
+    for (const s of this.mem.staff) {
+      if (ids.includes(s.staff_id)) {
+        s.meal_group_id = targetGroupId;
+        updated++;
+      }
+    }
+    if (updated > 0) this._flushJson();
+    return updated;
+  }
+
   // ==================== STAFF (RN & PN) ====================
   getStaff(filters = {}) {
     const assignedUnitsMap = this.getStaffAssignedUnitsMap();
@@ -956,7 +1525,10 @@ class StorageEngine {
         }
         return {
           ...s,
+          sap_id: String(s.sap_id || '').trim(),
+          nickname: String(s.nickname || '').trim(),
           base_off_quota: s.base_off_quota !== null && s.base_off_quota !== undefined ? Number(s.base_off_quota) : null,
+          meal_group_id: s.meal_group_id ? String(s.meal_group_id).trim() : null,
           skills: JSON.parse(s.skills_json || '[]'),
           is_in_charge: s.staff_type === 'RN' ? Boolean(s.is_in_charge) : false,
           is_float_pool: Boolean(s.is_float_pool),
@@ -972,7 +1544,10 @@ class StorageEngine {
         }
         return {
           ...s,
+          sap_id: String(s.sap_id || '').trim(),
+          nickname: String(s.nickname || '').trim(),
           base_off_quota: s.base_off_quota !== null && s.base_off_quota !== undefined ? Number(s.base_off_quota) : null,
+          meal_group_id: s.meal_group_id ? String(s.meal_group_id).trim() : null,
           skills: Array.isArray(s.skills) ? s.skills : [],
           is_in_charge: s.staff_type === 'RN' ? Boolean(s.is_in_charge) : false,
           is_float_pool: Boolean(s.is_float_pool),
@@ -995,6 +1570,9 @@ class StorageEngine {
     }
     if (filters.activeOnly) {
       list = list.filter(s => s.status === 'ACTIVE');
+    } else if (filters.status) {
+      const targetStatus = String(filters.status).toUpperCase();
+      list = list.filter(s => String(s.status || '').toUpperCase() === targetStatus);
     }
     return list;
   }
@@ -1044,15 +1622,36 @@ class StorageEngine {
     const ladderUpper = String(st.clinical_ladder ?? prevStaff?.clinical_ladder ?? (staffType === 'RN' ? 'N1' : 'PN1')).toUpperCase();
     const defaultStaffRole = staffType === 'PN' ? 'PN' : 'RN';
     const resolvedRole = String(
-      st.system_role ?? prevStaff?.system_role ?? (ladderUpper === 'HEAD' ? 'HEAD_NURSE' : defaultStaffRole)
+      st.rbac_role ?? st.system_role ?? prevStaff?.system_role ?? (ladderUpper === 'HEAD' ? 'HEAD_NURSE' : defaultStaffRole)
     ).toUpperCase();
+
+    let resolvedMealGroupId;
+    if (st.meal_group_id !== undefined) {
+      resolvedMealGroupId = st.meal_group_id ? String(st.meal_group_id).trim() : null;
+    } else if (!prevStaff) {
+      resolvedMealGroupId = this._resolveDefaultMealGroupId(ladderUpper);
+    } else {
+      const prevLadder = String(prevStaff.clinical_ladder || '').toUpperCase();
+      const prevGroupId = prevStaff.meal_group_id ? String(prevStaff.meal_group_id).trim() : null;
+      if (prevLadder !== 'HEAD' && ladderUpper === 'HEAD' && (!prevGroupId || prevGroupId === 'MG-STD-HOSP')) {
+        resolvedMealGroupId = this._resolveDefaultMealGroupId('HEAD');
+      } else if (prevLadder === 'HEAD' && ladderUpper !== 'HEAD' && (!prevGroupId || prevGroupId === 'MG-HEAD-EXEMPT')) {
+        resolvedMealGroupId = this._resolveDefaultMealGroupId(ladderUpper);
+      } else if (!prevGroupId) {
+        resolvedMealGroupId = this._resolveDefaultMealGroupId(ladderUpper);
+      } else {
+        resolvedMealGroupId = prevGroupId;
+      }
+    }
 
     const record = {
       staff_id: staffId,
       employee_code: String(st.employee_code ?? prevStaff?.employee_code ?? `EMP-${staffId}`).trim(),
+      sap_id: String(st.sap_id ?? prevStaff?.sap_id ?? '').trim(),
       prefix: String(st.prefix ?? prevStaff?.prefix ?? (staffType === 'RN' ? 'พว.' : 'ผช.')).trim(),
       first_name: String(st.first_name ?? prevStaff?.first_name ?? '').trim(),
       last_name: String(st.last_name ?? prevStaff?.last_name ?? '').trim(),
+      nickname: String(st.nickname ?? prevStaff?.nickname ?? '').trim(),
       staff_type: staffType,
       clinical_ladder: ladderUpper,
       license_no: staffType === 'RN' ? String(st.license_no ?? prevStaff?.license_no ?? '').trim() : '',
@@ -1065,6 +1664,7 @@ class StorageEngine {
       is_in_charge: resolvedInCharge,
       is_float_pool: st.is_float_pool !== undefined ? Boolean(st.is_float_pool) : Boolean(prevStaff?.is_float_pool),
       base_off_quota: baseOffQuota,
+      meal_group_id: resolvedMealGroupId,
       pin_hash: resolvedPinHash,
       system_role: resolvedRole,
       status: String(st.status ?? prevStaff?.status ?? 'ACTIVE').toUpperCase()
@@ -1077,15 +1677,17 @@ class StorageEngine {
     if (this.sqliteDb) {
       this.sqliteDb.prepare(`
         INSERT INTO m_nursing_staff (
-          staff_id, employee_code, prefix, first_name, last_name, staff_type,
+          staff_id, employee_code, sap_id, prefix, first_name, last_name, nickname, staff_type,
           clinical_ladder, license_no, license_expiry_date, primary_unit_id,
-          phone, skills_json, is_in_charge, is_float_pool, base_off_quota, pin_hash, system_role, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          phone, skills_json, is_in_charge, is_float_pool, base_off_quota, meal_group_id, pin_hash, system_role, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(staff_id) DO UPDATE SET
           employee_code = excluded.employee_code,
+          sap_id = excluded.sap_id,
           prefix = excluded.prefix,
           first_name = excluded.first_name,
           last_name = excluded.last_name,
+          nickname = excluded.nickname,
           staff_type = excluded.staff_type,
           clinical_ladder = excluded.clinical_ladder,
           license_no = excluded.license_no,
@@ -1096,28 +1698,34 @@ class StorageEngine {
           is_in_charge = excluded.is_in_charge,
           is_float_pool = excluded.is_float_pool,
           base_off_quota = excluded.base_off_quota,
+          meal_group_id = excluded.meal_group_id,
           pin_hash = excluded.pin_hash,
           system_role = excluded.system_role,
           status = excluded.status
       `).run(
-        record.staff_id, record.employee_code, record.prefix, record.first_name, record.last_name,
+        record.staff_id, record.employee_code, record.sap_id, record.prefix, record.first_name, record.last_name, record.nickname,
         record.staff_type, record.clinical_ladder, record.license_no, record.license_expiry_date,
         record.primary_unit_id, record.phone, JSON.stringify(record.skills),
-        record.is_in_charge ? 1 : 0, record.is_float_pool ? 1 : 0, record.base_off_quota,
+        record.is_in_charge ? 1 : 0, record.is_float_pool ? 1 : 0, record.base_off_quota, record.meal_group_id,
         record.pin_hash, record.system_role, record.status
       );
       if (record.primary_unit_id) {
         this.assignStaffToUnit(record.primary_unit_id, record.staff_id);
       }
       if (!st._skipAuthSync) {
-        const existingAuthForStaff = this.getUserAuthByStaffId(record.staff_id);
+        const existingAuthForStaff = st.auth_id
+          ? this.getUserAuthById(st.auth_id)
+          : this.getUserAuthByStaffId(record.staff_id);
         const fullDisplayName = `${record.prefix}${record.first_name} ${record.last_name}`.trim();
         this.upsertUserAuth({
+          auth_id: existingAuthForStaff?.auth_id || st.auth_id || undefined,
           staff_id: record.staff_id,
+          sap_id: record.sap_id,
           username: String(st.username || existingAuthForStaff?.username || record.employee_code || record.staff_id).trim().toLowerCase(),
           display_name: fullDisplayName,
           password: st.password || undefined,
-          pin_hash: record.pin_hash,
+          pin: st.pin || undefined,
+          pin_hash: record.pin_hash || undefined,
           rbac_role: record.system_role,
           abac_unit_scope: Array.isArray(st.abac_unit_scope)
             ? st.abac_unit_scope
@@ -1136,14 +1744,19 @@ class StorageEngine {
       this.assignStaffToUnit(record.primary_unit_id, record.staff_id);
     }
     if (!st._skipAuthSync) {
-      const existingAuthForStaff = this.getUserAuthByStaffId(record.staff_id);
+      const existingAuthForStaff = st.auth_id
+        ? this.getUserAuthById(st.auth_id)
+        : this.getUserAuthByStaffId(record.staff_id);
       const fullDisplayName = `${record.prefix}${record.first_name} ${record.last_name}`.trim();
       this.upsertUserAuth({
+        auth_id: existingAuthForStaff?.auth_id || st.auth_id || undefined,
         staff_id: record.staff_id,
+        sap_id: record.sap_id,
         username: String(st.username || existingAuthForStaff?.username || record.employee_code || record.staff_id).trim().toLowerCase(),
         display_name: fullDisplayName,
         password: st.password || undefined,
-        pin_hash: record.pin_hash,
+        pin: st.pin || undefined,
+        pin_hash: record.pin_hash || undefined,
         rbac_role: record.system_role,
         abac_unit_scope: Array.isArray(st.abac_unit_scope)
           ? st.abac_unit_scope
@@ -1194,6 +1807,51 @@ class StorageEngine {
     this.mem.settings[k] = { value: v, description_th: descriptionTh || prevDesc, updated_at: nowIso };
     this._flushJson();
     return { setting_key: k, setting_value: v, updated_at: nowIso };
+  }
+
+  getCompensationPolicy() {
+    const map = this.getSettingsMap();
+    const rnIc = Number(map.comp_rn_in_charge_rate ?? 150);
+    const pnIc = Number(map.comp_pn_in_charge_rate ?? 0);
+    const stdHrs = Number(map.comp_std_hours_per_day ?? 8);
+    const stackRaw = String(map.comp_ot_stack_allowance ?? '0').trim().toLowerCase();
+    const otStack = stackRaw === '1' || stackRaw === 'true';
+    const rawHolidayMode = String(map.comp_holiday_pay_mode || 'AUTO_HOLIDAY_OT').trim().toUpperCase();
+    const holidayPayMode = rawHolidayMode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
+    return {
+      rn_in_charge_rate: Number.isFinite(rnIc) && rnIc >= 0 ? rnIc : 150,
+      pn_in_charge_rate: Number.isFinite(pnIc) && pnIc >= 0 ? pnIc : 0,
+      ot_stack_shift_allowance: otStack,
+      holiday_pay_mode: holidayPayMode,
+      std_hours_per_day: Number.isFinite(stdHrs) && stdHrs > 0 ? stdHrs : 8
+    };
+  }
+
+  updateCompensationPolicy(payload = {}) {
+    const current = this.getCompensationPolicy();
+    const nextRnIc = payload.rn_in_charge_rate !== undefined
+      ? Math.max(0, Number(payload.rn_in_charge_rate) || 0)
+      : current.rn_in_charge_rate;
+    const nextPnIc = payload.pn_in_charge_rate !== undefined
+      ? Math.max(0, Number(payload.pn_in_charge_rate) || 0)
+      : current.pn_in_charge_rate;
+    const nextStack = payload.ot_stack_shift_allowance !== undefined
+      ? Boolean(payload.ot_stack_shift_allowance && payload.ot_stack_shift_allowance !== '0' && payload.ot_stack_shift_allowance !== 'false')
+      : current.ot_stack_shift_allowance;
+    const rawMode = payload.holiday_pay_mode !== undefined
+      ? String(payload.holiday_pay_mode || '').trim().toUpperCase()
+      : current.holiday_pay_mode;
+    const nextHolidayMode = rawMode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
+    const nextStdHours = payload.std_hours_per_day !== undefined
+      ? Math.min(24, Math.max(1, Number(payload.std_hours_per_day) || 8))
+      : current.std_hours_per_day;
+
+    this.setSetting('comp_rn_in_charge_rate', String(nextRnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)');
+    this.setSetting('comp_pn_in_charge_rate', String(nextPnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)');
+    this.setSetting('comp_ot_stack_allowance', nextStack ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)');
+    this.setSetting('comp_holiday_pay_mode', nextHolidayMode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)');
+    this.setSetting('comp_std_hours_per_day', String(nextStdHours), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)');
+    return this.getCompensationPolicy();
   }
 
   getSkills(staffType = null) {
@@ -1736,7 +2394,8 @@ class StorageEngine {
       sql += ' ORDER BY work_date ASC, staff_id ASC';
       return this.sqliteDb.prepare(sql).all(...params).map(r => ({
         ...r,
-        is_overtime: Boolean(r.is_overtime)
+        is_overtime: Boolean(r.is_overtime),
+        is_adhoc: Boolean(r.is_adhoc)
       }));
     }
     return this.mem.roster.filter(r => {
@@ -1746,8 +2405,34 @@ class StorageEngine {
     });
   }
 
-  upsertRosterCell(cell) {
-    const shiftMap = this.getShiftMap();
+  _prepareUpsertRosterStmt() {
+    if (!this.sqliteDb) return null;
+    return this.sqliteDb.prepare(`
+      INSERT INTO nurse_roster_schedules (
+        unit_id, staff_id, work_date, shift_code, shift_start_at, shift_end_at,
+        duty_role, assigned_zone, is_overtime, roster_status, note, badge_color,
+        custom_start_time, custom_end_time, is_adhoc, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(staff_id, work_date) DO UPDATE SET
+        unit_id = excluded.unit_id,
+        shift_code = excluded.shift_code,
+        shift_start_at = excluded.shift_start_at,
+        shift_end_at = excluded.shift_end_at,
+        duty_role = excluded.duty_role,
+        assigned_zone = excluded.assigned_zone,
+        is_overtime = excluded.is_overtime,
+        roster_status = excluded.roster_status,
+        note = excluded.note,
+        badge_color = excluded.badge_color,
+        custom_start_time = excluded.custom_start_time,
+        custom_end_time = excluded.custom_end_time,
+        is_adhoc = excluded.is_adhoc,
+        updated_at = excluded.updated_at
+    `);
+  }
+
+  upsertRosterCell(cell, options = {}) {
+    const shiftMap = options.shiftMap || this.getShiftMap();
     const shiftCode = String(cell.shift_code || '').toUpperCase();
     if (!shiftCode || shiftCode === 'CLEAR' || shiftCode === '-') {
       return this.deleteRosterCell(cell.staff_id, cell.work_date);
@@ -1757,14 +2442,22 @@ class StorageEngine {
       throw new Error(`รหัสกะไม่ถูกต้อง: ${shiftCode}`);
     }
 
-    const win = computeShiftWindow(cell.work_date, shiftDef);
+    const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const rawCStart = String(cell.custom_start_time || '').trim();
+    const rawCEnd = String(cell.custom_end_time || '').trim();
+    const resolvedCStart = (hmRe.test(rawCStart) && hmRe.test(rawCEnd)) ? rawCStart : '';
+    const resolvedCEnd = (hmRe.test(rawCStart) && hmRe.test(rawCEnd)) ? rawCEnd : '';
+
+    const win = computeShiftWindow(cell.work_date, shiftDef, resolvedCStart, resolvedCEnd);
     const nowIso = new Date().toISOString();
     const resolvedDutyRole = shiftDef.shift_category === 'WORK'
       ? String(cell.duty_role || 'BEDSIDE').toUpperCase()
       : 'NONE';
     const resolvedZone = String(
-      cell.assigned_zone || (resolvedDutyRole === 'IN_CHARGE' ? 'หัวหน้าเวรรวม (In-Charge)' : '')
+      cell.assigned_zone || (resolvedDutyRole === 'IN_CHARGE' ? DUTY_ROLE_LABELS.IN_CHARGE_ZONE : '')
     ).trim();
+    const rawCellColor = String(cell.badge_color || '').trim();
+    const resolvedBadgeColor = /^#[0-9a-fA-F]{6}$/.test(rawCellColor) ? rawCellColor.toLowerCase() : '';
     const entry = {
       unit_id: String(cell.unit_id).trim(),
       staff_id: String(cell.staff_id).trim(),
@@ -1777,30 +2470,20 @@ class StorageEngine {
       is_overtime: shiftDef.shift_category === 'WORK' ? Boolean(cell.is_overtime) : false,
       roster_status: String(cell.roster_status || 'DRAFT').toUpperCase(),
       note: String(cell.note || '').trim(),
+      badge_color: resolvedBadgeColor,
+      custom_start_time: resolvedCStart,
+      custom_end_time: resolvedCEnd,
+      is_adhoc: Boolean(cell.is_adhoc || (resolvedCStart && resolvedCEnd)),
       updated_at: nowIso
     };
 
     if (this.sqliteDb) {
-      this.sqliteDb.prepare(`
-        INSERT INTO nurse_roster_schedules (
-          unit_id, staff_id, work_date, shift_code, shift_start_at, shift_end_at,
-          duty_role, assigned_zone, is_overtime, roster_status, note, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(staff_id, work_date) DO UPDATE SET
-          unit_id = excluded.unit_id,
-          shift_code = excluded.shift_code,
-          shift_start_at = excluded.shift_start_at,
-          shift_end_at = excluded.shift_end_at,
-          duty_role = excluded.duty_role,
-          assigned_zone = excluded.assigned_zone,
-          is_overtime = excluded.is_overtime,
-          roster_status = excluded.roster_status,
-          note = excluded.note,
-          updated_at = excluded.updated_at
-      `).run(
+      const stmt = options.stmt || this._prepareUpsertRosterStmt();
+      stmt.run(
         entry.unit_id, entry.staff_id, entry.work_date, entry.shift_code,
         entry.shift_start_at, entry.shift_end_at, entry.duty_role, entry.assigned_zone,
-        entry.is_overtime ? 1 : 0, entry.roster_status, entry.note, entry.updated_at
+        entry.is_overtime ? 1 : 0, entry.roster_status, entry.note, entry.badge_color,
+        entry.custom_start_time, entry.custom_end_time, entry.is_adhoc ? 1 : 0, entry.updated_at
       );
       return entry;
     }
@@ -1808,16 +2491,19 @@ class StorageEngine {
     const idx = this.mem.roster.findIndex(r => r.staff_id === entry.staff_id && r.work_date === entry.work_date);
     if (idx >= 0) this.mem.roster[idx] = { ...this.mem.roster[idx], ...entry };
     else this.mem.roster.push({ roster_id: Date.now() + Math.random(), ...entry });
-    this._flushJson();
+    if (!options.skipFlush) this._flushJson();
     return entry;
   }
 
   bulkUpsertRoster(cells = []) {
+    if (!Array.isArray(cells) || cells.length === 0) return 0;
+    const shiftMap = this.getShiftMap();
     if (this.sqliteDb) {
+      const stmt = this._prepareUpsertRosterStmt();
       this.sqliteDb.exec('BEGIN');
       try {
         for (const c of cells) {
-          this.upsertRosterCell(c);
+          this.upsertRosterCell(c, { shiftMap, stmt });
         }
         this.sqliteDb.exec('COMMIT');
       } catch (err) {
@@ -1827,8 +2513,9 @@ class StorageEngine {
       return cells.length;
     }
     for (const c of cells) {
-      this.upsertRosterCell(c);
+      this.upsertRosterCell(c, { shiftMap, skipFlush: true });
     }
+    this._flushJson();
     return cells.length;
   }
 
@@ -1893,9 +2580,41 @@ class StorageEngine {
     return this.getSwaps().find(s => s.swap_id === swapId) || null;
   }
 
+  _getThaiYYMMDD() {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    return `${String(map.year || '').slice(-2)}${map.month}${map.day}`;
+  }
+
+  _nextSwapRequestId() {
+    const prefix = `SWP-${this._getThaiYYMMDD()}-`;
+    const idPattern = new RegExp(`^${prefix}(\\d+)$`);
+    let maxSeq = 0;
+    if (this.sqliteDb) {
+      const rows = this.sqliteDb
+        .prepare('SELECT swap_id FROM nurse_shift_swap_requests WHERE swap_id LIKE ? ORDER BY swap_id DESC LIMIT 20')
+        .all(`${prefix}%`);
+      for (const r of rows) {
+        const m = String(r.swap_id || '').match(idPattern);
+        if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+      }
+    } else {
+      for (const s of (this.mem.swaps || [])) {
+        const m = String(s.swap_id || '').match(idPattern);
+        if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+      }
+    }
+    return `${prefix}${String(maxSeq + 1).padStart(5, '0')}`;
+  }
+
   createSwapRequest(reqData) {
-    const item = {
-      swap_id: reqData.swap_id || `SWP-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
+    const baseItem = {
       unit_id: reqData.unit_id,
       request_type: reqData.request_type || 'SWAP',
       requester_staff_id: reqData.requester_staff_id,
@@ -1914,19 +2633,34 @@ class StorageEngine {
     };
 
     if (this.sqliteDb) {
-      this.sqliteDb.prepare(`
-        INSERT INTO nurse_shift_swap_requests (
-          swap_id, unit_id, request_type, requester_staff_id, requester_date, requester_end_date, requester_shift_code,
-          target_staff_id, target_date, target_shift_code, reason, status, reviewed_by, review_note, created_at, reviewed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        item.swap_id, item.unit_id, item.request_type, item.requester_staff_id, item.requester_date, item.requester_end_date, item.requester_shift_code,
-        item.target_staff_id, item.target_date, item.target_shift_code, item.reason, item.status,
-        item.reviewed_by, item.review_note, item.created_at, item.reviewed_at
-      );
-      return item;
+      this.sqliteDb.exec('BEGIN IMMEDIATE');
+      try {
+        const item = {
+          swap_id: reqData.swap_id || this._nextSwapRequestId(),
+          ...baseItem
+        };
+        this.sqliteDb.prepare(`
+          INSERT INTO nurse_shift_swap_requests (
+            swap_id, unit_id, request_type, requester_staff_id, requester_date, requester_end_date, requester_shift_code,
+            target_staff_id, target_date, target_shift_code, reason, status, reviewed_by, review_note, created_at, reviewed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          item.swap_id, item.unit_id, item.request_type, item.requester_staff_id, item.requester_date, item.requester_end_date, item.requester_shift_code,
+          item.target_staff_id, item.target_date, item.target_shift_code, item.reason, item.status,
+          item.reviewed_by, item.review_note, item.created_at, item.reviewed_at
+        );
+        this.sqliteDb.exec('COMMIT');
+        return item;
+      } catch (err) {
+        this.sqliteDb.exec('ROLLBACK');
+        throw err;
+      }
     }
 
+    const item = {
+      swap_id: reqData.swap_id || this._nextSwapRequestId(),
+      ...baseItem
+    };
     this.mem.swaps.unshift(item);
     this._flushJson();
     return item;
@@ -2131,6 +2865,7 @@ class StorageEngine {
           : (data.username ? this.getUserAuthByUsername(data.username) : null));
 
     const authId = existing?.auth_id || data.auth_id || `AUTH-${staffId || Date.now().toString(36).toUpperCase()}`;
+    const sapId = String(data.sap_id ?? existing?.sap_id ?? '').trim();
     const username = String(data.username || existing?.username || staffId || authId).trim().toLowerCase();
     const displayName = String(data.display_name ?? existing?.display_name ?? username).trim();
     const passwordHash = data.password ? hashPin(data.password) : (data.password_hash ?? existing?.password_hash ?? '');
@@ -2140,18 +2875,25 @@ class StorageEngine {
       ? data.abac_unit_scope
       : (existing?.abac_unit_scope || []);
     const isActive = data.is_active !== undefined ? Boolean(data.is_active) : (existing ? Boolean(existing.is_active) : true);
-    const failedAttempts = data.failed_attempts !== undefined ? Number(data.failed_attempts) : (existing?.failed_attempts || 0);
-    const lockedUntil = data.locked_until !== undefined ? data.locked_until : (existing?.locked_until || null);
+    const isSecretReset = Boolean(data.password || data.pin);
+    const isReactivating = Boolean(existing && !existing.is_active && isActive);
+    const failedAttempts = data.failed_attempts !== undefined
+      ? Number(data.failed_attempts)
+      : ((isSecretReset || isReactivating) ? 0 : (existing?.failed_attempts || 0));
+    const lockedUntil = data.locked_until !== undefined
+      ? data.locked_until
+      : ((isSecretReset || isReactivating) ? null : (existing?.locked_until || null));
 
     if (this.sqliteDb) {
       this.sqliteDb.prepare(`
         INSERT INTO sys_users_auth (
-          auth_id, staff_id, username, display_name, password_hash, pin_hash, rbac_role,
+          auth_id, staff_id, sap_id, username, display_name, password_hash, pin_hash, rbac_role,
           abac_unit_scope_json, failed_attempts, locked_until, last_login_at,
           is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(auth_id) DO UPDATE SET
           staff_id = excluded.staff_id,
+          sap_id = excluded.sap_id,
           username = excluded.username,
           display_name = excluded.display_name,
           password_hash = excluded.password_hash,
@@ -2163,16 +2905,21 @@ class StorageEngine {
           is_active = excluded.is_active,
           updated_at = excluded.updated_at
       `).run(
-        authId, staffId, username, displayName, passwordHash, pinHash, rbacRole,
+        authId, staffId, sapId, username, displayName, passwordHash, pinHash, rbacRole,
         JSON.stringify(scopeArr), failedAttempts, lockedUntil,
         existing?.last_login_at || null, isActive ? 1 : 0, existing?.created_at || nowIso, nowIso
       );
+      if (!isActive) {
+        this.sqliteDb.prepare('UPDATE sys_sessions SET revoked_at = ? WHERE auth_id = ? AND revoked_at IS NULL')
+          .run(nowIso, authId);
+      }
       return this.getUserAuthById(authId);
     }
 
     const row = {
       auth_id: authId,
       staff_id: staffId,
+      sap_id: sapId,
       username,
       display_name: displayName,
       password_hash: passwordHash,
@@ -2189,6 +2936,11 @@ class StorageEngine {
     const idx = this.mem.usersAuth.findIndex(u => u.auth_id === authId);
     if (idx >= 0) this.mem.usersAuth[idx] = row;
     else this.mem.usersAuth.push(row);
+    if (!isActive) {
+      for (const s of (this.mem.sessions || [])) {
+        if (s.auth_id === authId && !s.revoked_at) s.revoked_at = nowIso;
+      }
+    }
     this._flushJson();
     return this._normalizeAuthRow(row);
   }
@@ -2197,6 +2949,7 @@ class StorageEngine {
     if (!r) return null;
     return {
       ...r,
+      sap_id: String(r.sap_id || '').trim(),
       abac_unit_scope: Array.isArray(r.abac_unit_scope) ? r.abac_unit_scope : JSON.parse(r.abac_unit_scope_json || '[]'),
       is_active: Boolean(r.is_active)
     };
@@ -2338,14 +3091,28 @@ class StorageEngine {
 
     const staffType = role === 'PN' ? 'PN' : (role === 'RN' || role === 'NURSE' ? 'RN' : (existingStaff?.staff_type || 'RN'));
     const rawName = String(authRec.display_name || authRec.username || '').trim();
-    const knownPrefixes = ['พว.', 'ผช.', 'นางสาว', 'น.ส.', 'นาย', 'นาง', 'ดร.'];
+    const knownPrefixes = [
+      'ว่าที่ ร.ต.', 'ผศ.ดร.', 'รศ.ดร.', 'ศ.ดร.', 'นางสาว', 'น.ส.',
+      'พว.', 'ผช.', 'ด.ร.', 'ดร.', 'นพ.', 'พญ.', 'ทพญ.', 'ทพ.',
+      'ภญ.', 'ภก.', 'ผศ.', 'รศ.', 'ศ.', 'นาย', 'นาง', 'คุณ',
+      'Mr.', 'Mrs.', 'Ms.', 'Dr.'
+    ];
     let prefix = existingStaff?.prefix || (staffType === 'PN' ? 'ผช.' : 'พว.');
     let nameBody = rawName;
+    let matchedPrefix = false;
     for (const p of knownPrefixes) {
       if (rawName.startsWith(p)) {
         prefix = p;
         nameBody = rawName.slice(p.length).trim();
+        matchedPrefix = true;
         break;
+      }
+    }
+    if (!matchedPrefix) {
+      const abbrMatch = rawName.match(/^((?:[ก-ฮA-Za-z]{1,6}\.)+)(?:\s*(.+))$/);
+      if (abbrMatch && abbrMatch[2]) {
+        prefix = abbrMatch[1].trim();
+        nameBody = abbrMatch[2].trim();
       }
     }
     const nameParts = nameBody.split(/\s+/).filter(Boolean);
@@ -2355,6 +3122,7 @@ class StorageEngine {
     const savedStaff = this.upsertStaff({
       staff_id: existingStaff?.staff_id || undefined,
       employee_code: existingStaff?.employee_code || String(authRec.username || '').toUpperCase(),
+      sap_id: authRec.sap_id || existingStaff?.sap_id || '',
       prefix,
       first_name: firstName,
       last_name: lastName,
@@ -2590,6 +3358,303 @@ class StorageEngine {
       if (endDate && a.work_date > endDate) return false;
       return true;
     }).sort((a, b) => b.work_date.localeCompare(a.work_date));
+  }
+
+  // ==================== BIOMETRIC PUNCHES & ATTENDANCE VERIFICATIONS ====================
+  bulkInsertBiometricPunches(punches = [], sourceFile = '') {
+    const nowIso = new Date().toISOString();
+    const safeFile = String(sourceFile || '').trim();
+    const sapSet = new Set();
+    let insertedCount = 0;
+    let duplicateSkippedCount = 0;
+    let minPunchAt = null;
+    let maxPunchAt = null;
+
+    const normalized = [];
+    for (const p of punches) {
+      if (!p) continue;
+      const sapId = String(p.sap_id || '').trim();
+      const punchAt = String(p.punch_at || '').trim();
+      const punchDate = String(p.punch_date || punchAt.slice(0, 10)).trim();
+      if (!sapId || !/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/.test(punchAt)) continue;
+      const dirRaw = String(p.direction || 'IN').trim().toUpperCase();
+      const direction = dirRaw === 'OUT' ? 'OUT' : 'IN';
+      sapSet.add(sapId);
+      if (!minPunchAt || punchAt < minPunchAt) minPunchAt = punchAt;
+      if (!maxPunchAt || punchAt > maxPunchAt) maxPunchAt = punchAt;
+      normalized.push({
+        sap_id: sapId,
+        punch_at: punchAt,
+        punch_date: punchDate,
+        direction,
+        raw_name: String(p.raw_name || '').trim(),
+        raw_dep: String(p.raw_dep || '').trim()
+      });
+    }
+
+    if (this.sqliteDb) {
+      const stmt = this.sqliteDb.prepare(`
+        INSERT OR IGNORE INTO nurse_biometric_punches (
+          sap_id, punch_at, punch_date, direction, raw_name, raw_dep, source_file, imported_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.sqliteDb.exec('BEGIN');
+      try {
+        for (const r of normalized) {
+          const info = stmt.run(r.sap_id, r.punch_at, r.punch_date, r.direction, r.raw_name, r.raw_dep, safeFile, nowIso);
+          if (info && info.changes > 0) insertedCount++;
+          else duplicateSkippedCount++;
+        }
+        this.sqliteDb.exec('COMMIT');
+      } catch (err) {
+        try { this.sqliteDb.exec('ROLLBACK'); } catch (e) { /* ignore */ }
+        throw err;
+      }
+      return {
+        totalReceived: normalized.length,
+        insertedCount,
+        duplicateSkippedCount,
+        uniqueSapCount: sapSet.size,
+        minPunchAt,
+        maxPunchAt
+      };
+    }
+
+    const existingKeys = new Set(
+      (this.mem.biometricPunches || []).map(x => `${x.sap_id}|${x.punch_at}|${x.direction}`)
+    );
+    let seq = (this.mem.biometricPunches || []).length + 1;
+    for (const r of normalized) {
+      const k = `${r.sap_id}|${r.punch_at}|${r.direction}`;
+      if (existingKeys.has(k)) {
+        duplicateSkippedCount++;
+        continue;
+      }
+      existingKeys.add(k);
+      this.mem.biometricPunches.push({
+        punch_id: seq++,
+        ...r,
+        source_file: safeFile,
+        imported_at: nowIso
+      });
+      insertedCount++;
+    }
+    if (insertedCount > 0) this._flushJson();
+    return {
+      totalReceived: normalized.length,
+      insertedCount,
+      duplicateSkippedCount,
+      uniqueSapCount: sapSet.size,
+      minPunchAt,
+      maxPunchAt
+    };
+  }
+
+  getBiometricPunches({ startDate = null, endDate = null, sapIds = null } = {}) {
+    const sapFilter = Array.isArray(sapIds) && sapIds.length > 0
+      ? new Set(sapIds.map(s => String(s || '').trim()).filter(Boolean))
+      : null;
+
+    if (this.sqliteDb) {
+      let sql = 'SELECT * FROM nurse_biometric_punches WHERE 1=1';
+      const params = [];
+      if (startDate) { sql += ' AND punch_date >= ?'; params.push(startDate); }
+      if (endDate) { sql += ' AND punch_date <= ?'; params.push(endDate); }
+      if (sapFilter && sapFilter.size > 0 && sapFilter.size <= 400) {
+        const arr = [...sapFilter];
+        sql += ` AND sap_id IN (${arr.map(() => '?').join(',')})`;
+        params.push(...arr);
+      }
+      sql += ' ORDER BY punch_at ASC, punch_id ASC';
+      const rows = this.sqliteDb.prepare(sql).all(...params);
+      if (sapFilter && sapFilter.size > 400) {
+        return rows.filter(r => sapFilter.has(r.sap_id));
+      }
+      return rows;
+    }
+
+    return (this.mem.biometricPunches || []).filter(p => {
+      if (startDate && p.punch_date < startDate) return false;
+      if (endDate && p.punch_date > endDate) return false;
+      if (sapFilter && !sapFilter.has(p.sap_id)) return false;
+      return true;
+    }).sort((a, b) => a.punch_at.localeCompare(b.punch_at));
+  }
+
+  getBiometricImportSummary({ startDate = null, endDate = null } = {}) {
+    if (this.sqliteDb) {
+      let sql = `
+        SELECT
+          COUNT(*) AS total_punches,
+          COUNT(DISTINCT sap_id) AS unique_saps,
+          MIN(punch_at) AS min_punch_at,
+          MAX(punch_at) AS max_punch_at,
+          MAX(imported_at) AS last_imported_at
+        FROM nurse_biometric_punches WHERE 1=1
+      `;
+      const params = [];
+      if (startDate) { sql += ' AND punch_date >= ?'; params.push(startDate); }
+      if (endDate) { sql += ' AND punch_date <= ?'; params.push(endDate); }
+      const agg = this.sqliteDb.prepare(sql).get(...params) || {};
+
+      let fileSql = `
+        SELECT source_file, COUNT(*) AS punch_count, MIN(punch_date) AS min_date, MAX(punch_date) AS max_date, MAX(imported_at) AS imported_at
+        FROM nurse_biometric_punches WHERE 1=1
+      `;
+      if (startDate) fileSql += ' AND punch_date >= ?';
+      if (endDate) fileSql += ' AND punch_date <= ?';
+      fileSql += ' GROUP BY source_file ORDER BY imported_at DESC';
+      const files = this.sqliteDb.prepare(fileSql).all(...params);
+
+      return {
+        total_punches: Number(agg.total_punches || 0),
+        unique_saps: Number(agg.unique_saps || 0),
+        min_punch_at: agg.min_punch_at || null,
+        max_punch_at: agg.max_punch_at || null,
+        last_imported_at: agg.last_imported_at || null,
+        files
+      };
+    }
+
+    const list = this.getBiometricPunches({ startDate, endDate });
+    const sapSet = new Set();
+    const byFile = new Map();
+    let minPunchAt = null;
+    let maxPunchAt = null;
+    let lastImportedAt = null;
+    for (const p of list) {
+      sapSet.add(p.sap_id);
+      if (!minPunchAt || p.punch_at < minPunchAt) minPunchAt = p.punch_at;
+      if (!maxPunchAt || p.punch_at > maxPunchAt) maxPunchAt = p.punch_at;
+      if (!lastImportedAt || (p.imported_at && p.imported_at > lastImportedAt)) lastImportedAt = p.imported_at;
+      const fk = p.source_file || '';
+      if (!byFile.has(fk)) {
+        byFile.set(fk, { source_file: fk, punch_count: 0, min_date: p.punch_date, max_date: p.punch_date, imported_at: p.imported_at || '' });
+      }
+      const f = byFile.get(fk);
+      f.punch_count++;
+      if (p.punch_date < f.min_date) f.min_date = p.punch_date;
+      if (p.punch_date > f.max_date) f.max_date = p.punch_date;
+      if (p.imported_at && p.imported_at > f.imported_at) f.imported_at = p.imported_at;
+    }
+    return {
+      total_punches: list.length,
+      unique_saps: sapSet.size,
+      min_punch_at: minPunchAt,
+      max_punch_at: maxPunchAt,
+      last_imported_at: lastImportedAt,
+      files: [...byFile.values()].sort((a, b) => String(b.imported_at).localeCompare(String(a.imported_at)))
+    };
+  }
+
+  clearBiometricPunches({ startDate = null, endDate = null, sourceFile = null } = {}) {
+    if (this.sqliteDb) {
+      let sql = 'DELETE FROM nurse_biometric_punches WHERE 1=1';
+      const params = [];
+      if (startDate) { sql += ' AND punch_date >= ?'; params.push(startDate); }
+      if (endDate) { sql += ' AND punch_date <= ?'; params.push(endDate); }
+      if (sourceFile) { sql += ' AND source_file = ?'; params.push(sourceFile); }
+      const info = this.sqliteDb.prepare(sql).run(...params);
+      return Number(info?.changes || 0);
+    }
+    const before = (this.mem.biometricPunches || []).length;
+    this.mem.biometricPunches = (this.mem.biometricPunches || []).filter(p => {
+      const matchStart = !startDate || p.punch_date >= startDate;
+      const matchEnd = !endDate || p.punch_date <= endDate;
+      const matchFile = !sourceFile || p.source_file === sourceFile;
+      return !(matchStart && matchEnd && matchFile);
+    });
+    const removed = before - this.mem.biometricPunches.length;
+    if (removed > 0) this._flushJson();
+    return removed;
+  }
+
+  upsertAttendanceVerification(payload = {}) {
+    const nowIso = new Date().toISOString();
+    const unitId = String(payload.unit_id || '').trim();
+    const staffId = String(payload.staff_id || '').trim();
+    const workDate = String(payload.work_date || '').slice(0, 10);
+    const shiftCode = String(payload.shift_code || 'D').trim().toUpperCase();
+    const decision = String(payload.decision || 'APPROVE_FULL').trim().toUpperCase();
+
+    if (decision === 'RESET_PENDING' || decision === 'PENDING') {
+      if (this.sqliteDb) {
+        this.sqliteDb.prepare('DELETE FROM nurse_attendance_verifications WHERE staff_id = ? AND work_date = ? AND shift_code = ?')
+          .run(staffId, workDate, shiftCode);
+      } else {
+        this.mem.attendanceVerifications = (this.mem.attendanceVerifications || [])
+          .filter(v => !(v.staff_id === staffId && v.work_date === workDate && v.shift_code === shiftCode));
+        this._flushJson();
+      }
+      return null;
+    }
+
+    const manualCheckIn = String(payload.manual_check_in || '').trim();
+    const manualCheckOut = String(payload.manual_check_out || '').trim();
+    const reason = String(payload.reason || '').trim();
+    const verifiedBy = String(payload.verified_by || '').trim();
+    const verifiedRole = String(payload.verified_role || '').trim();
+
+    if (this.sqliteDb) {
+      this.sqliteDb.prepare(`
+        INSERT INTO nurse_attendance_verifications (
+          unit_id, staff_id, work_date, shift_code, decision,
+          manual_check_in, manual_check_out, reason, verified_by, verified_role, verified_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(staff_id, work_date, shift_code) DO UPDATE SET
+          unit_id = excluded.unit_id,
+          decision = excluded.decision,
+          manual_check_in = excluded.manual_check_in,
+          manual_check_out = excluded.manual_check_out,
+          reason = excluded.reason,
+          verified_by = excluded.verified_by,
+          verified_role = excluded.verified_role,
+          verified_at = excluded.verified_at
+      `).run(unitId, staffId, workDate, shiftCode, decision, manualCheckIn, manualCheckOut, reason, verifiedBy, verifiedRole, nowIso);
+      return this.sqliteDb.prepare('SELECT * FROM nurse_attendance_verifications WHERE staff_id = ? AND work_date = ? AND shift_code = ?')
+        .get(staffId, workDate, shiftCode);
+    }
+
+    const list = this.mem.attendanceVerifications || [];
+    const idx = list.findIndex(v => v.staff_id === staffId && v.work_date === workDate && v.shift_code === shiftCode);
+    const row = {
+      verify_id: idx >= 0 ? list[idx].verify_id : (Date.now() + Math.floor(Math.random() * 1000)),
+      unit_id: unitId,
+      staff_id: staffId,
+      work_date: workDate,
+      shift_code: shiftCode,
+      decision,
+      manual_check_in: manualCheckIn,
+      manual_check_out: manualCheckOut,
+      reason,
+      verified_by: verifiedBy,
+      verified_role: verifiedRole,
+      verified_at: nowIso
+    };
+    if (idx >= 0) list[idx] = row;
+    else list.push(row);
+    this._flushJson();
+    return row;
+  }
+
+  getAttendanceVerifications({ unitId = null, staffId = null, startDate = null, endDate = null } = {}) {
+    if (this.sqliteDb) {
+      let sql = 'SELECT * FROM nurse_attendance_verifications WHERE 1=1';
+      const params = [];
+      if (unitId) { sql += ' AND unit_id = ?'; params.push(unitId); }
+      if (staffId) { sql += ' AND staff_id = ?'; params.push(staffId); }
+      if (startDate) { sql += ' AND work_date >= ?'; params.push(startDate); }
+      if (endDate) { sql += ' AND work_date <= ?'; params.push(endDate); }
+      sql += ' ORDER BY work_date ASC, verify_id ASC';
+      return this.sqliteDb.prepare(sql).all(...params);
+    }
+    return (this.mem.attendanceVerifications || []).filter(v => {
+      if (unitId && v.unit_id !== unitId) return false;
+      if (staffId && v.staff_id !== staffId) return false;
+      if (startDate && v.work_date < startDate) return false;
+      if (endDate && v.work_date > endDate) return false;
+      return true;
+    }).sort((a, b) => a.work_date.localeCompare(b.work_date));
   }
 
   // ==================== SBAR HANDOVER (nurse_shift_handover_sbar) ====================

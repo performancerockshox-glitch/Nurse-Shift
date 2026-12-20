@@ -6,7 +6,8 @@ const SHIFT_DEFINITIONS = [
   {
     shift_code: 'D',
     shift_name_th: 'เวรกลางวัน (Day 07:00 - 19:00)',
-    short_label: 'D',
+    short_label: 'เวร D',
+    sub_label: '07:00-19:00',
     shift_category: 'WORK',
     start_time: '07:00',
     end_time: '19:00',
@@ -16,12 +17,18 @@ const SHIFT_DEFINITIONS = [
     pn_allowance_rate: 250,
     rn_ot_rate: 1500,
     pn_ot_rate: 900,
-    badge_color: '#0284c7'
+    rn_meal_rate: 0,
+    pn_meal_rate: 0,
+    badge_color: '#0284c7',
+    sort_order: 1,
+    is_active: true,
+    is_system_locked: true
   },
   {
     shift_code: 'N',
     shift_name_th: 'เวรกลางคืน (Night 19:00 - 07:00)',
-    short_label: 'N',
+    short_label: 'เวร N',
+    sub_label: '19:00-07:00',
     shift_category: 'WORK',
     start_time: '19:00',
     end_time: '07:00',
@@ -31,12 +38,18 @@ const SHIFT_DEFINITIONS = [
     pn_allowance_rate: 450,
     rn_ot_rate: 1800,
     pn_ot_rate: 1100,
-    badge_color: '#4338ca'
+    rn_meal_rate: 0,
+    pn_meal_rate: 0,
+    badge_color: '#4338ca',
+    sort_order: 2,
+    is_active: true,
+    is_system_locked: true
   },
   {
     shift_code: 'OFF',
     shift_name_th: 'วันหยุดพักเวร (Day Off)',
     short_label: 'OFF',
+    sub_label: 'หยุดเวร',
     shift_category: 'OFF',
     start_time: null,
     end_time: null,
@@ -46,12 +59,16 @@ const SHIFT_DEFINITIONS = [
     pn_allowance_rate: 0,
     rn_ot_rate: 0,
     pn_ot_rate: 0,
-    badge_color: '#64748b'
+    badge_color: '#64748b',
+    sort_order: 3,
+    is_active: true,
+    is_system_locked: true
   },
   {
-    shift_code: 'VAC',
+    shift_code: 'V',
     shift_name_th: 'ลาพักร้อน (Vacation)',
-    short_label: 'VAC',
+    short_label: 'V',
+    sub_label: 'พักร้อน',
     shift_category: 'LEAVE',
     start_time: null,
     end_time: null,
@@ -61,12 +78,16 @@ const SHIFT_DEFINITIONS = [
     pn_allowance_rate: 0,
     rn_ot_rate: 0,
     pn_ot_rate: 0,
-    badge_color: '#0d9488'
+    badge_color: '#0d9488',
+    sort_order: 4,
+    is_active: true,
+    is_system_locked: false
   },
   {
     shift_code: 'SICK',
     shift_name_th: 'ลาป่วย (Sick Leave)',
     short_label: 'SICK',
+    sub_label: 'ลาป่วย',
     shift_category: 'LEAVE',
     start_time: null,
     end_time: null,
@@ -76,12 +97,16 @@ const SHIFT_DEFINITIONS = [
     pn_allowance_rate: 0,
     rn_ot_rate: 0,
     pn_ot_rate: 0,
-    badge_color: '#e11d48'
+    badge_color: '#e11d48',
+    sort_order: 5,
+    is_active: true,
+    is_system_locked: false
   },
   {
     shift_code: 'TRN',
     shift_name_th: 'อบรมวิชาการ/ประชุม (Training)',
     short_label: 'TRN',
+    sub_label: 'อบรม',
     shift_category: 'LEAVE',
     start_time: null,
     end_time: null,
@@ -91,7 +116,10 @@ const SHIFT_DEFINITIONS = [
     pn_allowance_rate: 0,
     rn_ot_rate: 0,
     pn_ot_rate: 0,
-    badge_color: '#d97706'
+    badge_color: '#d97706',
+    sort_order: 6,
+    is_active: true,
+    is_system_locked: false
   }
 ];
 

@@ -42,10 +42,15 @@
   font-family: var(--sdt-font);
 }
 
-/* Inline toolbar fit (e.g. #input-daily-date inside .field-inline) */
+/* Inline toolbar fit (e.g. #input-daily-date inside .field-inline & month inputs in .wf-field-inline) */
 .field-inline .shadcn-dt-wrapper {
   width: auto;
   min-width: 196px;
+}
+
+.wf-field-inline .shadcn-dt-wrapper {
+  width: auto;
+  min-width: 158px;
 }
 
 .shadcn-dt-trigger {
@@ -155,6 +160,13 @@
   display: block;
 }
 
+.shadcn-dt-popover.is-portal {
+  position: fixed;
+  z-index: 999999;
+  right: auto;
+  bottom: auto;
+}
+
 @keyframes shadcnDtFadeIn {
   from {
     opacity: 0;
@@ -239,13 +251,18 @@
 
 .shadcn-dt-weekday {
   font-size: 12px;
-  font-weight: 500;
-  color: var(--sdt-muted-foreground);
+  font-weight: 600;
+  color: #000000;
   height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
   user-select: none;
+}
+
+.shadcn-dt-weekday:first-child,
+.shadcn-dt-weekday:last-child {
+  color: #dc2626;
 }
 
 .shadcn-dt-grid {
@@ -492,6 +509,81 @@
 
 .shadcn-dt-native-hidden {
   display: none !important;
+}
+
+/* ==================== MONTH PICKER GRID (input[type="month"]) ==================== */
+.shadcn-dt-month-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shadcn-dt-year-nav {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--sdt-border);
+  border-radius: 6px;
+  background: var(--sdt-bg);
+  color: var(--sdt-foreground);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.shadcn-dt-year-nav:hover {
+  background: var(--sdt-secondary);
+  border-color: #94a3b8;
+}
+
+.shadcn-dt-month-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.shadcn-dt-month-btn {
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sdt-foreground);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.shadcn-dt-month-btn:hover:not(:disabled) {
+  background: var(--sdt-secondary);
+}
+
+.shadcn-dt-month-btn.is-today:not(.is-selected) {
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.shadcn-dt-month-btn.is-selected {
+  background: #16a34a;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.shadcn-dt-month-btn.is-selected:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.shadcn-dt-month-btn.is-disabled,
+.shadcn-dt-month-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 @media (max-width: 480px) {

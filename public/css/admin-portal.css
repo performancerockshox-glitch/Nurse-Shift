@@ -206,7 +206,7 @@ body {
 .login-footer-links {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1.5px solid #3385ff;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -229,95 +229,7 @@ body {
   color: #cbd5e1;
 }
 
-/* ==================== FLOATING BUTTONS ==================== */
-.ap-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  padding: 10px 15px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.14s ease;
-}
-
-.ap-btn-sm {
-  padding: 7px 12px;
-  font-size: 13px;
-  border-radius: 10px;
-}
-
-.ap-btn-lg {
-  padding: 12px 18px;
-  font-size: 15px;
-  border-radius: 14px;
-  width: 100%;
-}
-
-.ap-btn-green {
-  background: var(--success);
-  border-color: var(--success-dark);
-  color: #ffffff;
-  transform: translateY(-1px);
-  box-shadow:
-    0 6px 16px -2px rgba(22, 163, 74, 0.34),
-    0 3px 8px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
-.ap-btn-green:hover:not(:disabled) {
-  background: var(--success-dark);
-  transform: translateY(-2px);
-  box-shadow:
-    0 10px 22px -2px rgba(22, 163, 74, 0.42),
-    0 5px 12px rgba(15, 23, 42, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.ap-btn-red {
-  background: var(--danger);
-  border-color: var(--danger-dark);
-  color: #ffffff;
-  transform: translateY(-1px);
-  box-shadow:
-    0 6px 16px -2px rgba(220, 38, 38, 0.34),
-    0 3px 8px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.32);
-}
-
-.ap-btn-red:hover:not(:disabled) {
-  background: var(--danger-dark);
-  transform: translateY(-2px);
-  box-shadow:
-    0 10px 22px -2px rgba(220, 38, 38, 0.42),
-    0 5px 12px rgba(15, 23, 42, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.42);
-}
-
-.ap-btn-ghost {
-  background: #ffffff;
-  border-color: #dbe3ef;
-  color: #334155;
-  padding: 7px 11px;
-  font-size: 13px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
-}
-
-.ap-btn:active:not(:disabled) {
-  transform: translateY(0);
-}
-
-.ap-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
+/* ==================== FLOATING BUTTONS (SSOT: /css/buttons.css) ==================== */
 
 /* ==================== WORKSPACE HEADER ==================== */
 .admin-app {
@@ -594,18 +506,6 @@ body {
   display: none;
 }
 
-.filter-pill {
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #475569;
-  border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
 .filter-pill.active {
   background: #16a34a;
   border-color: #15803d;
@@ -695,7 +595,7 @@ body {
 }
 
 .role-tag.rn {
-  color: #1d4ed8;
+  color: #3730a3;
 }
 
 .role-tag.pn {
@@ -737,6 +637,9 @@ body {
 }
 
 .shift-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12.5px;
   font-weight: 700;
   padding: 3px 10px;
@@ -744,16 +647,21 @@ body {
 }
 
 .shift-chip.D {
-  background: #dbeafe;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
   color: #1e40af;
 }
 
 .shift-chip.N {
-  background: #e0e7ff;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
   color: #3730a3;
 }
 
 .shift-chip.OFF,
+.shift-chip.V,
 .shift-chip.VAC,
 .shift-chip.SICK,
 .shift-chip.TRN {
@@ -1010,16 +918,6 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.preset-chip {
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  border-radius: 999px;
-  padding: 5px 11px;
-  font-size: 12.5px;
-  cursor: pointer;
-  color: #334155;
 }
 
 .preset-chip:hover {

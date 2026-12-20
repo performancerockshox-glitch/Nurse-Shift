@@ -1,0 +1,520 @@
+/**
+ * Single Source of Truth (SSOT) — Shared Buttons, Pills & Chips
+ * ใช้ร่วมกันทุกหน้า: Desktop (/), Unified Mobile Login (/mobile), Nurse Portal (/nurse) และ Mobile Admin (/admin)
+ */
+
+/* ==================== BASE BUTTONS ==================== */
+.btn,
+.np-btn,
+.ap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+}
+
+.btn {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  gap: 5px;
+}
+
+.np-btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+
+.ap-btn {
+  padding: 10px 15px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.btn:disabled,
+.np-btn:disabled,
+.ap-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* ==================== SIZES ==================== */
+.btn-xs {
+  height: auto;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+
+.btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ap-btn-sm {
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.btn-lg,
+.np-btn-lg {
+  min-height: 48px;
+  font-size: 15px;
+  border-radius: 14px;
+}
+
+.ap-btn-lg {
+  padding: 12px 18px;
+  font-size: 15px;
+  border-radius: 14px;
+  width: 100%;
+}
+
+/* ==================== COLOR & FLOATING VARIANTS ==================== */
+.btn-primary {
+  background: var(--primary, #0284c7);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-dark, #0369a1);
+}
+
+.btn-success {
+  background: var(--success, #16a34a);
+  color: #ffffff;
+}
+
+.btn-success:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.btn-danger {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.btn-outline,
+.np-btn-ghost,
+.ap-btn-ghost {
+  background: #ffffff;
+  border-color: var(--border, #dbe3ef);
+  color: #334155;
+}
+
+.btn-outline {
+  color: #1e293b;
+}
+
+.ap-btn-ghost {
+  padding: 7px 11px;
+  font-size: 13px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+.btn-outline:hover:not(:disabled),
+.np-btn-ghost:hover:not(:disabled),
+.ap-btn-ghost:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.btn-danger-outline {
+  background: #ffffff;
+  border-color: #fca5a5;
+  color: var(--danger, #dc2626);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.btn-soft,
+.np-btn-soft {
+  background: #f1f5f9;
+  color: #334155;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.btn-soft:hover:not(:disabled),
+.np-btn-soft:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+
+/* Floating Green */
+.btn-float-green,
+.np-btn-primary,
+.ap-btn-green {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -2px rgba(22, 163, 74, 0.34),
+    0 3px 8px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.np-btn-primary {
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  color: #ffffff;
+  transform: translateY(-1.5px);
+  box-shadow:
+    0 8px 20px -2px rgba(22, 163, 74, 0.36),
+    0 4px 10px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.ap-btn-green {
+  background: var(--success, #16a34a);
+  border-color: var(--success-dark, #15803d);
+  color: #ffffff;
+}
+
+.btn-float-green:hover:not(:disabled),
+.np-btn-primary:hover:not(:disabled),
+.ap-btn-green:hover:not(:disabled) {
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 10px 22px -2px rgba(22, 163, 74, 0.42),
+    0 5px 12px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.np-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.ap-btn-green:hover:not(:disabled) {
+  background: var(--success-dark, #15803d);
+}
+
+.btn-float-green:active:not(:disabled),
+.np-btn-primary:active:not(:disabled),
+.ap-btn-green:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow:
+    0 3px 8px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+/* Floating Red */
+.btn-float-red,
+.np-btn-danger-soft,
+.ap-btn-red {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -2px rgba(220, 38, 38, 0.34),
+    0 3px 8px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.np-btn-danger-soft {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+  border-color: #b91c1c;
+  color: #ffffff;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 12.5px;
+}
+
+.ap-btn-red {
+  background: var(--danger, #dc2626);
+  border-color: var(--danger-dark, #b91c1c);
+  color: #ffffff;
+}
+
+.btn-float-red:hover:not(:disabled),
+.np-btn-danger-soft:hover:not(:disabled),
+.ap-btn-red:hover:not(:disabled) {
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 10px 22px -2px rgba(220, 38, 38, 0.42),
+    0 5px 12px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.np-btn-danger-soft:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.ap-btn-red:hover:not(:disabled) {
+  background: var(--danger-dark, #b91c1c);
+}
+
+.btn-float-red:active:not(:disabled),
+.np-btn-danger-soft:active:not(:disabled),
+.ap-btn-red:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow:
+    0 3px 8px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Floating Blue & Indigo */
+.btn-float-blue {
+  background: #005ce6;
+  border-color: #004ec4;
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -2px rgba(0, 92, 230, 0.34),
+    0 3px 8px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.btn-float-blue:hover:not(:disabled) {
+  background: #0050cc;
+  border-color: #0042ad;
+  color: #ffffff;
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 10px 22px -2px rgba(0, 92, 230, 0.42),
+    0 5px 12px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.btn-float-blue:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow:
+    0 3px 8px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.btn-float-indigo {
+  background: #3333ff;
+  border-color: #2626e6;
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -2px rgba(51, 51, 255, 0.34),
+    0 3px 8px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.btn-float-indigo:hover:not(:disabled) {
+  background: #2424e8;
+  border-color: #1c1cd1;
+  color: #ffffff;
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 10px 22px -2px rgba(51, 51, 255, 0.42),
+    0 5px 12px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.btn-float-indigo:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow:
+    0 3px 8px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+/* ==================== UNIFIED COMPACT RED ACTION / LOGOUT BUTTON ==================== */
+.btn.q-step-minus,
+.btn-logout,
+.np-btn-logout,
+.ap-btn-logout,
+#btn-auth-logout,
+#btn-switch-nurse,
+#btn-admin-logout {
+  height: auto;
+  min-height: auto;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: #dc2626;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
+  transform: translateY(-0.5px);
+  box-shadow:
+    0 4px 10px -1px rgba(220, 38, 38, 0.34),
+    0 2px 4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.btn.q-step-minus:hover:not(:disabled),
+.btn-logout:hover:not(:disabled),
+.np-btn-logout:hover:not(:disabled),
+.ap-btn-logout:hover:not(:disabled),
+#btn-auth-logout:hover:not(:disabled),
+#btn-switch-nurse:hover:not(:disabled),
+#btn-admin-logout:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 14px -1px rgba(220, 38, 38, 0.42),
+    0 3px 6px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.btn.q-step-minus:active:not(:disabled),
+.btn-logout:active:not(:disabled),
+.np-btn-logout:active:not(:disabled),
+.ap-btn-logout:active:not(:disabled),
+#btn-auth-logout:active:not(:disabled),
+#btn-switch-nurse:active:not(:disabled),
+#btn-admin-logout:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* ==================== UNIFIED FILTER PILLS & CHIPS (6px RADIUS) ==================== */
+.filter-pill,
+.reason-chip,
+.preset-chip {
+  border: 1px solid var(--border, #cbd5e1);
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.reason-chip,
+.preset-chip {
+  color: #334155;
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.reason-chip:hover,
+.preset-chip:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: var(--primary, #2563eb);
+}
+
+.filter-pill.active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #2563eb;
+}
+
+/* ==================== UNIFIED STEPPER BUTTONS (- / +) ==================== */
+.q-step-btn,
+.footer-step-btn {
+  width: 16px;
+  height: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 700;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-1px);
+  box-shadow:
+    0 4px 10px -1px rgba(15, 23, 42, 0.15),
+    0 2px 4px rgba(15, 23, 42, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition:
+    transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.footer-step-btn {
+  width: 15px;
+  height: 15px;
+  font-size: 10px;
+}
+
+.q-step-btn:hover,
+.footer-step-btn:hover {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  color: #0369a1;
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 14px -1px rgba(15, 23, 42, 0.22),
+    0 3px 6px rgba(15, 23, 42, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.q-step-btn:active,
+.footer-step-btn:active {
+  transform: translateY(0);
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.q-step-btn.q-step-minus,
+.footer-step-btn.q-step-minus {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+  box-shadow:
+    0 4px 10px -1px rgba(220, 38, 38, 0.34),
+    0 2px 4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.q-step-btn.q-step-minus:hover,
+.footer-step-btn.q-step-minus:hover {
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 14px -1px rgba(220, 38, 38, 0.42),
+    0 3px 6px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.q-step-btn.q-step-plus,
+.footer-step-btn.q-step-plus {
+  background: var(--success, #16a34a);
+  border-color: #15803d;
+  color: #ffffff;
+  box-shadow:
+    0 4px 10px -1px rgba(22, 163, 74, 0.34),
+    0 2px 4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.q-step-btn.q-step-plus:hover,
+.footer-step-btn.q-step-plus:hover {
+  background: #15803d;
+  border-color: #166534;
+  color: #ffffff;
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 14px -1px rgba(22, 163, 74, 0.42),
+    0 3px 6px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}

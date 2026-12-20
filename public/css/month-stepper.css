@@ -1,0 +1,99 @@
+/**
+ * Single Source of Truth (SSOT) — Shared .month-stepper Component (Shadcn UI Style)
+ * ใช้ร่วมกันทั้ง Desktop (/), Nurse Portal (/nurse) และ Mobile Admin (/admin)
+ */
+
+.month-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 0 3px;
+  background-color: var(--sdt-bg, #ffffff);
+  color: var(--sdt-foreground, #09090b);
+  border: 1px solid var(--sdt-input-border, #cbd5e1);
+  border-radius: var(--sdt-radius-sm, 7px);
+  box-shadow: var(--sdt-shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  transition: background-color 0.15s ease-in-out, border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+  box-sizing: border-box;
+}
+
+.month-stepper:hover {
+  border-color: #94a3b8;
+}
+
+.month-stepper:focus-within {
+  border-color: var(--sdt-primary, #18181b);
+  box-shadow: 0 0 0 3px var(--sdt-ring, rgba(24, 24, 27, 0.15));
+}
+
+.month-stepper .month-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sdt-muted-foreground, #71717a);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.month-stepper .month-step-btn:hover {
+  background-color: var(--sdt-secondary, #f4f4f5);
+  color: var(--sdt-foreground, #09090b);
+}
+
+.month-stepper .month-step-btn:active {
+  transform: scale(0.95);
+}
+
+.month-stepper .shadcn-dt-wrapper {
+  width: auto;
+  min-width: 152px;
+}
+
+.month-stepper .shadcn-dt-trigger {
+  min-height: 30px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  box-shadow: none;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.month-stepper .shadcn-dt-trigger:hover {
+  background-color: var(--sdt-secondary, #f4f4f5);
+  border-color: transparent;
+}
+
+.month-stepper .shadcn-dt-trigger:focus,
+.month-stepper .shadcn-dt-trigger.is-active {
+  border-color: transparent;
+  box-shadow: none;
+  background-color: var(--sdt-secondary, #f4f4f5);
+}
+
+.month-stepper input[type="month"] {
+  border: none;
+  background: transparent;
+  height: 30px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--sdt-foreground, #09090b);
+  outline: none;
+  cursor: pointer;
+}

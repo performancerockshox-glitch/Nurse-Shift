@@ -226,116 +226,7 @@ body {
   color: var(--primary);
 }
 
-/* ==================== BUTTONS ==================== */
-.np-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  font-size: 13.5px;
-  font-weight: 700;
-  cursor: pointer;
-  text-decoration: none;
-  transition: all 0.16s ease;
-}
-
-.np-btn-lg {
-  min-height: 48px;
-  font-size: 15px;
-  border-radius: 14px;
-}
-
-.np-btn-primary {
-  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
-  color: #ffffff;
-  transform: translateY(-1.5px);
-  box-shadow:
-    0 8px 20px -2px rgba(22, 163, 74, 0.36),
-    0 4px 10px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.14s ease;
-}
-
-.np-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  transform: translateY(-3px);
-  box-shadow:
-    0 12px 26px -2px rgba(22, 163, 74, 0.44),
-    0 6px 14px rgba(15, 23, 42, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.np-btn-primary:active:not(:disabled) {
-  transform: translateY(0);
-  box-shadow:
-    0 4px 10px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.np-btn-primary:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.np-btn-ghost {
-  background: #ffffff;
-  border-color: var(--border);
-  color: #334155;
-}
-
-.np-btn-ghost:hover {
-  background: #f8fafc;
-  border-color: #94a3b8;
-}
-
-.np-btn-soft {
-  background: #f1f5f9;
-  color: #334155;
-  min-height: 36px;
-  padding: 0 12px;
-  font-size: 12.5px;
-}
-
-.np-btn-soft:hover {
-  background: #e2e8f0;
-}
-
-.np-btn-danger-soft {
-  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-  border-color: #b91c1c;
-  color: #ffffff;
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: 12.5px;
-  transform: translateY(-1px);
-  box-shadow:
-    0 6px 16px -2px rgba(220, 38, 38, 0.34),
-    0 3px 8px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.32);
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.14s ease;
-}
-
-.np-btn-danger-soft:hover {
-  filter: brightness(1.06);
-  transform: translateY(-2.5px);
-  box-shadow:
-    0 10px 22px -2px rgba(220, 38, 38, 0.42),
-    0 5px 12px rgba(15, 23, 42, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.42);
-}
-
-.np-btn-danger-soft:active {
-  transform: translateY(0);
-  box-shadow:
-    0 3px 8px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
-}
+/* ==================== BUTTONS (SSOT: /css/buttons.css) ==================== */
 
 /* ==================== PORTAL HEADER ==================== */
 .portal-app {
@@ -406,22 +297,20 @@ body {
 }
 
 .role-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
 }
 
 .role-badge.rn {
-  background: #eff6ff;
   color: #1d4ed8;
-  border: 1px solid #bfdbfe;
 }
 
 .role-badge.pn {
-  background: #ecfdf5;
   color: #047857;
-  border: 1px solid #a7f3d0;
 }
 
 .ladder-badge {
@@ -537,6 +426,17 @@ body {
   color: var(--primary);
   font-weight: 700;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.np-money-3d-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.16));
+}
+
+.np-money-3d-icon.inline {
+  vertical-align: -0.22em;
+  margin-right: 5px;
 }
 
 .seg-badge {
@@ -759,6 +659,7 @@ body {
   font-size: 11px;
 }
 
+.cal-shift-badge.s-V,
 .cal-shift-badge.s-VAC {
   background: #ccfbf1;
   color: #0f766e;
@@ -786,6 +687,63 @@ body {
   box-shadow: none;
 }
 
+.cal-shift-badge.is-incharge-star {
+  position: relative;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  filter: drop-shadow(0 1.5px 2px rgba(15, 23, 42, 0.22));
+}
+
+.cal-shift-badge.is-incharge-star.s-D {
+  --star-fill: #0284c7;
+}
+
+.cal-shift-badge.is-incharge-star.s-N {
+  --star-fill: #4338ca;
+}
+
+.cal-star-svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+  overflow: visible;
+}
+
+.cal-star-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1;
+  text-shadow: 0 1px 1px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+}
+
+.cal-star-ot {
+  position: absolute;
+  bottom: -3px;
+  right: -6px;
+  background: #f97316;
+  color: #ffffff;
+  font-size: 7.5px;
+  font-weight: 800;
+  padding: 0 3px;
+  border-radius: 3px;
+  line-height: 1.25;
+  box-shadow: 0 0 0 1px #ffffff;
+}
+
 .cal-day-foot {
   display: flex;
   align-items: center;
@@ -796,13 +754,21 @@ body {
 }
 
 .cal-pend-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   background: #fef3c7;
   color: #b45309;
   border: 1px solid #fcd34d;
   border-radius: 6px;
-  padding: 0 4px;
+  padding: 1px 4px;
   font-size: 9.5px;
-  line-height: 1.4;
+  line-height: 1.3;
+}
+
+.cal-pend-clock {
+  flex-shrink: 0;
+  display: block;
 }
 
 .avail-dot {
@@ -1046,23 +1012,6 @@ body {
   margin-bottom: 8px;
 }
 
-.reason-chip {
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #334155;
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.reason-chip:hover {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  color: var(--primary);
-}
-
 .ap-block-alert {
   background: #fef2f2;
   border: 1px solid #fecaca;
@@ -1090,23 +1039,6 @@ body {
   flex-wrap: wrap;
 }
 
-.filter-pill {
-  border: 1px solid var(--border);
-  background: #f8fafc;
-  color: #475569;
-  border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.filter-pill.active {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  color: #2563eb;
-}
-
 .requests-list {
   display: flex;
   flex-direction: column;
@@ -1126,13 +1058,21 @@ body {
 }
 
 .req-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11.5px;
   font-weight: 700;
   padding: 3px 10px;
   border-radius: 999px;
 }
 
-.req-status-pill.PENDING { background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; }
+.req-status-clock {
+  flex-shrink: 0;
+  display: block;
+}
+
+.req-status-pill.PENDING { background: transparent; color: #b45309; border: none; padding: 2px 4px; }
 .req-status-pill.APPROVED { background: #f0fdf4; color: #15803d; border: 1px solid #86efac; }
 .req-status-pill.REJECTED { background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; }
 .req-status-pill.CANCELLED { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
@@ -1333,6 +1273,22 @@ body {
     height: 21px;
     font-size: 11px;
     padding: 0 4px;
+  }
+
+  .cal-shift-badge.is-incharge-star {
+    width: 24px;
+    min-width: 24px;
+    height: 24px;
+    padding: 0;
+  }
+
+  .cal-star-svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .cal-star-label {
+    font-size: 9px;
   }
 
   .summary-grid {

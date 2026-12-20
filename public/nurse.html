@@ -6,11 +6,13 @@
   <meta name="theme-color" content="#eef2f9" />
   <title>ระบบจองเวรพยาบาลด้วยตนเอง — Smart Nurse Roster (Mobile &amp; Desktop)</title>
   <link rel="stylesheet" href="/css/nurse-portal.css" />
+  <link rel="stylesheet" href="/css/buttons.css" />
+  <link rel="stylesheet" href="/css/month-stepper.css" />
   <link rel="stylesheet" href="/css/shadcn-datetime-picker.css" />
 </head>
 <body>
-  <!-- ==================== VIEW 1: LOGIN / IDENTITY VERIFICATION ==================== -->
-  <div id="login-screen" class="login-screen">
+  <!-- ==================== VIEW 1: LOGIN / IDENTITY VERIFICATION (Unified via /mobile) ==================== -->
+  <div id="login-screen" class="login-screen" style="display:none;">
     <div class="login-card">
       <div class="login-brand">
         <div class="brand-squircle">
@@ -83,13 +85,16 @@
         </div>
 
         <div class="portal-header-actions">
-          <div class="month-nav-pill">
-            <button type="button" class="month-nav-btn" id="np-prev-month" aria-label="เดือนก่อนหน้า">◀</button>
-            <span class="month-nav-label" id="np-month-label">-</span>
-            <button type="button" class="month-nav-btn" id="np-next-month" aria-label="เดือนถัดไป">▶</button>
+          <div class="month-stepper">
+            <button type="button" class="month-step-btn" id="np-prev-month" title="เดือนก่อนหน้า" aria-label="เดือนก่อนหน้า">◀</button>
+            <input type="month" id="np-input-month" aria-label="เลือกเดือน" />
+            <button type="button" class="month-step-btn" id="np-next-month" title="เดือนถัดไป" aria-label="เดือนถัดไป">▶</button>
           </div>
-          <button type="button" class="np-btn np-btn-ghost" id="btn-switch-nurse" title="สลับผู้ใช้งาน / ออกจากระบบ">
-            🔄 <span class="hide-sm">สลับผู้ใช้</span>
+          <a href="/admin" class="np-btn np-btn-ghost" id="np-btn-switch-admin" style="display:none;" title="สลับไปหน้าอนุมัติเวรสำหรับหัวหน้าพยาบาล">
+            ✅ <span class="hide-sm">อนุมัติเวร</span>
+          </a>
+          <button type="button" class="np-btn np-btn-logout" id="btn-switch-nurse" title="ออกจากระบบ">
+            ออกจากระบบ
           </button>
           <a href="/" class="np-btn np-btn-ghost hide-sm" title="หน้าหัวหน้าหอผู้ป่วย">🖥️ หัวหน้าเวร</a>
         </div>
@@ -108,7 +113,7 @@
           📋 คำขอของฉัน
           <span class="seg-badge" id="np-pending-badge-desktop" style="display:none;">0</span>
         </button>
-        <button type="button" class="seg-tab-btn" data-np-tab="summary">💰 สรุปเวร &amp; รายได้ของฉัน</button>
+        <button type="button" class="seg-tab-btn" data-np-tab="summary"><svg class="np-money-3d-icon" width="17" height="17" viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><linearGradient id="npBillTop" x1="2" y1="6" x2="28" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4ade80"/><stop offset="100%" stop-color="#16a34a"/></linearGradient><linearGradient id="npCoinGold" x1="16" y1="12" x2="29" y2="27" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fde047"/><stop offset="55%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#d97706"/></linearGradient></defs><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"/><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"/><rect x="2" y="7" width="23" height="12" rx="3" fill="url(#npBillTop)" stroke="#bbf7d0" stroke-width="0.9"/><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"/><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="23.5" cy="21" r="6.5" fill="#b45309"/><circle cx="23" cy="19.5" r="6.5" fill="url(#npCoinGold)" stroke="#fef08a" stroke-width="1"/><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"/></svg>สรุปเวร &amp; รายได้ของฉัน</button>
       </nav>
 
       <!-- Mini KPI Strip (Visible on Calendar & All screens) -->
@@ -119,13 +124,13 @@
           <small class="mini-kpi-sub" id="kpi-hours-sub">รวม 0 ชม.</small>
         </div>
         <div class="mini-kpi-card">
-          <span class="mini-kpi-label">🏖️ วันหยุดใช้ไป / โควตา</span>
+          <span class="mini-kpi-label"><svg class="shift-svg-icon vac" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="6" y1="3.8" x2="12" y2="19.5" stroke="#ed1c24" stroke-width="5.2" stroke-linecap="round"/><line x1="18" y1="3.8" x2="12" y2="19.5" stroke="#2b4fa2" stroke-width="5.2" stroke-linecap="round"/><line x1="18" y1="3.8" x2="14.8" y2="12.1" stroke="#f5a614" stroke-width="5.2" stroke-linecap="round"/></svg>วันหยุดใช้ไป / โควตา</span>
           <strong class="mini-kpi-val" id="kpi-off-val">0 / 15</strong>
           <small class="mini-kpi-sub" id="kpi-off-rem">คงเหลือ 15 วัน</small>
         </div>
         <div class="mini-kpi-card accent-pay">
-          <span class="mini-kpi-label">💰 ประมาณการค่าเวร</span>
-          <strong class="mini-kpi-val" id="kpi-pay-val">0 ฿</strong>
+          <span class="mini-kpi-label"><svg class="np-money-3d-icon inline" width="15" height="15" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"/><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"/><rect x="2" y="7" width="23" height="12" rx="3" fill="url(#npBillTop)" stroke="#bbf7d0" stroke-width="0.9"/><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"/><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="23.5" cy="21" r="6.5" fill="#b45309"/><circle cx="23" cy="19.5" r="6.5" fill="url(#npCoinGold)" stroke="#fef08a" stroke-width="1"/><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"/></svg>ประมาณการค่าเวร</span>
+          <strong class="mini-kpi-val" id="kpi-pay-val">0 บาท</strong>
           <small class="mini-kpi-sub" id="kpi-hol-sub">เวรวันหยุดไทย 0 กะ</small>
         </div>
       </section>
@@ -207,7 +212,7 @@
         <div class="frosted-card">
           <div class="card-head-row">
             <div>
-              <h2>💰 สรุปชั่วโมงทำงาน &amp; ประมาณการค่าตอบแทนส่วนตัว</h2>
+              <h2><svg class="np-money-3d-icon inline" width="19" height="19" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"/><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"/><rect x="2" y="7" width="23" height="12" rx="3" fill="url(#npBillTop)" stroke="#bbf7d0" stroke-width="0.9"/><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"/><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="23.5" cy="21" r="6.5" fill="#b45309"/><circle cx="23" cy="19.5" r="6.5" fill="url(#npCoinGold)" stroke="#fef08a" stroke-width="1"/><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"/></svg>สรุปชั่วโมงทำงาน &amp; ประมาณการค่าตอบแทนส่วนตัว</h2>
               <p>แสดงเฉพาะข้อมูลของท่านเท่านั้นตามมาตรฐานการคุ้มครองข้อมูลส่วนบุคคล (PDPA)</p>
             </div>
           </div>
@@ -228,7 +233,7 @@
         <span class="mnav-badge" id="np-pending-badge-mobile" style="display:none;">0</span>
       </button>
       <button type="button" class="mnav-btn" data-np-tab="summary">
-        <span class="mnav-icon">💰</span>
+        <span class="mnav-icon"><svg class="np-money-3d-icon mnav-svg" width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"/><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"/><rect x="2" y="7" width="23" height="12" rx="3" fill="url(#npBillTop)" stroke="#bbf7d0" stroke-width="0.9"/><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"/><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="23.5" cy="21" r="6.5" fill="#b45309"/><circle cx="23" cy="19.5" r="6.5" fill="url(#npCoinGold)" stroke="#fef08a" stroke-width="1"/><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"/></svg></span>
         <span class="mnav-label">สรุป &amp; รายได้</span>
       </button>
     </nav>
@@ -237,6 +242,8 @@
   <!-- Toast Container -->
   <div id="np-toast-container" class="np-toast-container"></div>
 
+  <script src="/js/ui-utils.js"></script>
+  <script src="/js/auth-session.js"></script>
   <script src="/js/ShadcnDatePicker.js"></script>
   <script src="/js/nurse-portal.js"></script>
 </body>

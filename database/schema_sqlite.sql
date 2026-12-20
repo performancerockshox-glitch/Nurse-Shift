@@ -155,6 +155,10 @@ CREATE TABLE IF NOT EXISTS nurse_roster_schedules (
   is_overtime INTEGER NOT NULL DEFAULT 0,
   roster_status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (roster_status IN ('DRAFT', 'PUBLISHED', 'SWAPPED')),
   note TEXT DEFAULT '',
+  badge_color TEXT DEFAULT '',
+  custom_start_time TEXT DEFAULT '',
+  custom_end_time TEXT DEFAULT '',
+  is_adhoc INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
   UNIQUE(staff_id, work_date),
   FOREIGN KEY (unit_id) REFERENCES m_nursing_units(unit_id) ON DELETE CASCADE,
@@ -340,3 +344,41 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
 );
 
 CREATE INDEX IF NOT EXISTS idx_outbox_status_sched ON notification_outbox(status, scheduled_at);
+
+-- 18. ข้อมูลสแกนนิ้วดิบจากเครื่องสแกนลายนิ้วมือ (Biometric Raw Punches — เชื่อมด้วย SAP ID)
+CREATE TABLE IF NOT EXISTS nurse_biometric_punches (
+  punch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sap_id TEXT NOT NULL,
+  punch_at TEXT NOT NULL,
+  punch_date TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'IN' CHECK (direction IN ('IN', 'OUT')),
+  raw_name TEXT DEFAULT '',
+  raw_dep TEXT DEFAULT '',
+  source_file TEXT DEFAULT '',
+  imported_at TEXT NOT NULL,
+  UNIQUE(sap_id, punch_at, direction)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bio_punches_date_sap ON nurse_biometric_punches(punch_date, sap_id);
+CREATE INDEX IF NOT EXISTS idx_bio_punches_sap_at ON nurse_biometric_punches(sap_id, punch_at);
+
+-- 19. การรับรองเวลา/อนุมัติหรือสั่งหักค่าตอบแทนรายกะโดยหัวหน้าหอผู้ป่วย (Attendance & Pay Verification)
+CREATE TABLE IF NOT EXISTS nurse_attendance_verifications (
+  verify_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  unit_id TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  shift_code TEXT NOT NULL,
+  decision TEXT NOT NULL DEFAULT 'APPROVE_FULL' CHECK (decision IN ('APPROVE_FULL', 'ENFORCE_DEDUCTION', 'DEDUCT_100')),
+  manual_check_in TEXT DEFAULT '',
+  manual_check_out TEXT DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  verified_by TEXT NOT NULL DEFAULT '',
+  verified_role TEXT NOT NULL DEFAULT '',
+  verified_at TEXT NOT NULL,
+  UNIQUE(staff_id, work_date, shift_code),
+  FOREIGN KEY (unit_id) REFERENCES m_nursing_units(unit_id) ON DELETE CASCADE,
+  FOREIGN KEY (staff_id) REFERENCES m_nursing_staff(staff_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_att_verify_unit_date ON nurse_attendance_verifications(unit_id, work_date);
