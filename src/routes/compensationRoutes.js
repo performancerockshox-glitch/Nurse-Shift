@@ -8,7 +8,7 @@
  *  - PUT/DELETE /api/meal-groups/:groupId
  */
 
-const { DUTY_ROLE_LABELS } = require('../config/rosterPolicy');
+const { DUTY_ROLE_LABELS, SYSTEM_DEFAULTS } = require('../config/rosterPolicy');
 
 async function handleCompensationRoutes(req, res, ctx) {
   const { pathname, query, readJsonBody, sendJson, storage, requireAuth, logAudit, ADMIN_ROLES, MANAGER_ROLES } = ctx;
@@ -64,15 +64,10 @@ async function handleCompensationRoutes(req, res, ctx) {
   if (pathname === '/api/compensation-master/apply-hospital-preset' && req.method === 'POST') {
     if (!requireAuth(ADMIN_ROLES)) return true;
     try {
-      storage.updateShiftRates('D', { rn_allowance_rate: 160, pn_allowance_rate: 100, rn_ot_rate: 1800, pn_ot_rate: 1170 });
-      storage.updateShiftRates('N', { rn_allowance_rate: 630, pn_allowance_rate: 380, rn_ot_rate: 1800, pn_ot_rate: 1170 });
-      const updatedPolicy = storage.updateCompensationPolicy({
-        rn_in_charge_rate: 150,
-        pn_in_charge_rate: 0,
-        ot_stack_shift_allowance: true,
-        holiday_pay_mode: 'EXPLICIT_OT_ONLY',
-        std_hours_per_day: 8
-      });
+      const preset = SYSTEM_DEFAULTS.HOSPITAL_PRESET_COMPENSATION;
+      storage.updateShiftRates('D', preset.shiftD);
+      storage.updateShiftRates('N', preset.shiftN);
+      const updatedPolicy = storage.updateCompensationPolicy(preset.policy);
       storage.upsertMealGroup({
         group_id: 'MG-STD-HOSP',
         group_name: 'กลุ่มผู้ปฏิบัติงานทั่วไป (RN / PN)',
@@ -91,7 +86,7 @@ async function handleCompensationRoutes(req, res, ctx) {
       });
       logAudit({
         action: 'APPLY_HOSPITAL_COMPENSATION_PRESET',
-        detail: 'โหลดเรตค่าตอบแทนมาตรฐานโรงพยาบาล (RN: D160/N630/OT1800/IC150 | PN: D100/N380/OT1170 | OT บวกค่าผลัดซ้ำ | คิด OT เฉพาะติ๊ก ⚡)'
+        detail: 'โหลดเรตค่าตอบแทนมาตรฐานโรงพยาบาล (RN: D160/N630/OT1800/IC150 | PN: D100/N380/OT1170 | OT บวกค่าผลัดซ้ำ | คิด OT เฉพาะติ๊ก OT)'
       });
       sendJson(res, 200, {
         success: true,

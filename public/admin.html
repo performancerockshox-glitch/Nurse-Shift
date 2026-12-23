@@ -67,6 +67,57 @@
 
   <!-- ==================== VIEW 2: MOBILE ADMIN APPROVAL WORKSPACE ==================== -->
   <div id="admin-app" class="admin-app" style="display:none;">
+    <!-- Mobile Native-App Hero Greeting Card (#23B3AE, Visible on Mobile <= 767px) -->
+    <section class="mobile-hero-wrap" aria-label="ข้อมูลหัวหน้าพยาบาลและคำทักทาย">
+      <div class="mobile-hero-card">
+        <div class="mobile-hero-left">
+          <div class="mobile-avatar-wrap">
+            <div class="mobile-avatar-circle" aria-hidden="true">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+                <path d="M12 12.2a4.3 4.3 0 1 0 0-8.6 4.3 4.3 0 0 0 0 8.6Z" fill="#64748b"/>
+                <path d="M4.5 20.5c0-3.7 3.35-6.3 7.5-6.3s7.5 2.6 7.5 6.3" fill="#64748b"/>
+              </svg>
+            </div>
+            <span class="mobile-avatar-badge" id="admin-mobile-role-dot">HN</span>
+          </div>
+          <div class="mobile-hero-text">
+            <div class="mobile-greeting" id="admin-mobile-greeting">สวัสดี !</div>
+            <div class="mobile-fullname" id="admin-mobile-fullname">หัวหน้าพยาบาล</div>
+            <div class="mobile-date-line">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <span id="admin-mobile-today">-</span>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="mobile-quota-btn" id="admin-mobile-daily-btn" data-admin-tab="daily" title="ดูสถานะกะรายวันและประกาศตาราง">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M11 3.05A9 9 0 1 0 20.95 13H11V3.05Z" fill="#ffffff"/>
+            <path d="M13 3.05V11h7.95A9.01 9.01 0 0 0 13 3.05Z" fill="rgba(255,255,255,0.65)"/>
+          </svg>
+          <span>สถานะกะ</span>
+        </button>
+      </div>
+
+      <!-- Mobile Compact Unit & Month Bar -->
+      <div class="mobile-unit-month-card">
+        <select id="admin-mobile-unit-select" class="mobile-unit-select" aria-label="เลือกหอผู้ป่วย"></select>
+        <div class="mobile-month-mini">
+          <button type="button" class="mcal-nav-btn" id="admin-mobile-prev-month" aria-label="เดือนก่อนหน้า">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          </button>
+          <span id="admin-mobile-month-label">-</span>
+          <button type="button" class="mcal-nav-btn" id="admin-mobile-next-month" aria-label="เดือนถัดไป">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
     <header class="admin-header">
       <div class="admin-header-inner">
         <div class="admin-identity">
@@ -109,25 +160,61 @@
         <button type="button" class="seg-tab-btn" data-admin-tab="daily">สถานะกะรายวัน &amp; ประกาศ</button>
       </nav>
 
-      <!-- Compact Mobile KPI Strip -->
+      <!-- Compact KPI Strip (Unified 4-Col White Card on Mobile, 4 Cards on Desktop) -->
       <section class="admin-kpi-grid" aria-label="สรุปสถานะคำขอ">
-        <div class="mini-kpi-card kpi-warn-accent">
+        <div class="mini-kpi-card kpi-warn-accent kpi-tone-orange">
+          <div class="kpi-mobile-icon orange" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="13" r="8"></circle>
+              <path d="M12 9v4l2.5 1.5"></path>
+              <path d="M9.5 2h5"></path>
+            </svg>
+          </div>
           <span class="mini-kpi-label">รออนุมัติ</span>
           <strong class="mini-kpi-val" id="kpi-pending-val">0</strong>
         </div>
-        <div class="mini-kpi-card kpi-ok-accent">
+        <div class="mini-kpi-card kpi-ok-accent kpi-tone-green">
+          <div class="kpi-mobile-icon green" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M8.5 12.5l2.5 2.5 4.8-5"></path>
+            </svg>
+          </div>
           <span class="mini-kpi-label">อนุมัติแล้ว</span>
           <strong class="mini-kpi-val" id="kpi-approved-val">0</strong>
         </div>
-        <div class="mini-kpi-card">
+        <div class="mini-kpi-card kpi-tone-slate">
+          <div class="kpi-mobile-icon slate" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="17" rx="3"></rect>
+              <line x1="3" y1="9" x2="21" y2="9"></line>
+              <path d="M9.5 13.5l5 5M14.5 13.5l-5 5"></path>
+            </svg>
+          </div>
           <span class="mini-kpi-label">ปฏิเสธ/ยกเลิก</span>
           <strong class="mini-kpi-val" id="kpi-closed-val">0</strong>
         </div>
-        <div class="mini-kpi-card" id="kpi-safety-card">
-          <span class="mini-kpi-label">จุดวิกฤตเดือนนี้</span>
+        <div class="mini-kpi-card kpi-tone-red" id="kpi-safety-card">
+          <div class="kpi-mobile-icon red" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4Z"></path>
+              <line x1="12" y1="8.5" x2="12" y2="13"></line>
+              <circle cx="12" cy="16" r="0.8" fill="currentColor"></circle>
+            </svg>
+          </div>
+          <span class="mini-kpi-label">จุดวิกฤต</span>
           <strong class="mini-kpi-val" id="kpi-safety-val">0</strong>
         </div>
       </section>
+
+      <!-- Mobile 2-Segment Toggle Pill (รออนุมัติ | ประวัติ) -->
+      <nav class="mobile-seg-pill" id="admin-mobile-seg-pill" aria-label="สลับมุมมองรออนุมัติและประวัติ">
+        <button type="button" class="mseg-btn active" data-admin-tab="pending">
+          รออนุมัติ
+          <span class="mseg-badge" id="admin-badge-seg" style="display:none;">0</span>
+        </button>
+        <button type="button" class="mseg-btn" data-admin-tab="history">ประวัติ</button>
+      </nav>
 
       <!-- Search + Type Filters (Shown on Pending & History) -->
       <section class="filter-bar-card" id="admin-filter-section">
@@ -179,13 +266,24 @@
         </div>
         <div id="admin-daily-list" class="daily-stack"></div>
       </section>
+
+      <!-- ==================== TAB 4: ACCOUNT (MOBILE) ==================== -->
+      <section id="admin-panel-account" class="admin-panel">
+        <div class="account-card">
+          <div class="account-card-head">
+            <h2>บัญชีของฉัน</h2>
+            <p>ข้อมูลผู้พิจารณาอนุมัติและทางลัดระบบ</p>
+          </div>
+          <div id="admin-account-body" class="account-body"></div>
+        </div>
+      </section>
     </main>
 
-    <!-- Fixed Mobile Bottom Navigation Bar -->
+    <!-- Fixed Mobile Bottom Navigation Bar (5-Slot with Floating Center #23B3AE FAB) -->
     <nav class="mobile-bottom-nav" aria-label="เมนูหลักมือถือหัวหน้าพยาบาล">
       <button type="button" class="mnav-btn active" data-admin-tab="pending">
-        <span class="mnav-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <span class="mnav-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 11l3 3L22 4"></path>
             <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
           </svg>
@@ -194,8 +292,8 @@
         <span class="mnav-badge" id="admin-nav-badge-pending" style="display:none;">0</span>
       </button>
       <button type="button" class="mnav-btn" data-admin-tab="history">
-        <span class="mnav-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <span class="mnav-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
             <line x1="16" y1="13" x2="8" y2="13"></line>
@@ -204,9 +302,19 @@
         </span>
         <span class="mnav-label">ประวัติ</span>
       </button>
+
+      <div class="mnav-fab-slot">
+        <button type="button" class="mnav-fab-btn" id="admin-mobile-fab-refresh" title="อัปเดตคิวรออนุมัติล่าสุด" aria-label="อัปเดตคิวรออนุมัติล่าสุด">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+        </button>
+      </div>
+
       <button type="button" class="mnav-btn" data-admin-tab="daily">
-        <span class="mnav-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <span class="mnav-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="18" rx="3"></rect>
             <line x1="3" y1="10" x2="21" y2="10"></line>
             <line x1="8" y1="2" x2="8" y2="6"></line>
@@ -214,6 +322,16 @@
           </svg>
         </span>
         <span class="mnav-label">สถานะกะ</span>
+      </button>
+      <button type="button" class="mnav-btn" data-admin-tab="account">
+        <span class="mnav-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="9.5" r="2.8"></circle>
+            <path d="M6.8 18.2a6.4 6.4 0 0 1 10.4 0"></path>
+          </svg>
+        </span>
+        <span class="mnav-label">บัญชีของฉัน</span>
       </button>
     </nav>
   </div>
@@ -250,9 +368,9 @@
   <!-- Toast Container -->
   <div id="ap-toast-container" class="ap-toast-container"></div>
 
-  <script src="/js/ui-utils.js"></script>
-  <script src="/js/auth-session.js"></script>
-  <script src="/js/ShadcnDatePicker.js"></script>
-  <script src="/js/admin-portal.js"></script>
+  <script src="/js/ui-utils.js?v=20261222ssot"></script>
+  <script src="/js/auth-session.js?v=20261222ssot"></script>
+  <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
+  <script src="/js/admin-portal.js?v=20261222ssot"></script>
 </body>
 </html>

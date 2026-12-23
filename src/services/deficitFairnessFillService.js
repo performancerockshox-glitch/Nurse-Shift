@@ -1,0 +1,1075 @@
+/**
+ * Smart Hour-Deficit & Equitable D:N Balance Auto-Completer Service
+ * ระบบเติมกะอัตโนมัติสำหรับพยาบาลที่ลงกะไม่ครบชั่วโมงทำงานมาตรฐานของเดือน
+ * ควบคู่กับการเกลี่ยความเท่าเทียมสัดส่วนเวร D : N (กรอบ ±3 ถึง ±4 เวร) และชดเชยประวัติย้อนหลัง
+ *
+ * หลักการทำงานสำคัญ (Zero-Regression & Zero-Overwrite):
+ *  1. คำนวณชั่วโมงเกณฑ์รายเดือนจาก SSOT: (วันในเดือน - วันหยุด ส-อา และนักขัตฤกษ์) × 8 ชม. (หรือโหมดครบโควตากะแผนก)
+ *  2. ล็อกช่องเดิม 100%: ไม่ทับเวรเดิม, ไม่ทับวันลา/OFF, ไม่ทับวันที่ขอหยุด PENDING และไม่ชนเวรข้ามแผนก
+ *  3. บังคับกฎเหล็กความปลอดภัย 100%: ห้าม ND (ชน 24 ชม.), ห้าม D > 3 วันติด, ห้าม N > 3 คืนติด, ไม่เกิน 5 เวรติด (เลี่ยง N_D)
+ *  4. เกลี่ยสมดุล D : N รายบุคคลให้อยู่ในกรอบ ±3–4 เวร + ให้แต้มชดเชยข้ามเดือนแก่ผู้ที่เดือนก่อนได้เวร N น้อยกว่าค่าเฉลี่ยกลุ่ม
+ *  5. อ้างอิงพฤติกรรมการขอกะ/ขอหยุดในอดีต และให้ความสำคัญกับวันที่หอผู้ป่วยยังขาดคนต่ำกว่า Min ก่อนเสมอ
+ */
+
+const {
+  getMonthDays,
+  addDaysIso,
+  enumerateDateRange,
+  getEffectiveDailyShiftQuota,
+  checkSingleAssignmentRules,
+  checkShiftTotalQuotaRule,
+  evaluateUnitMonthRoster
+} = require('./rosterValidator');
+const {
+  OFF_CODES,
+  WORK_SHIFT_CODES,
+  SYSTEM_NOTES,
+  SYSTEM_DEFAULTS,
+  RULES,
+  isAutoFillNote
+} = require('../config/rosterPolicy');
+
+const DAY_ONLY_SETTING_KEY = 'deficit_autofill_day_only_staff';
+const AUTO_FILL_PREFIX = SYSTEM_NOTES.AUTO_FILL_PREFIX;
+const HM_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function buildShortDayShiftWindow(remHours) {
+  const safeHrs = Math.max(0.5, Math.min(11.5, Math.round(Number(remHours) * 100) / 100));
+  const startTotalMins = 7 * 60; // เริ่มกะเช้า 07:00 น.
+  const endTotalMins = startTotalMins + Math.round(safeHrs * 60);
+  const hh = String(Math.floor(endTotalMins / 60) % 24).padStart(2, '0');
+  const mm = String(endTotalMins % 60).padStart(2, '0');
+  const hrsLabel = Number.isInteger(safeHrs) ? String(safeHrs) : String(safeHrs);
+  return {
+    hours: safeHrs,
+    start: '07:00',
+    end: `${hh}:${mm}`,
+    label: `D${hrsLabel}`
+  };
+}
+
+function loadPersistedDayOnlyStaffSet(storage) {
+  try {
+    if (!storage || typeof storage.getSettingsMap !== 'function') return new Set();
+    const map = storage.getSettingsMap();
+    const raw = map?.[DAY_ONLY_SETTING_KEY];
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.map(x => String(x || '').trim()).filter(Boolean)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function savePersistedDayOnlyStaffSet(storage, staffIds = []) {
+  if (!storage || typeof storage.setSetting !== 'function') return [];
+  const clean = Array.from(new Set((staffIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+  storage.setSetting(
+    DAY_ONLY_SETTING_KEY,
+    JSON.stringify(clean),
+    'รายชื่อบุคลากรที่ยกเว้นสมดุล D:N (ขึ้นเฉพาะเวรเช้า D อย่างเดียว)'
+  );
+  return clean;
+}
+
+/**
+ * สร้างโปรไฟล์ประวัติการทำงานย้อนหลัง 60 วัน + ประวัติการขอกะ/ขอหยุดรายบุคคล
+ * - แยกชัดเจนระหว่าง:
+ *   (ก) ความคุ้นเคยวันในสัปดาห์ (Preference Affinity จากการจองเวร/ขอหยุด)
+ *   (ข) แต้มต่อชดเชยความยุติธรรม D:N ข้ามเดือน (Compensatory Fairness: เดือนก่อนใครได้ N น้อยกว่าเพื่อน เดือนนี้ได้คิว N ก่อน)
+ */
+function buildHistoricalAndRequestProfiles({ storage, unit, staffList, monthStartIso }) {
+  const histStartIso = addDaysIso(monthStartIso, -60);
+  const histEndIso = addDaysIso(monthStartIso, -1);
+
+  const histRows = storage.getRosterRange
+    ? storage.getRosterRange({ startDate: histStartIso, endDate: histEndIso })
+    : [];
+  const allUnitSwaps = storage.getSwaps ? storage.getSwaps(unit.unit_id) : [];
+
+  const rawByStaff = {};
+  for (const st of staffList) {
+    rawByStaff[st.staff_id] = {
+      prev_d: 0,
+      prev_n: 0,
+      prev_work_total: 0,
+      workDowCounts: [0, 0, 0, 0, 0, 0, 0],
+      offDowCounts: [0, 0, 0, 0, 0, 0, 0],
+      bookDCount: 0,
+      bookNCount: 0
+    };
+  }
+
+  for (const r of histRows) {
+    const bucket = rawByStaff[r.staff_id];
+    if (!bucket) continue;
+    const code = String(r.shift_code || '').toUpperCase();
+    const dow = new Date(`${r.work_date}T00:00:00Z`).getUTCDay();
+    if (code === 'D') {
+      bucket.prev_d++;
+      bucket.prev_work_total++;
+      bucket.workDowCounts[dow]++;
+    } else if (code === 'N') {
+      bucket.prev_n++;
+      bucket.prev_work_total++;
+      bucket.workDowCounts[dow]++;
+    } else if (OFF_CODES.has(code)) {
+      bucket.offDowCounts[dow]++;
+    }
+  }
+
+  for (const sw of allUnitSwaps) {
+    if (sw.status === 'CANCELLED' || sw.status === 'REJECTED') continue;
+    const bucket = rawByStaff[sw.requester_staff_id];
+    if (!bucket || !sw.requester_date) continue;
+    if (sw.request_type === 'SHIFT_BOOKING') {
+      const sc = String(sw.requester_shift_code || '').toUpperCase();
+      const dow = new Date(`${sw.requester_date}T00:00:00Z`).getUTCDay();
+      if (sc === 'D') bucket.bookDCount++;
+      if (sc === 'N') bucket.bookNCount++;
+      if (!Number.isNaN(dow)) bucket.workDowCounts[dow] += 2; // น้ำหนักคำขอจองโดยตรงสูงกว่าประวัติปกติ
+    } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+      const range = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date).slice(0, 10);
+      for (const d of range) {
+        const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+        if (!Number.isNaN(dow)) bucket.offDowCounts[dow] += 2; // น้ำหนักวันที่มักขอหยุด
+      }
+    }
+  }
+
+  // คำนวณสัดส่วน N เฉลี่ยของแต่ละสายวิชาชีพในอดีต เพื่อหาคนที่เสียสละรับ D เยอะในเดือนก่อน
+  const roleAvgNShare = { RN: 0.46, PN: 0.48 };
+  for (const role of ['RN', 'PN']) {
+    const peers = staffList.filter(s => s.staff_type === role && rawByStaff[s.staff_id].prev_work_total >= 4);
+    if (peers.length > 0) {
+      const sumShare = peers.reduce((acc, s) => {
+        const b = rawByStaff[s.staff_id];
+        return acc + (b.prev_n / b.prev_work_total);
+      }, 0);
+      roleAvgNShare[role] = sumShare / peers.length;
+    }
+  }
+
+  const profiles = {};
+  for (const st of staffList) {
+    const b = rawByStaff[st.staff_id];
+    const myPrevNShare = b.prev_work_total >= 4 ? (b.prev_n / b.prev_work_total) : roleAvgNShare[st.staff_type];
+    // ถ้าเดือนก่อนได้สัดส่วน N น้อยกว่าค่าเฉลี่ยเพื่อนร่วมสายงาน -> ได้แต้มบวกสำหรับรับเวร N ชดเชยในเดือนนี้
+    const shareGap = roleAvgNShare[st.staff_type] - myPrevNShare; // บวก = เดือนก่อนเสียสละขึ้น D เยอะ
+    const nightCompCredit = Math.max(-18, Math.min(22, Math.round(shareGap * 70)));
+
+    const dowAffinity = [0, 0, 0, 0, 0, 0, 0];
+    const maxW = Math.max(1, ...b.workDowCounts);
+    const maxO = Math.max(1, ...b.offDowCounts);
+    for (let dow = 0; dow < 7; dow++) {
+      const wBonus = (b.workDowCounts[dow] / maxW) * 10;
+      const oPen = (b.offDowCounts[dow] / maxO) * 12;
+      dowAffinity[dow] = Math.round(wBonus - oPen);
+    }
+
+    profiles[st.staff_id] = {
+      prev_d: b.prev_d,
+      prev_n: b.prev_n,
+      prev_diff: b.prev_d - b.prev_n,
+      prev_work_total: b.prev_work_total,
+      night_comp_credit: nightCompCredit,
+      dow_affinity: dowAffinity
+    };
+  }
+
+  return profiles;
+}
+
+function classifyDnFairnessStatus(diff, idealSpread = 3, hardSpread = 4, isDayOnly = false) {
+  if (isDayOnly) {
+    return { status: 'EXEMPT', label: 'ยกเว้น (เฉพาะเวรเช้า)', color: '#64748b' };
+  }
+  const abs = Math.abs(diff);
+  if (abs <= idealSpread) {
+    return { status: 'BALANCED', label: `สมดุลดี (${diff > 0 ? `+${diff}` : diff})`, color: '#15803d' };
+  }
+  if (abs <= hardSpread) {
+    return { status: 'ACCEPTABLE', label: `อยู่ในเกณฑ์ผ่อนผัน (${diff > 0 ? `+${diff}` : diff})`, color: '#b45309' };
+  }
+  return { status: 'IMBALANCED', label: `เหลื่อมล้ำเกินเกณฑ์ (${diff > 0 ? `+${diff}` : diff})`, color: '#dc2626' };
+}
+
+/**
+ * ตรวจสอบกฎเหล็กความปลอดภัยของกะผู้สมัครบนตารางจำลองแบบ In-Memory 100%
+ */
+function canSafelyPlaceSimulatedShift({
+  staff,
+  dStr,
+  shiftCode,
+  getSimShift,
+  simDayCounts,
+  dailyQuotaByDate
+}) {
+  if (staff.staff_type === 'RN' && staff.license_expiry_date && staff.license_expiry_date < dStr) {
+    return { ok: false, reason: 'ใบประกอบวิชาชีพหมดอายุ' };
+  }
+
+  // 1. ตรวจเพดานโควตากะสูงสุดของวันนั้นแยกสายวิชาชีพ (RN / PN) และโควตารวมของกะ
+  const dq = dailyQuotaByDate[dStr];
+  const dayCount = simDayCounts[dStr];
+  if (dq && dayCount) {
+    const isRn = staff.staff_type === 'RN';
+    const curRoleCount = shiftCode === 'D'
+      ? (isRn ? dayCount.D.rn : dayCount.D.pn)
+      : (isRn ? dayCount.N.rn : dayCount.N.pn);
+    const maxRoleCount = shiftCode === 'D'
+      ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD)
+      : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
+    if (curRoleCount + 1 > maxRoleCount) {
+      return { ok: false, reason: 'โควตากะเต็มเพดาน Max' };
+    }
+    const curTotal = shiftCode === 'D'
+      ? (dayCount.D.rn + dayCount.D.pn)
+      : (dayCount.N.rn + dayCount.N.pn);
+    const shiftQuota = shiftCode === 'D' ? dq.quotaD : dq.quotaN;
+    if (curTotal + 1 > shiftQuota) {
+      return { ok: false, reason: 'โควตารวมของกะเต็ม' };
+    }
+    if (!isRn) {
+      const effectiveMinRn = shiftCode === 'D' ? dq.effectiveMinRnD : dq.effectiveMinRnN;
+      const maxPnSlots = Math.max(0, shiftQuota - effectiveMinRn);
+      if (curRoleCount + 1 > maxPnSlots) {
+        return { ok: false, reason: 'ต้องสงวนโควตาให้ RN ขั้นต่ำ' };
+      }
+    }
+  }
+
+  const dm3 = addDaysIso(dStr, -3);
+  const dm2 = addDaysIso(dStr, -2);
+  const dm1 = addDaysIso(dStr, -1);
+  const dp1 = addDaysIso(dStr, 1);
+  const dp2 = addDaysIso(dStr, 2);
+  const dp3 = addDaysIso(dStr, 3);
+
+  const at = (d) => (d === dStr ? shiftCode : getSimShift(d));
+
+  // 2. ห้าม ND (ชน 24 ชม.) เด็ดขาด
+  if (shiftCode === 'D' && at(dm1) === 'N') {
+    return { ok: false, reason: 'ชนเวร ND 24 ชม.' };
+  }
+  if (shiftCode === 'N' && at(dp1) === 'D') {
+    return { ok: false, reason: 'ชนเวร ND 24 ชม.' };
+  }
+
+  // 3. ห้าม D เกิน 3 วันติด และห้าม N เกิน 3 คืนติด
+  const quads = [
+    [dm3, dm2, dm1, dStr],
+    [dm2, dm1, dStr, dp1],
+    [dm1, dStr, dp1, dp2],
+    [dStr, dp1, dp2, dp3]
+  ];
+  for (const [q1, q2, q3, q4] of quads) {
+    if (at(q1) === 'D' && at(q2) === 'D' && at(q3) === 'D' && at(q4) === 'D') {
+      return { ok: false, reason: 'เกิน D 3 วันติด' };
+    }
+    if (at(q1) === 'N' && at(q2) === 'N' && at(q3) === 'N' && at(q4) === 'N') {
+      return { ok: false, reason: 'เกิน N 3 คืนติด' };
+    }
+  }
+
+  // 4. ห้ามเวรทำงานรวมต่อเนื่องเกิน 5 เวรติด (ไม่สร้าง DDDNNN 6 เวรติด)
+  let backWork = 0;
+  for (let s = 1; s <= 6; s++) {
+    if (WORK_SHIFT_CODES.has(at(addDaysIso(dStr, -s)))) backWork++;
+    else break;
+  }
+  let fwdWork = 0;
+  for (let s = 1; s <= 6; s++) {
+    if (WORK_SHIFT_CODES.has(at(addDaysIso(dStr, s)))) fwdWork++;
+    else break;
+  }
+  if (backWork + 1 + fwdWork > RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS) {
+    return { ok: false, reason: 'เกิน 5 เวรติด' };
+  }
+
+  // ตรวจสอบว่าทำให้เกิด N_D (N -> ว่าง/หยุด 1 วัน -> D) หรือไม่ (เพื่อให้คะแนนติดลบหลีกเลี่ยงในรอบปกติ)
+  const isOffLike = (c) => !c || OFF_CODES.has(c) || !WORK_SHIFT_CODES.has(c);
+  const createsNxd =
+    (shiftCode === 'D' && at(dm2) === 'N' && isOffLike(at(dm1))) ||
+    (shiftCode === 'N' && isOffLike(at(dp1)) && at(dp2) === 'D');
+
+  // ตรวจสอบจังหวะทรงเวรมาตรฐานที่น่าทำงาน (DN, DDN, DNN, DDDNN)
+  const createsSmoothTransition =
+    (shiftCode === 'N' && at(dm1) === 'D') ||
+    (shiftCode === 'D' && at(dm1) === 'D' && at(dm2) !== 'D') ||
+    (shiftCode === 'N' && at(dm1) === 'N' && at(dm2) !== 'N') ||
+    (shiftCode === 'D' && at(dp1) === 'N');
+
+  return {
+    ok: true,
+    createsNxd,
+    createsSmoothTransition,
+    streakLen: backWork + 1 + fwdWork
+  };
+}
+
+/**
+ * จำลองการเติมกะอัตโนมัติให้ผู้ที่ชั่วโมงทำงานไม่ครบเกณฑ์ + เกลี่ยความเท่าเทียม D:N (±3–4 เวร)
+ */
+function previewDeficitAndFairnessFill({
+  storage,
+  unit,
+  monthStr,
+  targetMode = 'STANDARD_HOURS', // 'STANDARD_HOURS' | 'QUOTA_SHIFTS'
+  maxDnSpread = RULES.FAIRNESS_HARD_MAX_DN_DIFF,
+  respectPendingRequests = true,
+  dayOnlyStaffIds = null,
+  selectedStaffIds = null
+}) {
+  if (!unit) throw new Error('ไม่พบข้อมูลหอผู้ป่วย/แผนก');
+  const { days, lookbackStartIso } = getMonthDays(monthStr);
+  const monthStart = days[0];
+  const monthEnd = days[days.length - 1];
+  const next3End = addDaysIso(monthEnd, 3);
+
+  const clampedSpread = Math.min(6, Math.max(1, Math.round(Number(maxDnSpread) || RULES.FAIRNESS_HARD_MAX_DN_DIFF)));
+  const idealSpread = Math.min(RULES.FAIRNESS_IDEAL_MAX_DN_DIFF, clampedSpread);
+
+  const staffList = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
+  const shiftMap = storage.getShiftMap();
+  const quotaMap = storage.getMonthlyQuotasMap ? storage.getMonthlyQuotasMap(monthStr) : {};
+  const dailyShiftQuotaMap = storage.getDailyShiftQuotasMap
+    ? storage.getDailyShiftQuotasMap(unit.unit_id, monthStart, monthEnd)
+    : {};
+  const holidayMap = storage.getHolidaysMap
+    ? storage.getHolidaysMap({ startDate: monthStart, endDate: monthEnd, activeOnly: true })
+    : {};
+  const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
+  const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+
+  const allRangeRows = storage.getRosterRange({ startDate: lookbackStartIso, endDate: next3End });
+  const unitRosterEntries = allRangeRows.filter(r => r.unit_id === unit.unit_id && r.work_date <= monthEnd);
+
+  const evalRes = evaluateUnitMonthRoster({
+    unit,
+    staffList,
+    rosterEntries: unitRosterEntries,
+    shiftMap,
+    monthStr,
+    quotaMap,
+    dailyShiftQuotaMap,
+    holidayMap,
+    mealGroupMap,
+    compensationPolicy
+  });
+
+  const standardMonthlyHours = Number(evalRes.standardMonthlyHours || 0);
+  const standardWorkdays = Number(evalRes.standardWorkdays || 0);
+  const weekendAndHolidayCount = Number(evalRes.weekendAndHolidayCount || 0);
+
+  const persistedDayOnly = loadPersistedDayOnlyStaffSet(storage);
+  const effectiveDayOnlySet = Array.isArray(dayOnlyStaffIds)
+    ? new Set(dayOnlyStaffIds.map(x => String(x || '').trim()).filter(Boolean))
+    : persistedDayOnly;
+
+  const selectedSet = Array.isArray(selectedStaffIds) && selectedStaffIds.length > 0
+    ? new Set(selectedStaffIds.map(x => String(x || '').trim()).filter(Boolean))
+    : null;
+
+  const histProfiles = buildHistoricalAndRequestProfiles({
+    storage,
+    unit,
+    staffList,
+    monthStartIso: monthStart
+  });
+
+  // เตรียมตารางจำลองและช่องล็อกห้ามแตะต้อง
+  const simGrid = {}; // staff_id -> { [date]: shift_code }
+  const lockedDatesByStaff = {}; // staff_id -> Set(date)
+  const pendingBookByStaff = {}; // staff_id -> [{ date, shift_code }]
+
+  for (const st of staffList) {
+    simGrid[st.staff_id] = {};
+    lockedDatesByStaff[st.staff_id] = new Set();
+    pendingBookByStaff[st.staff_id] = [];
+  }
+
+  for (const r of allRangeRows) {
+    if (!simGrid[r.staff_id]) continue;
+    if (r.unit_id === unit.unit_id) {
+      simGrid[r.staff_id][r.work_date] = String(r.shift_code || '').toUpperCase();
+      if (r.work_date >= monthStart && r.work_date <= monthEnd && r.shift_code) {
+        lockedDatesByStaff[r.staff_id].add(r.work_date);
+      }
+    } else {
+      // มีเวรอยู่แผนกอื่นในวันนั้น -> ล็อกห้ามลงทับเด็ดขาด และจำรหัสเวรเพื่อกันชน ND ข้ามแผนกด้วย
+      simGrid[r.staff_id][r.work_date] = String(r.shift_code || '').toUpperCase();
+      if (r.work_date >= monthStart && r.work_date <= monthEnd) {
+        lockedDatesByStaff[r.staff_id].add(r.work_date);
+      }
+    }
+  }
+
+  if (respectPendingRequests && typeof storage.getSwaps === 'function') {
+    const unitPendingSwaps = storage.getSwaps(unit.unit_id).filter(sw => sw.status === 'PENDING');
+    for (const sw of unitPendingSwaps) {
+      const sid = sw.requester_staff_id;
+      if (!lockedDatesByStaff[sid]) continue;
+      if (sw.request_type === 'PRE_OFF_REQUEST') {
+        for (const d of enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date)) {
+          if (d >= monthStart && d <= monthEnd) {
+            lockedDatesByStaff[sid].add(d);
+            if (!simGrid[sid][d]) simGrid[sid][d] = String(sw.requester_shift_code || 'OFF').toUpperCase();
+          }
+        }
+      } else if (sw.request_type === 'SHIFT_BOOKING') {
+        const d = sw.requester_date;
+        const sc = String(sw.requester_shift_code || '').toUpperCase();
+        if (d >= monthStart && d <= monthEnd && !lockedDatesByStaff[sid].has(d) && (sc === 'D' || sc === 'N')) {
+          lockedDatesByStaff[sid].add(d);
+          simGrid[sid][d] = sc;
+          pendingBookByStaff[sid].push({ date: d, shift_code: sc });
+        }
+      }
+    }
+  }
+
+  // นับยอดคนเข้าเวรรายวันแยกสาย RN / PN ในตารางจำลอง
+  const dailyQuotaByDate = {};
+  const simDayCounts = {};
+  for (const dStr of days) {
+    dailyQuotaByDate[dStr] = getEffectiveDailyShiftQuota({
+      unit,
+      activeStaff: staffList,
+      dailyOverrideMap: dailyShiftQuotaMap,
+      workDate: dStr
+    });
+    simDayCounts[dStr] = {
+      D: { rn: 0, pn: 0 },
+      N: { rn: 0, pn: 0 }
+    };
+    for (const st of staffList) {
+      const sc = simGrid[st.staff_id][dStr];
+      if (sc === 'D' || sc === 'N') {
+        const cellObj = evalRes.cellMap?.[st.staff_id]?.[dStr];
+        if (cellObj?.is_overtime) continue; // OT ไม่นับกินโควตาปกติ
+        if (st.staff_type === 'RN') simDayCounts[dStr][sc].rn++;
+        else simDayCounts[dStr][sc].pn++;
+      }
+    }
+  }
+
+  const staffStatMap = Array.isArray(evalRes.staffStats)
+    ? Object.fromEntries(evalRes.staffStats.map(x => [x.staff_id, x]))
+    : (evalRes.staffStats || {});
+  const unitDefaultOffQuota = Number(unit.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
+
+  const staffStates = {};
+  for (const st of staffList) {
+    const stat = staffStatMap[st.staff_id] || {};
+    const pendBooks = pendingBookByStaff[st.staff_id] || [];
+    const pendD = pendBooks.filter(p => p.shift_code === 'D').length;
+    const pendN = pendBooks.filter(p => p.shift_code === 'N').length;
+
+    const baseHours = Number(stat.total_hours || 0);
+    const effectiveBeforeHours = baseHours + (pendBooks.length * 12);
+    const beforeD = Number(stat.count_d || 0) + pendD;
+    const beforeN = Number(stat.count_n || 0) + pendN;
+
+    const personalOffQuota = quotaMap[st.staff_id] !== undefined
+      ? Number(quotaMap[st.staff_id])
+      : (st.base_off_quota !== null && st.base_off_quota !== undefined ? Number(st.base_off_quota) : unitDefaultOffQuota);
+    const quotaTargetHours = Math.max(0, days.length - personalOffQuota) * 12;
+
+    const targetHours = String(targetMode).toUpperCase() === 'QUOTA_SHIFTS'
+      ? quotaTargetHours
+      : standardMonthlyHours;
+
+    // ตรวจจับกรณีหัวหน้าหอผู้ป่วย/พยาบาลเวรเช้า 8 ชม. ล้วน (เช่น ขึ้นเวร ช >= 10 วัน และไม่มี D/N เลย) หรือถูกติ๊ก Day-Only
+    const isExplicitDayOnly = effectiveDayOnlySet.has(st.staff_id);
+    const isAutoAdminMorning = !isExplicitDayOnly && beforeD === 0 && beforeN === 0 && baseHours >= 80;
+    const isDayOnly = isExplicitDayOnly || isAutoAdminMorning;
+
+    const rawShortfall = Math.max(0, Math.round((targetHours - effectiveBeforeHours) * 100) / 100);
+    // แบบที่ 2 (Exact Target = เกณฑ์ชั่วโมง/เดือน):
+    // เติมกะเต็ม 12 ชม. เท่าที่ไม่เกินเกณฑ์ (Math.floor) และหากมีเศษชั่วโมงเหลือ (เช่น 4 หรือ 8 ชม.) เติมกะเช้าสั้น Ad-Hoc ให้ลงตัวเป๊ะ = เกณฑ์ 100%
+    const fullShiftsNeeded = rawShortfall > 0 ? Math.floor(rawShortfall / 12) : 0;
+    const remainderHoursNeeded = rawShortfall > 0
+      ? Math.round((rawShortfall - (fullShiftsNeeded * 12)) * 100) / 100
+      : 0;
+    const shiftsNeeded = fullShiftsNeeded + (remainderHoursNeeded > 0 ? 1 : 0);
+    const eligibleForFill = (!selectedSet || selectedSet.has(st.staff_id)) && rawShortfall > 0;
+
+    staffStates[st.staff_id] = {
+      staff: st,
+      hist: histProfiles[st.staff_id],
+      isDayOnly,
+      isExplicitDayOnly,
+      targetHours,
+      beforeHours: effectiveBeforeHours,
+      baseTableHours: baseHours,
+      pendingHoursCounted: pendBooks.length * 12,
+      beforeD,
+      beforeN,
+      simHours: effectiveBeforeHours,
+      simD: beforeD,
+      simN: beforeN,
+      shiftsNeeded,
+      fullShiftsNeeded,
+      remainderHoursNeeded,
+      remainingToFill: eligibleForFill ? fullShiftsNeeded : 0,
+      remainingRemainderHours: eligibleForFill ? remainderHoursNeeded : 0,
+      eligibleForFill,
+      addedShifts: [],
+      unfilledCount: 0,
+      unfilledReason: ''
+    };
+  }
+
+  // ==================== ROUND-ROBIN FAIRNESS & DEFICIT ALLOCATION ====================
+  // ระยะที่ 1: เกลี่ยกะเต็ม 12 ชม. ทีละ 1 กะให้คนที่ยังขาดชั่วโมงมากที่สุดก่อน (ห้ามเกินเกณฑ์ชั่วโมง/เดือน)
+  let safetyGuardLoops = 0;
+  const maxTotalLoops = staffList.length * days.length + 20;
+
+  while (safetyGuardLoops++ < maxTotalLoops) {
+    const activeCandidates = Object.values(staffStates)
+      .filter(stState => stState.remainingToFill > 0)
+      .sort((a, b) => {
+        // 1. คนที่ขาดชั่วโมงเยอะกว่าได้เลือกก่อน
+        const remDiff = (b.targetHours - b.simHours) - (a.targetHours - a.simHours);
+        if (remDiff !== 0) return remDiff;
+        // 2. คนที่ความเหลื่อมล้ำ |D - N| สูงกว่า หรือมีแต้มชดเชยจากเดือนก่อนสูงกว่า ได้เลือกก่อน
+        const spreadDiff = Math.abs(b.simD - b.simN) - Math.abs(a.simD - a.simN);
+        if (spreadDiff !== 0) return spreadDiff;
+        return (b.hist?.night_comp_credit || 0) - (a.hist?.night_comp_credit || 0);
+      });
+
+    if (activeCandidates.length === 0) break;
+
+    let anyPlacedThisWave = false;
+
+    for (const stState of activeCandidates) {
+      if (stState.remainingToFill <= 0) continue;
+      const { staff, hist, isDayOnly } = stState;
+      const sid = staff.staff_id;
+      const lockedSet = lockedDatesByStaff[sid];
+      const getSimShift = (d) => simGrid[sid][d] || '';
+
+      const shiftChoices = isDayOnly ? ['D'] : ['D', 'N'];
+      // เผื่อ +1 กะเช้า (D) ล่วงหน้าหากมีกะเศษสั้นในระยะที่ 2 เพื่อไม่ให้ผลต่าง D:N หลุดกรอบหลังเติมกะเศษ
+      const upcomingShortD = stState.remainingRemainderHours > 0 ? 1 : 0;
+      const currDiff = (stState.simD + upcomingShortD) - stState.simN;
+      const currAbs = Math.abs(currDiff);
+
+      const evaluateOptions = (enforceStrictSpread) => {
+        let best = null;
+        for (const dStr of days) {
+          if (lockedSet.has(dStr) || simGrid[sid][dStr]) continue;
+          const dow = new Date(`${dStr}T00:00:00Z`).getUTCDay();
+          const dq = dailyQuotaByDate[dStr];
+          const dc = simDayCounts[dStr];
+          const isRn = staff.staff_type === 'RN';
+
+          for (const sc of shiftChoices) {
+            const nextD = sc === 'D' ? stState.simD + 1 : stState.simD;
+            const nextN = sc === 'N' ? stState.simN + 1 : stState.simN;
+            const nextDiff = (nextD + upcomingShortD) - nextN;
+            const nextAbs = Math.abs(nextDiff);
+
+            if (!isDayOnly && enforceStrictSpread) {
+              // ห้ามขยายผลต่างเกินเพดาน ±maxDnSpread (ยกเว้นเดิมเกินอยู่แล้วและกำลังดึงเข้าหากลาง)
+              if (nextAbs > clampedSpread && nextAbs >= currAbs) {
+                continue;
+              }
+            }
+
+            const safe = canSafelyPlaceSimulatedShift({
+              staff,
+              dStr,
+              shiftCode: sc,
+              getSimShift,
+              simDayCounts,
+              dailyQuotaByDate
+            });
+            if (!safe.ok) continue;
+
+            // --- คำนวณคะแนน Multi-Objective Fairness + Ward Need + Personal History ---
+            let score = 0;
+            const reasons = [];
+
+            // 1) คะแนนความเท่าเทียม D:N + ชดเชยเดือนก่อน
+            if (!isDayOnly) {
+              if (nextAbs < currAbs) {
+                score += 75 + (currAbs - nextAbs) * 8;
+                reasons.push(`ดึงสมดุล D:N (${stState.simD}:${stState.simN} ➔ ${nextD}:${nextN})`);
+              } else if (nextAbs <= idealSpread) {
+                score += 36 - nextAbs * 6;
+              } else if (nextAbs <= clampedSpread) {
+                score += 10;
+              } else {
+                score -= (nextAbs - clampedSpread) * 28;
+              }
+
+              if (sc === 'N' && (hist?.night_comp_credit || 0) !== 0) {
+                score += hist.night_comp_credit;
+                if (hist.night_comp_credit >= 8) {
+                  reasons.push('ชดเชยเวร N จากประวัติเดือนก่อน');
+                }
+              }
+            }
+
+            // 2) คะแนนความต้องการอัตรากำลังของหอผู้ป่วยในวันนั้น
+            const curRole = sc === 'D' ? (isRn ? dc.D.rn : dc.D.pn) : (isRn ? dc.N.rn : dc.N.pn);
+            const minRole = sc === 'D' ? (isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD) : (isRn ? dq.effectiveMinRnN : dq.effectiveMinPnN);
+            const maxRole = sc === 'D' ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD) : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
+            if (curRole < minRole) {
+              score += 68 + (minRole - curRole) * 6;
+              reasons.push(`กะ ${sc} ยังขาดคน (${curRole}/${minRole})`);
+            } else {
+              score += Math.max(0, (maxRole - curRole)) * 5;
+            }
+
+            // 3) ทรงเวรมาตรฐาน & หลีกเลี่ยง N_D
+            if (safe.createsNxd) {
+              score -= 95;
+            } else if (safe.createsSmoothTransition) {
+              score += 18;
+              reasons.push('ต่อเนื่องทรงเวรเดิม');
+            }
+            if (safe.streakLen >= 5) {
+              score -= 8; // กระจายไม่ให้ติด 5 เวรบ่อยเกินจำเป็น
+            }
+
+            // 4) ความชอบวันในสัปดาห์จากประวัติการขอกะ/ขอหยุด
+            const dowAff = hist?.dow_affinity?.[dow] || 0;
+            score += dowAff;
+            if (dowAff >= 6 && reasons.length < 2) {
+              reasons.push('ตรงช่วงวันที่มักขึ้นเวร');
+            }
+
+            if (!best || score > best.score) {
+              best = {
+                date: dStr,
+                shift_code: sc,
+                score,
+                nextD,
+                nextN,
+                createsNxd: safe.createsNxd,
+                reason_th: reasons.slice(0, 2).join(' • ') || `กะ ${sc} ยังว่าง (${curRole}/${maxRole})`
+              };
+            }
+          }
+        }
+        return best;
+      };
+
+      // รอบแรกบังคับกรอบความเท่าเทียม ±maxDnSpread อย่างเคร่งครัด หากไม่มีช่องว่างเลยจึงผ่อนผันเพื่อให้ชั่วโมงครบ
+      let chosen = evaluateOptions(true);
+      let usedRelaxedSpread = false;
+      if (!chosen && !isDayOnly) {
+        chosen = evaluateOptions(false);
+        if (chosen) usedRelaxedSpread = true;
+      }
+
+      if (chosen) {
+        simGrid[sid][chosen.date] = chosen.shift_code;
+        if (staff.staff_type === 'RN') simDayCounts[chosen.date][chosen.shift_code].rn++;
+        else simDayCounts[chosen.date][chosen.shift_code].pn++;
+
+        stState.simD = chosen.nextD;
+        stState.simN = chosen.nextN;
+        stState.simHours = Math.round((stState.simHours + 12) * 100) / 100;
+        stState.remainingToFill = Math.max(0, stState.remainingToFill - 1);
+        stState.addedShifts.push({
+          work_date: chosen.date,
+          shift_code: chosen.shift_code,
+          hours: 12,
+          is_partial_shift: false,
+          is_adhoc: false,
+          custom_start_time: '',
+          custom_end_time: '',
+          assigned_zone: '',
+          relaxed_spread: usedRelaxedSpread,
+          reason_th: usedRelaxedSpread
+            ? `${chosen.reason_th} (ผ่อนผันกรอบ D:N เนื่องจากอีกกะเต็ม)`
+            : chosen.reason_th
+        });
+        anyPlacedThisWave = true;
+      } else {
+        stState.unfilledCount += stState.remainingToFill;
+        stState.remainingToFill = 0;
+        stState.unfilledReason = 'วันว่างที่เหลือเต็มโควตากะของแผนก หรือติดกฎความปลอดภัย (ห้าม ND / เกิน 3 วันติด)';
+      }
+    }
+
+    if (!anyPlacedThisWave) break;
+  }
+
+  // ==================== PHASE 2: EXACT REMAINDER SHORT-SHIFT FILL (4 / 8 ชม.) ====================
+  // เติมเศษชั่วโมงที่เหลือ (< 12 ชม.) ด้วยกะเช้าสั้น Ad-Hoc (เช่น D4 = 07:00–11:00, D8 = 07:00–15:00)
+  // เพื่อให้ยอดรวม = เกณฑ์ชั่วโมง/เดือน เป๊ะ 100% โดยไม่เกินเกณฑ์แม้แต่ชั่วโมงเดียว
+  const remainderCandidates = Object.values(staffStates)
+    .filter(stState => stState.remainingRemainderHours > 0)
+    .sort((a, b) => b.remainingRemainderHours - a.remainingRemainderHours);
+
+  for (const stState of remainderCandidates) {
+    const remHrs = stState.remainingRemainderHours;
+    if (remHrs <= 0) continue;
+    const { staff, hist, isDayOnly } = stState;
+    const sid = staff.staff_id;
+    const lockedSet = lockedDatesByStaff[sid];
+    const getSimShift = (d) => simGrid[sid][d] || '';
+    const shortWin = buildShortDayShiftWindow(remHrs);
+    const isRn = staff.staff_type === 'RN';
+
+    const evaluateShortOptions = (enforceStrictSpread) => {
+      let best = null;
+      const currAbs = Math.abs(stState.simD - stState.simN);
+      const nextD = stState.simD + 1;
+      const nextN = stState.simN;
+      const nextAbs = Math.abs(nextD - nextN);
+
+      if (!isDayOnly && enforceStrictSpread && nextAbs > clampedSpread && nextAbs >= currAbs) {
+        return null;
+      }
+
+      for (const dStr of days) {
+        if (lockedSet.has(dStr) || simGrid[sid][dStr]) continue;
+        const safe = canSafelyPlaceSimulatedShift({
+          staff,
+          dStr,
+          shiftCode: 'D',
+          getSimShift,
+          simDayCounts,
+          dailyQuotaByDate
+        });
+        if (!safe.ok) continue;
+
+        const dow = new Date(`${dStr}T00:00:00Z`).getUTCDay();
+        const dq = dailyQuotaByDate[dStr];
+        const dc = simDayCounts[dStr];
+        const curRole = isRn ? dc.D.rn : dc.D.pn;
+        const minRole = isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD;
+        const maxRole = isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD;
+
+        let score = 0;
+        if (curRole < minRole) score += 68 + (minRole - curRole) * 6;
+        else score += Math.max(0, maxRole - curRole) * 5;
+        if (safe.createsNxd) score -= 95;
+        else if (safe.createsSmoothTransition) score += 16;
+        if (safe.streakLen >= 5) score -= 10;
+        score += (hist?.dow_affinity?.[dow] || 0);
+
+        if (!best || score > best.score) {
+          best = { date: dStr, score };
+        }
+      }
+      return best;
+    };
+
+    let chosenShort = evaluateShortOptions(true);
+    let relaxedShort = false;
+    if (!chosenShort) {
+      chosenShort = evaluateShortOptions(false);
+      if (chosenShort) relaxedShort = true;
+    }
+
+    if (chosenShort) {
+      simGrid[sid][chosenShort.date] = 'D';
+      if (isRn) simDayCounts[chosenShort.date].D.rn++;
+      else simDayCounts[chosenShort.date].D.pn++;
+
+      stState.simD += 1;
+      stState.simHours = Math.round((stState.simHours + shortWin.hours) * 100) / 100;
+      stState.remainingRemainderHours = 0;
+      stState.addedShifts.push({
+        work_date: chosenShort.date,
+        shift_code: 'D',
+        hours: shortWin.hours,
+        is_partial_shift: true,
+        is_adhoc: true,
+        custom_start_time: shortWin.start,
+        custom_end_time: shortWin.end,
+        assigned_zone: shortWin.label,
+        relaxed_spread: relaxedShort,
+        reason_th: `กะเช้าสั้น ${shortWin.hours} ชม. (${shortWin.start}–${shortWin.end}) เติมให้ครบเกณฑ์ ${stState.targetHours} ชม. พอดี`
+      });
+    } else {
+      stState.unfilledCount += 1;
+      stState.unfilledReason = stState.unfilledReason || `ไม่พบวันว่างสำหรับเติมกะสั้น ${shortWin.hours} ชม. (โควตากะ D เต็มหรือติดกฎความปลอดภัย)`;
+    }
+  }
+
+  // นับจำนวนช่อง [Auto-Fill] ที่มีอยู่เดิมในเดือนนี้ (สำหรับปุ่ม Undo)
+  const existingAutoFillCount = unitRosterEntries.filter(
+    r => r.work_date >= monthStart &&
+      r.work_date <= monthEnd &&
+      isAutoFillNote(r.note)
+  ).length;
+
+  // สรุปผลรายบุคคลเพื่อส่งให้ UI แสดงตารางเปรียบเทียบอย่างโปร่งใส
+  const staffProposals = staffList.map(st => {
+    const s = staffStates[st.staff_id];
+    const addedSorted = [...s.addedShifts].sort((a, b) => a.work_date.localeCompare(b.work_date));
+    const beforeDiff = s.beforeD - s.beforeN;
+    const afterDiff = s.simD - s.simN;
+    const beforeFair = classifyDnFairnessStatus(beforeDiff, idealSpread, clampedSpread, s.isDayOnly);
+    const afterFair = classifyDnFairnessStatus(afterDiff, idealSpread, clampedSpread, s.isDayOnly);
+
+    return {
+      staff_id: st.staff_id,
+      employee_code: st.employee_code || '',
+      full_name: st.full_name,
+      staff_type: st.staff_type,
+      clinical_ladder: st.clinical_ladder || '',
+      is_day_only: s.isDayOnly,
+      is_explicit_day_only: s.isExplicitDayOnly,
+      target_hours: s.targetHours,
+      before_hours: s.beforeHours,
+      base_table_hours: s.baseTableHours,
+      pending_hours_counted: s.pendingHoursCounted,
+      shortfall_hours_before: Math.max(0, s.targetHours - s.beforeHours),
+      shifts_needed: s.shiftsNeeded,
+      after_hours: s.simHours,
+      shortfall_hours_after: Math.max(0, s.targetHours - s.simHours),
+      before_d: s.beforeD,
+      before_n: s.beforeN,
+      before_dn_diff: beforeDiff,
+      before_fairness: beforeFair,
+      after_d: s.simD,
+      after_n: s.simN,
+      after_dn_diff: afterDiff,
+      after_fairness: afterFair,
+      history: {
+        prev_d: s.hist?.prev_d || 0,
+        prev_n: s.hist?.prev_n || 0,
+        prev_diff: s.hist?.prev_diff || 0,
+        night_comp_credit: s.hist?.night_comp_credit || 0
+      },
+      proposed_shifts: addedSorted,
+      unfilled_shifts_count: s.unfilledCount,
+      unfilled_reason: s.unfilledReason
+    };
+  });
+
+  const deficitStaffList = staffProposals.filter(p => p.shifts_needed > 0);
+  const totalProposedShifts = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.length, 0);
+  const totalProposedHours = Math.round(
+    deficitStaffList.reduce(
+      (acc, p) => acc + p.proposed_shifts.reduce((s, x) => s + Number(x.hours || 12), 0),
+      0
+    ) * 100
+  ) / 100;
+  const totalProposedD = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.shift_code === 'D' && !x.is_partial_shift).length, 0);
+  const totalProposedN = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.shift_code === 'N').length, 0);
+  const totalProposedPartial = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.is_partial_shift).length, 0);
+  const fullyResolvedCount = deficitStaffList.filter(p => p.after_hours >= p.target_hours).length;
+  const imbalancedAfterCount = staffProposals.filter(p => !p.is_day_only && Math.abs(p.after_dn_diff) > clampedSpread).length;
+
+  return {
+    unit: {
+      unit_id: unit.unit_id,
+      unit_name: unit.unit_name,
+      unit_code: unit.unit_code || unit.unit_id
+    },
+    month: monthStr,
+    days_in_month: days.length,
+    standard_workdays: standardWorkdays,
+    weekend_and_holiday_count: weekendAndHolidayCount,
+    standard_monthly_hours: standardMonthlyHours,
+    std_hours_per_day: Number(compensationPolicy?.std_hours_per_day ?? SYSTEM_DEFAULTS.STD_HOURS_PER_DAY) || SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
+    options: {
+      target_mode: String(targetMode).toUpperCase() === 'QUOTA_SHIFTS' ? 'QUOTA_SHIFTS' : 'STANDARD_HOURS',
+      exact_target_cap: true,
+      max_dn_spread: clampedSpread,
+      ideal_dn_spread: idealSpread,
+      respect_pending_requests: Boolean(respectPendingRequests),
+      day_only_staff_ids: Array.from(effectiveDayOnlySet)
+    },
+    summary: {
+      total_active_staff: staffList.length,
+      deficit_staff_count: deficitStaffList.length,
+      fully_resolved_staff_count: fullyResolvedCount,
+      partially_resolved_staff_count: deficitStaffList.length - fullyResolvedCount,
+      total_proposed_shifts: totalProposedShifts,
+      total_proposed_hours: totalProposedHours,
+      proposed_d_count: totalProposedD,
+      proposed_n_count: totalProposedN,
+      proposed_partial_count: totalProposedPartial,
+      imbalanced_after_count: imbalancedAfterCount,
+      existing_autofill_cells_count: existingAutoFillCount
+    },
+    deficit_staff: deficitStaffList,
+    all_staff: staffProposals
+  };
+}
+
+/**
+ * บันทึกรายการกะที่หัวหน้าพยาบาลยืนยันจากหน้า Preview ลงตารางเวร (Zero-Overwrite 100%)
+ */
+function applyDeficitAndFairnessFill({
+  storage,
+  unit,
+  monthStr,
+  placements = [],
+  dayOnlyStaffIds = null
+}) {
+  if (!unit) throw new Error('ไม่พบข้อมูลหอผู้ป่วย/แผนก');
+  if (Array.isArray(dayOnlyStaffIds)) {
+    savePersistedDayOnlyStaffSet(storage, dayOnlyStaffIds);
+  }
+
+  const { days } = getMonthDays(monthStr);
+  const validDaySet = new Set(days);
+  const activeStaff = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
+  const staffMap = Object.fromEntries(activeStaff.map(s => [s.staff_id, s]));
+
+  // ดึงข้อมูลช่องเวรทั้งหมดในเดือนนี้เพื่อป้องกันการเขียนทับ 100%
+  const existingRows = storage.getRosterRange({ startDate: days[0], endDate: days[days.length - 1] });
+  const occupiedKeySet = new Set();
+  for (const r of existingRows) {
+    if (r.shift_code) {
+      occupiedKeySet.add(`${r.staff_id}_${r.work_date}`);
+    }
+  }
+
+  let appliedCount = 0;
+  let skippedOccupiedCount = 0;
+  let skippedRuleConflictCount = 0;
+  const skippedConflicts = [];
+  const appliedItems = [];
+
+  const sortedPlacements = [...(placements || [])].sort((a, b) =>
+    String(a?.work_date || '').localeCompare(String(b?.work_date || ''))
+  );
+
+  for (const item of sortedPlacements) {
+    const staffId = String(item?.staff_id || '').trim();
+    const workDate = String(item?.work_date || '').trim();
+    const shiftCode = String(item?.shift_code || '').trim().toUpperCase();
+    const st = staffMap[staffId];
+    if (!st || !validDaySet.has(workDate) || (shiftCode !== 'D' && shiftCode !== 'N')) continue;
+
+    const cellKey = `${staffId}_${workDate}`;
+    if (occupiedKeySet.has(cellKey)) {
+      skippedOccupiedCount++;
+      continue;
+    }
+
+    // ตรวจกฎความปลอดภัยและโควตารายวันอีกครั้งก่อนเขียนลง DB (กันกรณีผู้ใช้ปรับสลับ D/N ในหน้า Preview แล้วชน ND หรือเกินเพดาน)
+    const ruleCheck = checkSingleAssignmentRules({
+      storage,
+      staff: st,
+      workDate,
+      targetShiftCode: shiftCode,
+      allowSystemNxd: true,
+      allowSixConsecutive: false
+    });
+    if (!ruleCheck.valid) {
+      skippedRuleConflictCount++;
+      skippedConflicts.push({
+        staff_id: staffId,
+        full_name: st.full_name,
+        work_date: workDate,
+        shift_code: shiftCode,
+        code: ruleCheck.code,
+        message: ruleCheck.message
+      });
+      continue;
+    }
+
+    const quotaCheck = checkShiftTotalQuotaRule({
+      storage,
+      unit,
+      staff: st,
+      workDate,
+      targetShiftCode: shiftCode,
+      isOvertime: false
+    });
+    if (!quotaCheck.valid) {
+      skippedRuleConflictCount++;
+      skippedConflicts.push({
+        staff_id: staffId,
+        full_name: st.full_name,
+        work_date: workDate,
+        shift_code: shiftCode,
+        code: quotaCheck.code,
+        message: quotaCheck.message
+      });
+      continue;
+    }
+
+    const defaultDutyRole = unit.unit_type === 'OPD'
+      ? (st.staff_type === 'RN' ? 'TRIAGE' : 'ROOM_ASSIST')
+      : 'BEDSIDE';
+    const rawCStart = String(item?.custom_start_time || '').trim();
+    const rawCEnd = String(item?.custom_end_time || '').trim();
+    const hasCustomWindow = HM_TIME_RE.test(rawCStart) && HM_TIME_RE.test(rawCEnd);
+    const assignedZone = hasCustomWindow && item?.assigned_zone
+      ? String(item.assigned_zone).trim().slice(0, 20)
+      : '';
+    const cleanReason = String(item?.reason_th || 'เติมกะให้ครบชั่วโมง/สมดุล D:N').slice(0, 110);
+
+    storage.upsertRosterCell({
+      unit_id: unit.unit_id,
+      staff_id: staffId,
+      work_date: workDate,
+      shift_code: shiftCode,
+      duty_role: defaultDutyRole,
+      assigned_zone: assignedZone,
+      is_overtime: false,
+      roster_status: 'DRAFT',
+      note: `${AUTO_FILL_PREFIX} ${cleanReason}`,
+      custom_start_time: hasCustomWindow ? rawCStart : '',
+      custom_end_time: hasCustomWindow ? rawCEnd : '',
+      is_adhoc: hasCustomWindow
+    });
+    occupiedKeySet.add(cellKey);
+    appliedCount++;
+    appliedItems.push({
+      staff_id: staffId,
+      full_name: st.full_name,
+      work_date: workDate,
+      shift_code: shiftCode,
+      is_adhoc: hasCustomWindow,
+      custom_start_time: hasCustomWindow ? rawCStart : '',
+      custom_end_time: hasCustomWindow ? rawCEnd : '',
+      assigned_zone: assignedZone
+    });
+  }
+
+  return {
+    appliedCount,
+    skippedOccupiedCount,
+    skippedRuleConflictCount,
+    skippedConflicts,
+    appliedItems
+  };
+}
+
+/**
+ * ยกเลิกเฉพาะช่องเวรที่ระบบเติมอัตโนมัติ ([Auto-Fill]) ในเดือนและแผนกที่ระบุ (Undo 100%)
+ */
+function undoDeficitAndFairnessFill({ storage, unit, monthStr }) {
+  if (!unit) throw new Error('ไม่พบข้อมูลหอผู้ป่วย/แผนก');
+  const { days } = getMonthDays(monthStr);
+  const rows = storage.getRosterRange({
+    unitId: unit.unit_id,
+    startDate: days[0],
+    endDate: days[days.length - 1]
+  });
+
+  let removedCount = 0;
+  for (const r of rows) {
+    if (isAutoFillNote(r.note)) {
+      storage.deleteRosterCell(r.staff_id, r.work_date);
+      removedCount++;
+    }
+  }
+  return { removedCount };
+}
+
+module.exports = {
+  AUTO_FILL_PREFIX,
+  loadPersistedDayOnlyStaffSet,
+  savePersistedDayOnlyStaffSet,
+  classifyDnFairnessStatus,
+  previewDeficitAndFairnessFill,
+  applyDeficitAndFairnessFill,
+  undoDeficitAndFairnessFill
+};

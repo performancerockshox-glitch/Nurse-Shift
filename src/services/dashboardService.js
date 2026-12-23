@@ -113,6 +113,23 @@ function buildCommandDashboard(storage, options = {}) {
 
   const wards = [];
   const actionItems = [];
+  const dailyTrendMap = {};
+  for (const iso of days) {
+    dailyTrendMap[iso] = {
+      date: iso,
+      day_num: Number(iso.slice(8, 10)),
+      d_rn: 0,
+      d_pn: 0,
+      d_total: 0,
+      n_rn: 0,
+      n_pn: 0,
+      n_total: 0,
+      min_d: 0,
+      min_n: 0,
+      is_holiday: Boolean(holidayMap[iso]),
+      holiday_name: holidayMap[iso]?.holiday_name_th || ''
+    };
+  }
 
   for (const unit of targetUnits) {
     totalBeds += Number(unit.bed_or_room_count || 0);
@@ -158,6 +175,27 @@ function buildCommandDashboard(storage, options = {}) {
     if (uCrit > 0) unitsWithCritical++;
     if (uCrit === 0 && uWarn === 0 && currentMonthEntries.length > 0) cleanUnits++;
 
+    // Aggregate daily staffing trend across all days of the month (for Line/Area Chart)
+    for (const iso of days) {
+      const dtRec = dailyTrendMap[iso];
+      if (!dtRec) continue;
+      const hm = evalRes.dailyHeatmap?.[iso] || {};
+      const hmDayD = hm.D || {};
+      const hmDayN = hm.N || {};
+      const dRn = Number(hmDayD.rn || 0);
+      const dPn = Number(hmDayD.pn || 0);
+      const nRn = Number(hmDayN.rn || 0);
+      const nPn = Number(hmDayN.pn || 0);
+      dtRec.d_rn += dRn;
+      dtRec.d_pn += dPn;
+      dtRec.d_total += dRn + dPn;
+      dtRec.n_rn += nRn;
+      dtRec.n_pn += nPn;
+      dtRec.n_total += nRn + nPn;
+      dtRec.min_d += Number(hmDayD.minRn ?? unit.min_rn_day ?? 0) + Number(hmDayD.minPn ?? unit.min_pn_day ?? 0);
+      dtRec.min_n += Number(hmDayN.minRn ?? unit.min_rn_night ?? 0) + Number(hmDayN.minPn ?? unit.min_pn_night ?? 0);
+    }
+
     // Today / Focus day heatmap
     const hmDay = evalRes.dailyHeatmap?.[focusDayIso] || {};
     const hmD = hmDay.D || { rn: 0, pn: 0, inCharge: 0, minRn: unit.min_rn_day || 0, minPn: unit.min_pn_day || 0, status: 'EMPTY' };
@@ -185,8 +223,12 @@ function buildCommandDashboard(storage, options = {}) {
     let uShifts = 0;
     let uOtShifts = 0;
 
+    const staffStatMap = Array.isArray(evalRes.staffStats)
+      ? Object.fromEntries(evalRes.staffStats.map(item => [item.staff_id, item]))
+      : (evalRes.staffStats || {});
+
     for (const st of unitStaff) {
-      const stat = evalRes.staffStats?.[st.staff_id];
+      const stat = staffStatMap[st.staff_id];
       if (!stat) continue;
       uRegPay += Number(stat.regular_allowance || 0);
       uOtPay += Number(stat.ot_allowance || 0);
@@ -453,6 +495,7 @@ function buildCommandDashboard(storage, options = {}) {
       }
     },
     wards,
+    daily_trend: days.map(iso => dailyTrendMap[iso]),
     action_items: actionItems.slice(0, 12),
     recent_audits: recentAudits,
     generated_at: new Date().toISOString()

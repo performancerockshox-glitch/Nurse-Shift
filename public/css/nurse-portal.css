@@ -631,53 +631,55 @@ body {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 34px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 8px;
-  font-size: 12px;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 2px;
+  border-radius: 0;
+  font-size: 12.5px;
   font-weight: 700;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .cal-shift-badge.s-D {
-  background: #e0f2fe;
+  background: transparent;
   color: #0369a1;
-  border: 1px solid #bae6fd;
+  border: none;
 }
 
 .cal-shift-badge.s-N {
-  background: #e0e7ff;
+  background: transparent;
   color: #3730a3;
-  border: 1px solid #c7d2fe;
+  border: none;
 }
 
 .cal-shift-badge.s-OFF {
-  background: #f1f5f9;
+  background: transparent;
   color: #dc2626;
-  border: 1px solid #e2e8f0;
+  border: none;
   font-size: 11px;
 }
 
 .cal-shift-badge.s-V,
 .cal-shift-badge.s-VAC {
-  background: #ccfbf1;
+  background: transparent;
   color: #0f766e;
-  border: 1px solid #5eead4;
+  border: none;
   font-size: 11px;
 }
 
 .cal-shift-badge.s-SICK {
-  background: #ffe4e6;
+  background: transparent;
   color: #be123c;
-  border: 1px solid #fda4af;
+  border: none;
   font-size: 10.5px;
 }
 
 .cal-shift-badge.s-TRN {
-  background: #fef3c7;
+  background: transparent;
   color: #b45309;
-  border: 1px solid #fcd34d;
+  border: none;
   font-size: 11px;
 }
 
@@ -803,15 +805,119 @@ body {
 .lg-dot {
   width: 9px;
   height: 9px;
-  border-radius: 3px;
+  border-radius: 50%;
   display: inline-block;
 }
 
-.dot-d { background: #0284c7; }
-.dot-n { background: #4338ca; }
-.dot-off { background: #ef4444; }
-.dot-pend { background: #f59e0b; }
-.dot-avail { background: #22c55e; border-radius: 50%; }
+.dot-d { background: #2563eb; }
+.dot-n { background: #7c3aed; }
+.dot-off { background: #94a3b8; }
+.dot-hol { background: #ef4444; }
+.dot-pend { background: #38bdf8; }
+.dot-avail { background: #16a34a; }
+
+/* Desktop defaults for new mobile-only elements */
+.mobile-hero-wrap,
+.kpi-mobile-icon,
+.mobile-seg-pill,
+.mobile-cal-month-nav,
+.cal-mobile-dot {
+  display: none;
+}
+
+.cal-cell-other {
+  min-height: 76px;
+  border-radius: 14px;
+  background: rgba(241, 245, 249, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 8px 4px;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  user-select: none;
+}
+
+/* Account Tab Styling */
+.account-profile-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+  border: 1px solid #dbeafe;
+  margin-bottom: 14px;
+}
+
+.account-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.account-info-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.account-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px dashed #e2e8f0;
+  font-size: 13px;
+}
+
+.account-info-row:last-child {
+  border-bottom: none;
+}
+
+.account-info-row span {
+  color: var(--muted);
+}
+
+.account-action-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.account-action-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.account-action-btn.danger {
+  color: #dc2626;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.account-action-btn.primary {
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
 
 /* ==================== ACTION PANEL / BOTTOM SHEET ==================== */
 .sheet-backdrop {
@@ -1079,7 +1185,7 @@ body {
 
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
 }
 
@@ -1209,151 +1315,648 @@ body {
 }
 
 @media (max-width: 767px) {
+  body {
+    background: #f4f6fb;
+  }
+
   .portal-app {
-    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+    padding-bottom: calc(92px + env(safe-area-inset-bottom));
   }
 
   .hide-sm {
     display: none !important;
   }
 
-  .portal-header-inner {
-    padding: 10px 12px;
-  }
-
-  .portal-horizon-bar {
-    padding: 0 12px 8px;
-    font-size: 11.5px;
-  }
-
-  .portal-main {
-    padding: 12px 10px 16px;
+  /* Hide desktop sticky header on mobile; replaced by Native Blue Hero Card */
+  .portal-header {
+    display: none;
   }
 
   .desktop-seg-tabs {
     display: none;
   }
 
-  .mini-kpi-grid {
-    gap: 8px;
-    margin-bottom: 12px;
+  /* ==================== 1. MOBILE ROYAL BLUE HERO CARD ==================== */
+  .mobile-hero-wrap {
+    display: block;
+    padding: calc(14px + env(safe-area-inset-top)) 14px 0;
   }
 
-  .mini-kpi-card {
-    padding: 10px 10px;
+  .mobile-hero-card {
+    background: #23B3AE;
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 15px 15px 15px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: 0 10px 24px rgba(35, 179, 174, 0.28);
+  }
+
+  .mobile-hero-left {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobile-avatar-wrap {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    flex-shrink: 0;
+  }
+
+  .mobile-avatar-circle {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: #cbd5e1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.08);
+  }
+
+  .mobile-avatar-badge {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #dc2626;
+    font-size: 9.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+    border: 1.5px solid #ffffff;
+  }
+
+  .mobile-avatar-badge.rn {
+    color: #1d4ed8;
+  }
+
+  .mobile-avatar-badge.pn {
+    color: #059669;
+  }
+
+  .mobile-hero-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mobile-greeting {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: #ffffff;
+  }
+
+  .mobile-fullname {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-date-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.86);
+    margin-top: 2px;
+  }
+
+  .mobile-quota-btn {
+    width: 62px;
+    height: 60px;
+    flex-shrink: 0;
     border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 4px;
+    cursor: pointer;
+    transition: transform 0.14s ease, background 0.14s ease;
+  }
+
+  .mobile-quota-btn:active {
+    transform: scale(0.95);
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  .mobile-quota-btn span {
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  /* ==================== 2. MAIN CONTAINER & UNIFIED 3-COL KPI CARD ==================== */
+  .portal-main {
+    padding: 12px 14px 16px;
+  }
+
+  .mini-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    margin-bottom: 13px;
+    background: #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+    padding: 13px 6px 12px;
+    border: 1px solid rgba(226, 232, 240, 0.65);
+  }
+
+  .mini-kpi-card,
+  .mini-kpi-card.accent-pay {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 2px 6px;
+    align-items: center;
+    text-align: center;
+    gap: 3px;
+    position: relative;
+  }
+
+  .mini-kpi-card:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 14%;
+    bottom: 14%;
+    width: 1px;
+    background: #f1f5f9;
+  }
+
+  .kpi-desktop-ico {
+    display: none;
+  }
+
+  .kpi-mobile-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 3px;
+  }
+
+  .kpi-mobile-icon.orange { color: #ea580c; }
+  .kpi-mobile-icon.red { color: #dc2626; }
+  .kpi-mobile-icon.blue { color: #2563eb; }
+
+  .kpi-tone-orange .mini-kpi-label,
+  .kpi-tone-orange .mini-kpi-val { color: #d97706; }
+
+  .kpi-tone-red .mini-kpi-label,
+  .kpi-tone-red .mini-kpi-val { color: #dc2626; }
+
+  .kpi-tone-blue .mini-kpi-label,
+  .kpi-tone-blue .mini-kpi-val { color: #2563eb; }
+
+  .mini-kpi-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.25;
   }
 
   .mini-kpi-val {
-    font-size: 16px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.25;
   }
 
+  .mini-kpi-sub {
+    font-size: 10px;
+    color: #94a3b8;
+    line-height: 1.2;
+  }
+
+  /* ==================== 3. MOBILE 2-SEGMENT PILL TOGGLE (ปฏิทิน | คำขอ) ==================== */
+  .mobile-seg-pill {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    background: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 5px 16px rgba(15, 23, 42, 0.06);
+    margin-bottom: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(226, 232, 240, 0.7);
+  }
+
+  .mseg-btn {
+    border: none;
+    background: transparent;
+    color: #1e293b;
+    font-size: 14px;
+    font-weight: 700;
+    min-height: 42px;
+    padding: 8px 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.18s ease;
+  }
+
+  .mseg-btn.active {
+    background: #23B3AE;
+    color: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(35, 179, 174, 0.28);
+  }
+
+  .mseg-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #ef4444;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ==================== 4. MINIMALIST CALENDAR CARD ==================== */
   .frosted-card {
-    padding: 14px 12px;
+    background: #ffffff;
+    border: 1px solid rgba(226, 232, 240, 0.7);
+    padding: 14px 10px 12px;
     border-radius: 18px;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.055);
   }
 
-  .cal-grid,
+  .calendar-card .calendar-card-head {
+    display: none;
+  }
+
+  .mobile-cal-month-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 10px;
+  }
+
+  .mcal-nav-btn {
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #0f172a;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  .mcal-nav-btn:active {
+    background: #f1f5f9;
+  }
+
+  .mcal-month-title {
+    font-size: 16.5px;
+    font-weight: 700;
+    color: #0f172a;
+    letter-spacing: -0.01em;
+  }
+
   .cal-weekdays {
-    gap: 4px;
+    gap: 2px;
+    margin-bottom: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #1e293b;
+  }
+
+  .cal-weekdays .wk-sun,
+  .cal-weekdays .wk-sat {
+    color: #1e293b;
+  }
+
+  .cal-grid {
+    gap: 2px 2px;
+  }
+
+  .cal-cell-empty,
+  .cal-cell-other {
+    min-height: 48px;
+    border-radius: 10px;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 5px;
+    gap: 3px;
+    color: #94a3b8;
+    font-size: 14.5px;
+    font-weight: 400;
+  }
+
+  .cal-cell-other .other-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #cbd5e1;
   }
 
   .cal-day-btn {
-    min-height: 62px;
-    padding: 5px 3px;
+    min-height: 48px;
+    padding: 3px 1px 3px;
     border-radius: 11px;
+    border: none;
+    background: transparent;
+    justify-content: flex-start;
+    gap: 1px;
+    box-shadow: none;
+  }
+
+  .cal-day-btn:hover {
+    transform: none;
+    background: #f8fafc;
+  }
+
+  .cal-day-btn.is-weekend,
+  .cal-day-btn.is-holiday {
+    background: transparent;
+    border: none;
+  }
+
+  .cal-day-btn.is-selected {
+    background: #eff6ff;
+    border: none;
+    box-shadow: none;
   }
 
   .cal-day-top {
-    font-size: 11px;
+    justify-content: center;
+    position: relative;
+    padding: 0;
   }
 
+  .cal-day-num {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: 500;
+    color: #0f172a;
+    line-height: 1;
+  }
+
+  .cal-day-btn.is-weekend .cal-day-num {
+    color: #0f172a;
+  }
+
+  .cal-day-btn.is-holiday .cal-day-num {
+    color: #dc2626;
+    font-weight: 600;
+  }
+
+  .cal-day-btn.is-today .cal-day-num {
+    background: transparent;
+    color: #0f172a;
+    border: 1.5px solid #94a3b8;
+    font-weight: 600;
+    padding: 0;
+  }
+
+  .cal-day-btn.is-selected .cal-day-num {
+    background: #1f51be;
+    color: #ffffff;
+    border-color: #1f51be;
+    font-weight: 700;
+  }
+
+  .cal-hol-flag {
+    display: none;
+  }
+
+  /* Micro shift label + colored dot underneath (Choice A2) */
   .cal-shift-badge {
-    min-width: 28px;
-    height: 21px;
-    font-size: 11px;
-    padding: 0 4px;
+    min-width: auto;
+    height: 14px;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: none;
+    letter-spacing: -0.01em;
+  }
+
+  .cal-shift-badge.s-EMPTY {
+    display: none;
   }
 
   .cal-shift-badge.is-incharge-star {
-    width: 24px;
-    min-width: 24px;
-    height: 24px;
+    width: 16px;
+    min-width: 16px;
+    height: 16px;
     padding: 0;
   }
 
   .cal-star-svg {
-    width: 24px;
-    height: 24px;
+    width: 16px;
+    height: 16px;
   }
 
   .cal-star-label {
-    font-size: 9px;
+    font-size: 7.5px;
+    padding-top: 1px;
+  }
+
+  .cal-star-ot {
+    display: none;
+  }
+
+  .cal-day-foot {
+    margin-top: 1px;
+  }
+
+  .cal-pend-tag {
+    display: none;
+  }
+
+  .avail-dot {
+    display: none;
+  }
+
+  .cal-mobile-dot {
+    display: inline-block;
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .cal-mobile-dot.mdot-d { background: #2563eb; }
+  .cal-mobile-dot.mdot-n { background: #7c3aed; }
+  .cal-mobile-dot.mdot-off { background: #94a3b8; }
+  .cal-mobile-dot.mdot-leave { background: #ef4444; }
+  .cal-mobile-dot.mdot-trn { background: #14b8a6; }
+  .cal-mobile-dot.mdot-pend { background: #38bdf8; }
+  .cal-mobile-dot.mdot-hol { background: #ef4444; }
+  .cal-mobile-dot.mdot-open { background: #16a34a; }
+  .cal-mobile-dot.mdot-full { background: #cbd5e1; }
+
+  .cal-legend {
+    margin-top: 8px;
+    padding-top: 9px;
+    border-top: 1px solid #f1f5f9;
+    justify-content: center;
+    gap: 4px 7px;
+    font-size: 9.5px;
+    color: #475569;
+  }
+
+  .cal-legend span {
+    gap: 3px;
+  }
+
+  .lg-dot {
+    width: 6px;
+    height: 6px;
   }
 
   .summary-grid {
     grid-template-columns: 1fr;
   }
 
+  /* ==================== 5. BOTTOM NAV WITH FLOATING CENTER CLOCK FAB ==================== */
   .mobile-bottom-nav {
     position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: calc(10px + env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: 60;
-    background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid rgba(226, 232, 240, 0.95);
-    border-radius: 20px;
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
-    padding: 6px;
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    border-radius: 0;
+    box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.06);
+    padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: end;
+    gap: 0;
   }
 
   .mnav-btn {
     position: relative;
     border: none;
     background: transparent;
-    border-radius: 14px;
-    padding: 7px 4px;
+    border-radius: 10px;
+    padding: 4px 2px 2px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
+    gap: 3px;
+    color: #94a3b8;
+    font-size: 10.5px;
+    font-weight: 600;
     cursor: pointer;
+    transition: color 0.15s ease;
   }
 
   .mnav-btn.active {
-    background: #eff6ff;
-    color: var(--primary);
+    background: transparent;
+    color: #1f51be;
+    font-weight: 700;
   }
 
   .mnav-icon {
-    font-size: 17px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
     line-height: 1;
+  }
+
+  .mnav-label {
+    white-space: nowrap;
   }
 
   .mnav-badge {
     position: absolute;
-    top: 3px;
-    right: 18%;
-    min-width: 17px;
-    height: 17px;
+    top: 0;
+    right: 16%;
+    min-width: 16px;
+    height: 16px;
     padding: 0 4px;
     border-radius: 999px;
     background: #ef4444;
     color: #ffffff;
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    box-shadow: 0 0 0 1.5px #ffffff;
+  }
+
+  .mnav-fab-slot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    height: 44px;
+  }
+
+  .mnav-fab-btn {
+    position: absolute;
+    bottom: 2px;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    border: none;
+    background: #23B3AE;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 8px 20px rgba(35, 179, 174, 0.36), 0 0 0 4px #ffffff;
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .mnav-fab-btn:active {
+    transform: scale(0.93);
+    box-shadow: 0 4px 12px rgba(35, 179, 174, 0.32), 0 0 0 4px #ffffff;
   }
 }

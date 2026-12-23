@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN &amp; PN | เวร D 07:00-19:00 / N 19:00-07:00)</title>
-  <link rel="stylesheet" href="/css/app.css" />
+  <link rel="stylesheet" href="/css/app.css?v=20261222exact" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
   <link rel="stylesheet" href="/css/shadcn-datetime-picker.css" />
@@ -338,9 +338,13 @@
     <!-- 3. Main Floating Workspace Card ("Marketing • Tasks | Notes | Files" style) -->
     <main class="workspace main-stage-card">
       <div class="auth-user-card no-print" id="auth-user-card">
-        <div class="auth-user-meta">
-          <strong id="drawer-user-name">-</strong>
-          <span class="auth-user-role" id="drawer-user-role">-</span>
+        <div class="auth-banner-left">
+          <img src="/assets/gj_mahidol_banner_logo.png" alt="มหาวิทยาลัยมหิดล คณะแพทยศาสตร์ศิริราชพยาบาล ศูนย์การแพทย์กาญจนาภิเษก" class="web-banner-logo" />
+          <span class="auth-banner-divider" aria-hidden="true"></span>
+          <div class="auth-user-meta">
+            <strong id="drawer-user-name">-</strong>
+            <span class="auth-user-role" id="drawer-user-role">-</span>
+          </div>
         </div>
         <div class="auth-user-actions">
           <div class="live-shift-indicator" id="live-clock-badge-top">กำลังโหลดเวลา...</div>
@@ -501,7 +505,12 @@
 
             <div class="action-group">
               <button type="button" class="btn btn-float-blue" id="btn-assign-unit-staff-top"
-                title="เลือกพยาบาล RN/PN จากทะเบียนกลางเข้าประจำ Ward นี้">+ เลือกพยาบาลเข้า Ward</button>
+                title="เลือกพยาบาล RN/PN จากทะเบียนกลางเข้าประจำ Ward นี้">เลือกพยาบาลเข้า Ward</button>
+              <button type="button" class="btn btn-deficit-autofill" id="btn-open-deficit-autofill"
+                title="เติมกะอัตโนมัติให้พยาบาลที่ชั่วโมงทำงานไม่ครบเกณฑ์เดือนนี้ พร้อมเกลี่ยความเท่าเทียมสัดส่วนเวร D : N (แสดงหน้าพรีวิวให้ตรวจสอบก่อนบันทึกเสมอ)">
+                <span>เติมกะชม.ไม่ครบ &amp; เกลี่ย D:N</span>
+                <span class="deficit-btn-badge" id="deficit-staff-count-badge" style="display:none;">0</span>
+              </button>
               <button type="button" class="btn btn-success" id="btn-publish-roster">อนุมัติประกาศตารางเวร</button>
               <div class="action-right-group">
                 <div class="month-stepper">
@@ -512,7 +521,7 @@
                     title="เดือนถัดไป">▶</button>
                 </div>
                 <button type="button" class="btn btn-outline btn-sm lookback-toggle-btn" id="btn-toggle-lookback"
-                  title="แสดง/ซ่อนคอลัมน์รอยต่อ 6 วันสุดท้ายของเดือนก่อนหน้า (เพื่อเช็กกฎ NXD และเวรต่อเนื่องข้ามเดือนเหมือน Excel)">+ รอยต่อ 6 วันก่อน</button>
+                  title="แสดง/ซ่อนคอลัมน์รอยต่อ 6 วันสุดท้ายของเดือนก่อนหน้า (เพื่อเช็กเวรต่อเนื่อง 5-6 วันและรอยต่อกะข้ามเดือนเหมือน Excel)">+ รอยต่อ 6 วันก่อน</button>
                 <button type="button" class="btn btn-outline btn-sm sim-pending-toggle-btn" id="btn-toggle-simulate-pending"
                   title="เปิด/ปิดโหมดจำลองคำขอจองกะและขอหยุดที่รออนุมัติ (PENDING) ซ้อนบนตารางเวร เพื่อดูภาพรวมก่อนกดอนุมัติจริง">จำลองคำขอรออนุมัติ (<span id="sim-pending-count-badge">0</span>)</button>
               </div>
@@ -630,6 +639,57 @@
 
         <!-- ==================== TAB 3: SHIFT SWAP & PRE-ROSTER LEAVE ==================== -->
         <section id="tab-swaps" class="tab-panel">
+          <!-- Auto-Approve In-Quota Master Policy Control -->
+          <div class="card auto-approve-policy-card no-print" id="auto-approve-policy-card">
+            <div class="aa-card-head">
+              <div class="aa-head-left">
+                <div class="aa-title-row">
+                  <h3>ระบบอนุมัติคำขออัตโนมัติเมื่อมีโควตาเหลือ (Auto-Approve In-Quota)</h3>
+                  <span class="aa-status-pill is-off" id="aa-status-pill">ปิด (รอหัวหน้าอนุมัติ)</span>
+                </div>
+                <p class="aa-sub-text">เมื่อพยาบาลกดจองเวรหรือขอหยุดเข้ามา หากช่องว่าง โควตารายวันเหลือ และผ่านกฎเหล็ก ระบบจะอนุมัติลงตาราง Draft ให้ทันที (หากโควตาเต็มจะสลับเข้าคิวสำรอง FIFO รอหัวหน้าพิจารณา)</p>
+              </div>
+              <div class="aa-head-right">
+                <label class="aa-master-switch" title="เปิด/ปิดระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือ">
+                  <input type="checkbox" id="aa-enabled-toggle" />
+                  <span class="aa-switch-slider"></span>
+                  <span class="aa-switch-label" id="aa-switch-label">ปิดใช้งาน</span>
+                </label>
+              </div>
+            </div>
+            <div class="aa-options-bar" id="aa-policy-options-row">
+              <label class="aa-opt-check">
+                <input type="checkbox" id="aa-shift-booking" checked />
+                <span>อนุมัติจองเวร D / N อัตโนมัติ</span>
+              </label>
+              <label class="aa-opt-check">
+                <input type="checkbox" id="aa-pre-off-only" checked />
+                <span>อนุมัติขอหยุด (OFF) อัตโนมัติ</span>
+              </label>
+              <label class="aa-opt-check">
+                <input type="checkbox" id="aa-dn-guard" checked />
+                <span>กันเหมาเวร N เกินกรอบ</span>
+                <select id="aa-max-dn-spread" title="กรอบผลต่าง N นำ D สูงสุดที่อนุมัติอัตโนมัติได้">
+                  <option value="3">±3 เวร</option>
+                  <option value="4" selected>±4 เวร</option>
+                  <option value="5">±5 เวร</option>
+                </select>
+              </label>
+              <label class="aa-opt-check">
+                <input type="checkbox" id="aa-draft-only" checked />
+                <span>เฉพาะตาราง Draft (ล็อกหลัง Publish)</span>
+              </label>
+              <label class="aa-opt-check">
+                <input type="checkbox" id="aa-self-cancel" checked />
+                <span>ให้เจ้าตัวยกเลิกเองได้ตอน Draft</span>
+              </label>
+              <button type="button" class="btn btn-sm btn-float-blue" id="btn-save-auto-approve-policy">บันทึกนโยบาย</button>
+            </div>
+            <div class="aa-policy-footnote">
+              หมายเหตุ: คำขอแลกเวร (SWAP) และวันลาที่มีเอกสาร (V / SICK / TRN) จะส่งเข้าคิวรอหัวหน้าตรวจสอบเสมอ • หากเวร N นำ D เกินกรอบที่กำหนด ระบบจะส่งเข้าคิวรออนุมัติเพื่อคุ้มครองความเท่าเทียมทั้งวอร์ด
+            </div>
+          </div>
+
           <div class="two-col-grid swap-layout">
             <div class="card">
               <div class="card-header">
@@ -637,7 +697,7 @@
                   <h3>จองเวรล่วงหน้า / ขอหยุด (ไม่เกิน 9 วันติด) / ขอแลกเวร (RN↔RN, PN↔PN)</h3>
                   <p style="color:#dc2626;">กฎระบบ: ห้ามจองเกิน 2 เดือนล่วงหน้า (เริ่มเปิดรอบเดือนใหม่ตั้งแต่วันที่ 1
                     เวลา 08:00 น. เป็นต้นไป)
-                    • รองรับรูปแบบ NNDDD และ DDDNN • ห้าม NXD (ดึก-หยุด-เช้า) • ห้ามหยุดต่อเนื่องเกิน 9 วัน •
+                    • รองรับ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN • ห้ามกดขอเวร N_D (ดึก-หยุด 1 วัน-เช้า; เฉพาะหัวหน้า/ระบบจัดตารางได้) • ห้ามกดขอ 6 เวรติด (DDDNNN) • ห้ามหยุดต่อเนื่องเกิน 9 วัน •
                     ตรวจโควตาการหยุดและโควตากะ • ห้าม D/N เกิน 3 วันติด</p>
                 </div>
               </div>
@@ -648,7 +708,7 @@
                     <select id="swap-req-type">
                       <option value="PRE_OFF_REQUEST">ขอหยุด / ลาล่วงหน้า (ต่อเนื่องห้ามเกิน 9 วัน + เช็กโควตาหยุด)
                       </option>
-                      <option value="SHIFT_BOOKING">ขอจองเวรล่วงหน้า (เวร D หรือ เวร N — ห้าม NXD / ห้ามเกิน 2
+                      <option value="SHIFT_BOOKING">ขอจองเวรล่วงหน้า (เวร D หรือ เวร N — ห้ามกดขอ N_D / ห้ามขอ 6 เวรติด / ห้ามเกิน 2
                         เดือนล่วงหน้า)</option>
                       <option value="SWAP">ขอแลกเวรกับเพื่อนร่วมวิชาชีพ (RN↔RN หรือ PN↔PN)</option>
                     </select>
@@ -968,7 +1028,7 @@
               <!-- Live Formula Guide Banner (Collapsible Suggestion Card) -->
               <div class="formula-guide-card" id="comp-formula-guide-card">
                 <div class="formula-guide-head">
-                  <div>
+                  <div class="formula-guide-title-row">
                     <span class="formula-badge-tag"><svg class="np-money-3d-icon" width="17" height="17" viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><linearGradient id="npBillTop" x1="2" y1="6" x2="28" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4ade80"></stop><stop offset="100%" stop-color="#16a34a"></stop></linearGradient><linearGradient id="npCoinGold" x1="16" y1="12" x2="29" y2="27" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fde047"></stop><stop offset="55%" stop-color="#f59e0b"></stop><stop offset="100%" stop-color="#d97706"></stop></linearGradient></defs><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"></rect><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"></rect><rect x="2" y="7" width="23" height="12" rx="3" fill="url(#npBillTop)" stroke="#bbf7d0" stroke-width="0.9"></rect><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"></rect><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"></circle><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"></circle><circle cx="23.5" cy="21" r="6.5" fill="#b45309"></circle><circle cx="23" cy="19.5" r="6.5" fill="url(#npCoinGold)" stroke="#fef08a" stroke-width="1"></circle><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"></circle></svg>ป้ายคำอธิบายสูตรการคำนวณค่าตอบแทน (อัปเดตสดตาม Master)</span>
                     <div class="formula-guide-sub">ระบบใช้สูตรด้านล่างนี้ในการคำนวณสรุปชั่วโมงและค่าตอบแทนรายเดือนของพยาบาลทุกคนแบบอัตโนมัติ</div>
                   </div>
@@ -1289,12 +1349,61 @@
           <!-- Row 1: 4 Floating Executive KPI Cards -->
           <div class="wf-kpi-grid" id="dash-kpi-grid" style="margin-top:12px;"></div>
 
-          <!-- Row 2: 2-Column Cost & Attendance Analytics + Action Center -->
+          <!-- Row 2: Graph 1 — Daily Shift Staffing Trend (Area/Line Chart) -->
+          <div class="card dash-chart-card" style="margin-top:14px;">
+            <div class="card-header">
+              <div>
+                <h3>แนวโน้มกำลังพลขึ้นเวรรายวันตลอดทั้งเดือน (Daily Shift Staffing Trend)</h3>
+                <p id="dash-trend-subtitle">เปรียบเทียบจำนวนบุคลากรขึ้นเวรกะเช้า (D) และกะดึก (N) รายวันเทียบกับเกณฑ์ขั้นต่ำ พร้อมไฮไลต์วันหยุดราชการไทย</p>
+              </div>
+              <div class="dash-chart-legend-inline" aria-label="คำอธิบายกราฟแนวโน้ม">
+                <span><i class="dash-dot" style="background:#23B3AE;"></i>กะเช้า (D)</span>
+                <span><i class="dash-dot" style="background:#6366f1;"></i>กะดึก (N)</span>
+                <span><i class="dash-line-swatch"></i>เกณฑ์ขั้นต่ำกะ D</span>
+                <span><i class="dash-hol-swatch"></i>วันหยุดไทย</span>
+              </div>
+            </div>
+            <div class="card-body dash-chart-body" id="dash-chart-daily-trend"></div>
+          </div>
+
+          <!-- Row 3: Graph 2 & Graph 3 — Ward Staffing vs Min Quota & Ward Budget/OT Mix -->
+          <div class="dash-charts-2col" style="margin-top:14px;">
+            <div class="card dash-chart-card">
+              <div class="card-header">
+                <div>
+                  <h3>กำลังพลขึ้นเวรเทียบเกณฑ์ขั้นต่ำรายแผนก</h3>
+                  <p id="dash-ward-staffing-sub">เปรียบเทียบจำนวนขึ้นเวรกะ D / N จริงกับเกณฑ์ขั้นต่ำรายหอผู้ป่วย</p>
+                </div>
+                <div class="dash-chart-legend-inline">
+                  <span><i class="dash-dot" style="background:#23B3AE;"></i>กะ D จริง</span>
+                  <span><i class="dash-dot" style="background:#6366f1;"></i>กะ N จริง</span>
+                  <span><i class="dash-dot" style="background:#cbd5e1;"></i>เกณฑ์ขั้นต่ำ</span>
+                </div>
+              </div>
+              <div class="card-body dash-chart-body" id="dash-chart-ward-staffing"></div>
+            </div>
+
+            <div class="card dash-chart-card">
+              <div class="card-header">
+                <div>
+                  <h3>เปรียบเทียบงบค่าตอบแทน &amp; สัดส่วน OT รายหอผู้ป่วย</h3>
+                  <p>แยกงบค่าผลัดปกติ/สวัสดิการ เทียบกับงบค่าล่วงเวลา (OT) เรียงจากงบสูงสุด</p>
+                </div>
+                <div class="dash-chart-legend-inline">
+                  <span><i class="dash-dot" style="background:#23B3AE;"></i>ค่าผลัดปกติ/อื่นๆ</span>
+                  <span><i class="dash-dot" style="background:#f59e0b;"></i>ค่า OT</span>
+                </div>
+              </div>
+              <div class="card-body dash-chart-body" id="dash-chart-ward-budget"></div>
+            </div>
+          </div>
+
+          <!-- Row 4: Graph 4 (Dual Donut Charts) + Action Center -->
           <div class="dash-mid-grid" style="margin-top:14px;">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>โครงสร้างงบค่าตอบแทน &amp; วินัยการลงเวลาสแกนนิ้ว</h3>
+                  <h3>สัดส่วนงบค่าตอบแทน &amp; วินัยการลงเวลาสแกนนิ้ว (Donut Analytics)</h3>
                   <p>สรุปสัดส่วนค่าผลัดปกติ OT หัวหน้าเวร ค่าอาหาร และอัตราการสแกนนิ้วตรงเวลา</p>
                 </div>
                 <button type="button" class="btn btn-outline btn-xs no-print" data-dash-jump-tab="attendance">เปิดหน้าสแกนนิ้ว →</button>
@@ -1339,18 +1448,6 @@
                 <tbody id="dash-wards-tbody"></tbody>
               </table>
             </div>
-          </div>
-
-          <!-- Row 4: Recent Activity Trail -->
-          <div class="card" style="margin-top:14px;">
-            <div class="card-header">
-              <div>
-                <h3>ความเคลื่อนไหวล่าสุดในระบบ (Recent Audit Activity)</h3>
-                <p>แสดงรายการเปลี่ยนแปลงล่าสุด 6 รายการในขอบเขตแผนกที่เลือก</p>
-              </div>
-              <button type="button" class="btn btn-outline btn-xs no-print" id="btn-dash-goto-audits">ดูประวัติทั้งหมด →</button>
-            </div>
-            <div class="card-body" id="dash-recent-audits"></div>
           </div>
         </section>
 
@@ -2240,17 +2337,6 @@
             </div>
           </div>
 
-          <div id="rn-license-group" class="form-grid-2">
-            <div class="form-row">
-              <label>เลขใบประกอบวิชาชีพสภาการพยาบาล (บังคับสำหรับ RN) <span class="req-star">*</span></label>
-              <input type="text" id="st-license" placeholder="เช่น พย.1205541" />
-            </div>
-            <div class="form-row">
-              <label>วันหมดอายุใบประกอบวิชาชีพ</label>
-              <input type="date" id="st-license-exp" />
-            </div>
-          </div>
-
           <div
             style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #3385ff; padding-bottom:6px; margin-top:6px;">
             การหมุนเวียนและทักษะเฉพาะทาง
@@ -2846,18 +2932,186 @@
   <!-- Windows-Style Cell Context Menu -->
   <div id="cell-context-menu" class="cell-context-menu no-print" role="menu" aria-label="เมนูลัดกำหนดกะ" tabindex="-1" style="display:none;"></div>
 
+  <!-- Draggable Floating Shift Pattern Rules Panel (Horizontal Landscape) -->
+  <div id="roster-rules-popover" class="roster-rules-popover no-print" role="dialog" aria-label="ข้อมูลกฎรูปแบบการลงกะ" style="display:none;">
+    <div class="rules-pop-header" id="roster-rules-drag-handle" title="กดค้างแล้วลากเพื่อย้ายตำแหน่งหน้าต่าง">
+      <div class="rules-pop-title">
+        <img src="/assets/clipboard.png" alt="" width="16" height="16" />
+        <span>ข้อมูลกฎรูปแบบการลงกะ (Shift Pattern Rules)</span>
+        <span class="rules-pop-extra-note"><strong>กฎเหล็กเพิ่มเติม:</strong> เวรชน 24 ชม. <code>ND</code> บล็อกทั้งพยาบาลและหัวหน้า 100% • ขอหยุดต่อเนื่องสูงสุด 9 วัน • จองล่วงหน้าไม่เกิน 2 เดือน</span>
+      </div>
+      <button type="button" class="rules-pop-close" id="btn-close-roster-rules" aria-label="ปิดหน้าต่าง">&times;</button>
+    </div>
+    <div class="rules-pop-body">
+      <table class="rules-pop-table rules-pop-horizontal">
+        <thead>
+          <tr>
+            <th class="rp-row-label-th">รูปแบบเวร</th>
+            <th><span class="rp-code">DN</span></th>
+            <th><span class="rp-code">DDN</span></th>
+            <th><span class="rp-code">DDDNN</span><small>5 เวรติด</small></th>
+            <th class="rp-col-highlight"><span class="rp-code">N_D</span><small>ดึก-หยุด1-เช้า</small></th>
+            <th><span class="rp-code">DNN</span></th>
+            <th><span class="rp-code">DNNN</span><small>4 เวรติด</small></th>
+            <th><span class="rp-code">D_N</span></th>
+            <th><span class="rp-code">D_NN</span></th>
+            <th><span class="rp-code">NNN/DDD</span><small>3 ติด</small></th>
+            <th class="rp-col-warn"><span class="rp-code">DDDNNN</span><small>6 เวรติด</small></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th class="rp-row-label">พยาบาลขอ / แลกเอง</th>
+            <td><span class="rp-ok">ขอได้</span></td>
+            <td><span class="rp-ok">ขอได้</span></td>
+            <td><span class="rp-ok">ขอได้</span><small>≤ 5 เวร</small></td>
+            <td class="rp-col-highlight"><span class="rp-block">บล็อกครบ</span><small>จอง/หยุด/แลก</small></td>
+            <td><span class="rp-ok">ขอได้</span></td>
+            <td><span class="rp-ok">ขอได้</span><small>N ≤ 3</small></td>
+            <td><span class="rp-ok">ขอได้</span></td>
+            <td><span class="rp-ok">ขอได้</span></td>
+            <td><span class="rp-ok">ขอได้</span><small>บล็อกวันที่ 4</small></td>
+            <td class="rp-col-warn"><span class="rp-block">บล็อก</span><small>ห้ามขอเอง</small></td>
+          </tr>
+          <tr>
+            <th class="rp-row-label">หัวหน้าจัดตาราง</th>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td class="rp-col-highlight"><span class="rp-ok">จัดได้หมด</span><small>เวร/OFF/ล้าง</small></td>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td><span class="rp-ok">จัดได้</span></td>
+            <td><span class="rp-ok">จัดได้</span><small>บล็อกวันที่ 4</small></td>
+            <td class="rp-col-warn"><span class="rp-ok">จัดได้</span><small>กรณีขาดคน</small></td>
+          </tr>
+          <tr>
+            <th class="rp-row-label">แจ้งเตือน &amp; Publish</th>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td class="rp-col-highlight"><span class="rp-dot ok"></span>ปกติ<small>Publish ได้</small></td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td><span class="rp-dot ok"></span>ปกติ</td>
+            <td class="rp-col-warn"><span class="rp-dot warn"></span>เตือนวันที่ 6<small>ไม่บล็อก Publish</small></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="rules-pop-foot">
+        <div class="rules-pop-legends">
+          <span class="autofill-legend-chip" id="autofill-legend-chip" title="ช่องที่มีสามเหลี่ยมเข้ามุมสีเขียวมิ้นต์คือเวรที่ระบบเติมให้อัตโนมัติ (ชี้เมาส์ดูเหตุผลได้ • แก้ไขเองจะเปลี่ยนเป็นเวรปกติ • กด Undo ล้างกลับได้)">
+            <span class="autofill-legend-swatch" aria-hidden="true"></span>
+            <span>สามเหลี่ยมมุมมิ้นต์ = ระบบเติมกะอัตโนมัติ (เดือนนี้ <strong id="autofill-legend-count">0</strong> ช่อง)</span>
+          </span>
+          <span class="sim-clock-legend-chip" id="sim-clock-legend-chip" title="ช่องที่มีไอคอนนาฬิกาคือคำขอจองเวร/ขอหยุด/แลกเวรที่ยังรออนุมัติ (แสดงเมื่อเปิดโหมดจำลองคำขอรออนุมัติ)">
+            <span class="sim-clock-legend-icon" id="sim-clock-legend-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M20.8 13.9A9 9 0 1 1 18.4 5.6" stroke="#1e2c3a" stroke-width="2.6" stroke-linecap="round"/><path d="M19.8 2.8L20.5 7.2L16.1 6.5Z" fill="#1e2c3a" stroke="#1e2c3a" stroke-width="1" stroke-linejoin="round"/><g stroke="#1e2c3a" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.2" x2="12" y2="6.6"/><line x1="12" y1="17.4" x2="12" y2="18.8"/><line x1="5.2" y1="12" x2="6.6" y2="12"/><line x1="17.4" y1="12" x2="18.8" y2="12"/></g><polyline points="9.2 7.2 12 12.2 15.6 10.2" stroke="#d6303c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span>นาฬิกา = คำขอรออนุมัติ (เดือนนี้ <strong id="sim-clock-legend-count">0</strong> ช่อง)</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Draggable Floating Personal Summary Detail Panel (Double-Click Result Columns) -->
+  <div id="sum-detail-popover" class="sum-detail-popover no-print" role="dialog" aria-label="รายละเอียดสรุปเวรและชั่วโมงทำงานรายบุคคล" style="display:none;">
+    <div class="sum-pop-header" id="sum-detail-drag-handle" title="กดค้างแล้วลากเพื่อย้ายตำแหน่งหน้าต่าง">
+      <div class="sum-pop-title" id="sum-detail-title">สรุปเวรรายบุคคล</div>
+      <button type="button" class="rules-pop-close" id="btn-close-sum-detail" aria-label="ปิดหน้าต่าง">&times;</button>
+    </div>
+    <div class="sum-pop-body" id="sum-detail-body"></div>
+  </div>
+
+  <!-- Modal: Smart Hour-Deficit & Equitable D:N Balance Auto-Completer -->
+  <div id="modal-deficit-autofill" class="modal-backdrop no-print" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="deficit-modal-title">
+    <div class="modal-card modal-deficit-card">
+      <div class="modal-header deficit-modal-header">
+        <div>
+          <h3 id="deficit-modal-title">เติมกะชั่วโมงไม่ครบ &amp; เกลี่ยความเท่าเทียมเวร D : N</h3>
+          <div class="deficit-modal-sub" id="deficit-modal-subtitle">กำลังคำนวณเกณฑ์ชั่วโมงทำงานประจำเดือนและสมดุลเวร D:N...</div>
+        </div>
+        <button type="button" class="deficit-modal-close" id="btn-close-deficit-modal" aria-label="ปิดหน้าต่าง">×</button>
+      </div>
+
+      <div class="deficit-controls-bar">
+        <label class="deficit-ctrl-item">
+          <span>เป้าหมายชั่วโมงทำงาน</span>
+          <select id="deficit-target-mode">
+            <option value="STANDARD_HOURS" selected>ครบเกณฑ์วันทำการของเดือน ((วัน−หยุด)×8 ชม.)</option>
+            <option value="QUOTA_SHIFTS">ครบโควตากะปกติของแผนก ((วัน−โควตาหยุด)×12 ชม.)</option>
+          </select>
+        </label>
+        <label class="deficit-ctrl-item">
+          <span>กรอบผลต่าง |D − N| สูงสุด</span>
+          <select id="deficit-max-spread">
+            <option value="3">±3 เวร (เท่าเทียมเข้มงวด)</option>
+            <option value="4" selected>±4 เวร (มาตรฐานแนะนำ ±3–4 เวร)</option>
+            <option value="5">±5 เวร (ผ่อนผันกรณีอัตรากำลังตึง)</option>
+          </select>
+        </label>
+        <label class="deficit-ctrl-check" title="นับรวมคำขอจองกะที่รออนุมัติ (PENDING) และไม่เติมกะทับวันที่ขอหยุดรออนุมัติ">
+          <input type="checkbox" id="deficit-respect-pending" checked />
+          <span>ล็อกและนับรวมคำขอค้าง (PENDING)</span>
+        </label>
+        <label class="deficit-ctrl-check" title="สลับดูเฉพาะผู้ที่ชั่วโมงไม่ครบเกณฑ์ หรือดูบุคลากรทั้งหมดเพื่อตรวจสอบสมดุล D:N และตั้งค่ายกเว้นเวรเช้า">
+          <input type="checkbox" id="deficit-only-shortfall" checked />
+          <span>แสดงเฉพาะคนชม.ไม่ครบ</span>
+        </label>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-deficit-recalc">คำนวณใหม่</button>
+      </div>
+
+      <div class="deficit-kpi-strip" id="deficit-kpi-strip"></div>
+      <div class="deficit-horizon-warn" id="deficit-horizon-warn" style="display:none;"></div>
+
+      <div class="deficit-table-wrap">
+        <table class="deficit-preview-table">
+          <thead>
+            <tr>
+              <th style="width:36px; text-align:center;">
+                <input type="checkbox" id="deficit-select-all" checked title="เลือก/ไม่เลือกทุกคน" />
+              </th>
+              <th style="min-width:190px;">รายชื่อ / สายวิชาชีพ</th>
+              <th style="width:92px; text-align:center;" title="ยกเว้นบุคลากรที่ขึ้นเฉพาะเวรเช้า (เช่น ตั้งครรภ์/ปัญหาสุขภาพ/งานบริหาร) ระบบจะไม่ลงเวรดึก N ให้">เฉพาะเวรเช้า</th>
+              <th style="width:118px; text-align:center;" title="ประวัติสัดส่วนเวร D:N ย้อนหลัง 60 วัน และแต้มชดเชยเวร N ข้ามเดือน">ประวัติย้อนหลัง</th>
+              <th style="width:136px; text-align:center;">ชั่วโมงทำงาน (ชม.)</th>
+              <th style="width:170px; text-align:center;">สมดุล D : N (ผลต่าง Δ)</th>
+              <th style="min-width:290px;">กะที่ระบบเสนอเติม <small style="font-weight:500; color:#64748b;">(คลิกเลือก/ไม่เลือก • กด ⇄ สลับ D/N)</small></th>
+            </tr>
+          </thead>
+          <tbody id="deficit-preview-tbody">
+            <tr><td colspan="7" style="text-align:center; padding:28px; color:#64748b;">กำลังประมวลผล...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="deficit-modal-footer">
+        <div class="deficit-footer-left">
+          <span class="deficit-safety-note">ลงตัวเป๊ะไม่เกินเกณฑ์เดือน (เติมกะสั้น D4/D8 เมื่อมีเศษ) • ล็อกช่องเดิม 100% • กฎเหล็ก ห้าม ND / D≤3 / N≤3 / รวม≤5 เวรติด</span>
+          <button type="button" class="btn btn-xs q-step-minus" id="btn-deficit-undo" style="display:none;">ยกเลิกเวรที่เติมอัตโนมัติ (Undo)</button>
+        </div>
+        <div class="deficit-footer-right">
+          <button type="button" class="btn btn-success btn-sm" id="btn-deficit-apply" disabled>ยืนยันเติมกะลงตาราง (Draft)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
-  <script src="/js/ui-utils.js"></script>
-  <script src="/js/auth-session.js"></script>
-  <script src="/js/ShadcnDatePicker.js"></script>
-  <script src="/js/workforce-planner.js"></script>
-  <script src="/js/attendance-reconcile.js"></script>
-  <script src="/js/dashboard-overview.js"></script>
-  <script src="/js/compensation-ui.js"></script>
-  <script src="/js/holidays-audits.js"></script>
-  <script src="/js/app.js"></script>
+  <script src="/js/ui-utils.js?v=20261222clk"></script>
+  <script src="/js/auth-session.js?v=20261222ssot"></script>
+  <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
+  <script src="/js/workforce-planner.js?v=20261222ssot"></script>
+  <script src="/js/attendance-reconcile.js?v=20261222ssot"></script>
+  <script src="/js/dashboard-overview.js?v=20261222ssot"></script>
+  <script src="/js/compensation-ui.js?v=20261222ssot"></script>
+  <script src="/js/holidays-audits.js?v=20261222ssot"></script>
+  <script src="/js/deficit-autofill.js?v=20261222exact"></script>
+  <script src="/js/app.js?v=20261222sum4"></script>
 </body>
 
 </html>

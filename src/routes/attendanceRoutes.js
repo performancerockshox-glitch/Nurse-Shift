@@ -16,6 +16,7 @@
  *  ถูกส่งคืน false ให้ Handler เดิมใน apiRoutes.js ทำงานต่อ 100% ไม่ถูกแตะต้อง
  */
 
+const { resolveHospitalName } = require('../config/rosterPolicy');
 const {
   ATTENDANCE_POLICY_PRESETS,
   loadAttendancePolicy,
@@ -294,8 +295,7 @@ async function handleAttendanceRoutes(req, res, ctx) {
       endDate: body.endDate || null
     });
 
-    const dbSettings = storage.getSettingsMap ? storage.getSettingsMap() : {};
-    const hospitalName = dbSettings.hospital_name || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
+    const hospitalName = resolveHospitalName(storage, config);
     const currentAuth = getCurrentAuth();
 
     const docxBuffer = generateAttendanceReconcileDocx({

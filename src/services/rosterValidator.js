@@ -2,7 +2,9 @@
  * Roster Safety, Skill-Mix, Off-Quota & 12-Hour D/N Fatigue Validator + Payroll Calculator
  * กฎมาตรฐานครบชุด:
  *  - เวร D = Day (07:00 - 19:00, 12 ชม.) | เวร N = Night (19:00 - 07:00 วันถัดไป, 12 ชม. ข้ามคืน)
- *  1) ห้ามจัดหรือจองเวรชน 24 ชม. รูปแบบ ND (N 19:00-07:00 ต่อ D 07:00-19:00 วันถัดไปทันที) และห้ามรูปแบบ NXD (N -> หยุด 1 วัน -> D) โดยต้องพักอย่างน้อย 2 วัน (NXXD) หลังเวร N; ส่วน DDDNN (D -> N) ยังอนุญาตตามปกติ
+ *  1) ห้ามจัดหรือจองเวรชน 24 ชม. รูปแบบ ND (N 19:00-07:00 ต่อ D 07:00-19:00 วันถัดไปทันที)
+ *     - รูปแบบ N_D / NXD (N -> หยุด 1 วัน -> D): ระบบ/หัวหน้าจัดตารางได้ตามปกติ แต่ห้ามพยาบาลกดขอเวร/ขอหยุด/แลกเวรให้เกิด N_D เอง
+ *     - รองรับรูปแบบ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN และ DDDNNN (6 เวรติด จัดได้เฉพาะกรณีขาดคน พร้อมแจ้งเตือน WARNING และห้ามกดขอ 6 เวรติดเอง)
  *  2) ห้ามจัดเวร D ติดต่อกันเกิน 3 วัน (3 วันติดทำได้ สูงสุดไม่เกิน 3 วัน) และ ห้ามจัดเวร N ติดต่อกันเกิน 3 วัน (3 คืนติดทำได้ สูงสุดไม่เกิน 3 คืน)
  *  3) ขอหยุดต่อเนื่องห้ามเกิน 9 วัน (OFF / VAC / SICK / TRN ติดกันสูงสุดไม่เกิน 9 วัน)
  *  4) ระบบโควตาเชื่อมโยงครบวงจร (Coupled Off-Quota & Shift Total Quota):
@@ -18,6 +20,7 @@ const {
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
   DUTY_ROLE_LABELS,
+  SYSTEM_DEFAULTS,
   RULES,
   getDayOfWeekOffCap,
   clampMaxConsecutiveOffDays,
@@ -106,6 +109,29 @@ function getCurrentThaiDateTimeParts(refInput = null) {
 
 function getCurrentThaiDate() {
   return getCurrentThaiDateTimeParts().thaiDate;
+}
+
+function getCurrentThaiMonth() {
+  return getCurrentThaiDate().slice(0, 7);
+}
+
+function isUnitMonthPublished(storage, unitId, monthStr) {
+  if (!storage || !unitId || !/^\d{4}-\d{2}$/.test(String(monthStr || ''))) return false;
+  const { days } = getMonthDays(monthStr);
+  const rows = storage.getRosterRange({
+    unitId,
+    startDate: days[0],
+    endDate: days[days.length - 1]
+  });
+  return rows.length > 0 && rows.some(r => String(r.roster_status || '').toUpperCase() === 'PUBLISHED');
+}
+
+function indexStaffStatsById(staffStats = []) {
+  const map = {};
+  for (const s of (staffStats || [])) {
+    if (s && s.staff_id) map[s.staff_id] = s;
+  }
+  return map;
 }
 
 function addDaysIso(isoDate, deltaDays) {
@@ -249,14 +275,15 @@ function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap 
   const totalActiveRn = activeStaff.filter(s => s.staff_type === 'RN').length;
   const totalActivePn = totalActiveStaff - totalActiveRn;
 
-  const baseMinRnD = Math.max(0, Number(unit?.min_rn_day ?? 7));
+  const qDef = RULES.DEFAULT_UNIT_QUOTAS;
+  const baseMinRnD = Math.max(0, Number(unit?.min_rn_day ?? qDef.min_rn_day));
   const baseMaxRnD = Math.max(baseMinRnD, Number(unit?.max_rn_day ?? baseMinRnD));
-  const baseMinPnD = Math.max(0, Number(unit?.min_pn_day ?? 4));
+  const baseMinPnD = Math.max(0, Number(unit?.min_pn_day ?? qDef.min_pn_day));
   const baseMaxPnD = Math.max(baseMinPnD, Number(unit?.max_pn_day ?? baseMinPnD));
 
-  const baseMinRnN = Math.max(0, Number(unit?.min_rn_night ?? 6));
+  const baseMinRnN = Math.max(0, Number(unit?.min_rn_night ?? qDef.min_rn_night));
   const baseMaxRnN = Math.max(baseMinRnN, Number(unit?.max_rn_night ?? baseMinRnN));
-  const baseMinPnN = Math.max(0, Number(unit?.min_pn_night ?? 4));
+  const baseMinPnN = Math.max(0, Number(unit?.min_pn_night ?? qDef.min_pn_night));
   const baseMaxPnN = Math.max(baseMinPnN, Number(unit?.max_pn_night ?? baseMinPnN));
 
   const ov = dailyOverrideMap ? dailyOverrideMap[workDate] : null;
@@ -436,10 +463,10 @@ function checkShiftTotalQuotaRule({
   if (includePendingBookings && typeof storage.getSwaps === 'function') {
     const pendingShiftBookings = storage.getSwaps().filter(
       s => s.status === 'PENDING' &&
-           s.unit_id === unit.unit_id &&
-           s.request_type === 'SHIFT_BOOKING' &&
-           s.requester_date === workDate &&
-           s.swap_id !== excludeSwapId
+        s.unit_id === unit.unit_id &&
+        s.request_type === 'SHIFT_BOOKING' &&
+        s.requester_date === workDate &&
+        s.swap_id !== excludeSwapId
     );
     for (const pb of pendingShiftBookings) {
       effectiveShiftByStaff[pb.requester_staff_id] = String(pb.requester_shift_code || '').toUpperCase();
@@ -546,7 +573,8 @@ function checkOffDaysRules({
   checkQuota = true,
   checkDailyShiftCoverage = true,
   includePendingBookings = false,
-  excludeSwapId = null
+  excludeSwapId = null,
+  allowSystemNxd = false
 }) {
   const upperCode = String(targetShiftCode || 'OFF').toUpperCase();
   if (!OFF_CODES.has(upperCode)) {
@@ -599,18 +627,20 @@ function checkOffDaysRules({
 
   const reqSet = new Set(requestedDates);
 
-  // 2A. ตรวจห้ามทำให้เกิดรูปแบบเวรต้องห้าม NXD (วันก่อนหน้าเป็น N -> วันนี้ขอหยุด X -> วันถัดไปเป็น D)
-  for (const d of requestedDates) {
-    const prevD = addDaysIso(d, -1);
-    const nextD = addDaysIso(d, 1);
-    const prevCode = reqSet.has(prevD) ? upperCode : (existingMap[prevD] || '');
-    const nextCode = reqSet.has(nextD) ? upperCode : (existingMap[nextD] || '');
-    if (prevCode === 'N' && nextCode === 'D') {
-      return {
-        valid: false,
-        code: 'NXD_PATTERN_FORBIDDEN',
-        message: `ไม่สามารถจองหรือขอหยุดรูปแบบ NXD (ดึก-หยุด-เช้า) ได้: ${staff.full_name} มีเวร N วันที่ ${prevD} และเวร D วันที่ ${nextD} (คั่นวันหยุดวันที่ ${d} เพียง 1 วัน)`
-      };
+  // 2A. ตรวจห้ามกดขอหยุดให้เกิดรูปแบบ N_D / NXD (เฉพาะฝั่งพยาบาลกดขอเอง; ส่วนหัวหน้าจัดตาราง allowSystemNxd = true จัด N_D ได้)
+  if (!allowSystemNxd) {
+    for (const d of requestedDates) {
+      const prevD = addDaysIso(d, -1);
+      const nextD = addDaysIso(d, 1);
+      const prevCode = reqSet.has(prevD) ? upperCode : (existingMap[prevD] || '');
+      const nextCode = reqSet.has(nextD) ? upperCode : (existingMap[nextD] || '');
+      if (prevCode === 'N' && nextCode === 'D') {
+        return {
+          valid: false,
+          code: 'NXD_PATTERN_FORBIDDEN',
+          message: `ไม่สามารถกดขอหยุดคั่นกลางให้เกิดรูปแบบ N_D (ดึก-หยุด 1 วัน-เช้า) ได้: ${staff.full_name} มีเวร N วันที่ ${prevD} และเวร D วันที่ ${nextD} (คั่นวันหยุดวันที่ ${d} เพียง 1 วัน)`
+        };
+      }
     }
   }
   const allWindowDates = enumerateDateRange(winStart, winEnd);
@@ -708,9 +738,9 @@ function checkOffDaysRules({
     if (includePendingBookings && typeof storage.getSwaps === 'function') {
       const pendingOffReqs = storage.getSwaps().filter(
         s => s.status === 'PENDING' &&
-             s.unit_id === unit.unit_id &&
-             s.request_type === 'PRE_OFF_REQUEST' &&
-             s.swap_id !== excludeSwapId
+          s.unit_id === unit.unit_id &&
+          s.request_type === 'PRE_OFF_REQUEST' &&
+          s.swap_id !== excludeSwapId
       );
       for (const pr of pendingOffReqs) {
         const ds = enumerateDateRange(pr.requester_date, pr.requester_end_date || pr.requester_date);
@@ -787,9 +817,11 @@ function checkOffDaysRules({
 }
 
 /**
- * ตรวจสอบกฎระดับเซลล์และการจองเวร เมื่อต้องการวาง/จองเวร D หรือ N ลงในวันที่ workDate (ตรวจหน้าต่าง -3 ถึง +3 วัน)
- * - บล็อก N -> D (ND ชน 24 ชม. ไม่สามารถจองหรือจัดเวรได้) และบล็อก N -> X -> D (NXD ดึก-หยุด 1 วัน-เช้า)
- * - อนุญาตรูปแบบ D -> N (เช่น DDDNN) และ N -> X -> X -> D (พักอย่างน้อย 2 วันหลังเวร N)
+ * ตรวจสอบกฎระดับเซลล์และการจองเวร เมื่อต้องการวาง/จองเวร D หรือ N ลงในวันที่ workDate (ตรวจหน้าต่าง -6 ถึง +6 วัน)
+ * - บล็อก N -> D (ND ชน 24 ชม. ห้ามทั้งจองและจัดเวร)
+ * - รูปแบบ N_D / NXD (N -> หยุด 1 วัน -> D): ห้ามกดขอจองเวรเอง (allowSystemNxd = false) แต่ระบบ/หัวหน้าจัดตารางได้ (allowSystemNxd = true)
+ * - รองรับ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN
+ * - รูปแบบ DDDNNN (6 เวรติด): ห้ามกดขอจองเวรเอง (allowSixConsecutive = false, ขอได้สูงสุด 5 เวรติด) แต่หัวหน้าจัดตารางได้กรณีขาดคน (allowSixConsecutive = true)
  * - อนุญาต D หรือ N ติดต่อกันได้สูงสุด 3 วัน และบล็อกเมื่อเกิน 3 วันติด (ตั้งแต่ 4 วันติดขึ้นไป)
  */
 function checkSingleAssignmentRules({
@@ -798,21 +830,26 @@ function checkSingleAssignmentRules({
   workDate,
   targetShiftCode,
   includePendingBookings = false,
-  excludeSwapId = null
+  excludeSwapId = null,
+  allowSystemNxd = false,
+  allowSixConsecutive = false,
+  maxConsecutiveWorkLimit = null
 }) {
   const upperCode = String(targetShiftCode || '').toUpperCase();
   if (upperCode !== 'D' && upperCode !== 'N') {
     return { valid: true };
   }
 
+  const dMinus6 = addDaysIso(workDate, -6);
   const dMinus3 = addDaysIso(workDate, -3);
   const dMinus2 = addDaysIso(workDate, -2);
   const dMinus1 = addDaysIso(workDate, -1);
   const dPlus1 = addDaysIso(workDate, 1);
   const dPlus2 = addDaysIso(workDate, 2);
   const dPlus3 = addDaysIso(workDate, 3);
+  const dPlus6 = addDaysIso(workDate, 6);
 
-  const around = storage.getRosterRange({ startDate: dMinus3, endDate: dPlus3 })
+  const around = storage.getRosterRange({ startDate: dMinus6, endDate: dPlus6 })
     .filter(r => r.staff_id === staff.staff_id);
   const aroundMap = {};
   for (const r of around) {
@@ -822,8 +859,8 @@ function checkSingleAssignmentRules({
     const pendingMap = getPendingBookingsMapForStaff({
       storage,
       staffId: staff.staff_id,
-      startDate: dMinus3,
-      endDate: dPlus3,
+      startDate: dMinus6,
+      endDate: dPlus6,
       excludeSwapId
     });
     Object.assign(aroundMap, pendingMap);
@@ -850,23 +887,25 @@ function checkSingleAssignmentRules({
     };
   }
 
-  // 2. บล็อก NXD (N -> X หยุดพักเพียง 1 วัน -> D ไม่สามารถจองหรือจัดเวรได้; ต้องพักอย่างน้อย 2 วัน NXXD)
-  if (upperCode === 'D' && shiftAt(dMinus2) === 'N' && isOffOrUnassignedCode(shiftAt(dMinus1))) {
-    return {
-      valid: false,
-      code: 'NXD_PATTERN_FORBIDDEN',
-      message: `ไม่สามารถจองหรือจัดเวรรูปแบบ NXD (ดึก-หยุด-เช้า) ได้: ${staff.full_name} มีเวร N วันที่ ${dMinus2} และหยุดพัก (X) เพียง 1 วันในวันที่ ${dMinus1} จึงไม่สามารถต่อเวร D วันที่ ${workDate} ได้`
-    };
-  }
-  if (upperCode === 'N' && isOffOrUnassignedCode(shiftAt(dPlus1)) && shiftAt(dPlus2) === 'D') {
-    return {
-      valid: false,
-      code: 'NXD_PATTERN_FORBIDDEN',
-      message: `ไม่สามารถจองหรือจัดเวรรูปแบบ NXD (ดึก-หยุด-เช้า) ได้: ${staff.full_name} มีเวร D วันที่ ${dPlus2} รออยู่ (คั่นวันหยุด X วันที่ ${dPlus1} เพียง 1 วัน) จึงไม่สามารถจอง/จัดเวร N วันที่ ${workDate} ได้`
-    };
+  // 2. บล็อกการกดขอเวรรูปแบบ N_D / NXD (N -> หยุดพัก 1 วัน -> D) เฉพาะฝั่งพยาบาลกดขอเอง (ส่วนหัวหน้า/ระบบจัดตาราง allowSystemNxd = true จัดได้)
+  if (!allowSystemNxd) {
+    if (upperCode === 'D' && shiftAt(dMinus2) === 'N' && isOffOrUnassignedCode(shiftAt(dMinus1))) {
+      return {
+        valid: false,
+        code: 'NXD_PATTERN_FORBIDDEN',
+        message: `ห้ามกดขอเวรรูปแบบ N_D (ดึก-หยุด 1 วัน-เช้า): ${staff.full_name} มีเวร N วันที่ ${dMinus2} และหยุดพัก 1 วันในวันที่ ${dMinus1} จึงไม่สามารถกดขอเวร D วันที่ ${workDate} ได้ (เฉพาะหัวหน้าหอผู้ป่วย/ระบบจัดตารางเท่านั้นที่จัด N_D ได้)`
+      };
+    }
+    if (upperCode === 'N' && isOffOrUnassignedCode(shiftAt(dPlus1)) && shiftAt(dPlus2) === 'D') {
+      return {
+        valid: false,
+        code: 'NXD_PATTERN_FORBIDDEN',
+        message: `ห้ามกดขอเวรรูปแบบ N_D (ดึก-หยุด 1 วัน-เช้า): ${staff.full_name} มีเวร D วันที่ ${dPlus2} รออยู่ (คั่นวันหยุดวันที่ ${dPlus1} เพียง 1 วัน) จึงไม่สามารถกดขอเวร N วันที่ ${workDate} ได้ (เฉพาะหัวหน้าหอผู้ป่วย/ระบบจัดตารางเท่านั้นที่จัด N_D ได้)`
+      };
+    }
   }
 
-  // ตรวจชุด 4 วันต่อเนื่องที่ครอบคลุม workDate (3 วันติดทำได้ แต่ถ้าครบ 4 วันติด = เกิน 3 วัน บล็อกทันที)
+  // 3. ตรวจชุด 4 วันต่อเนื่องที่ครอบคลุม workDate (3 วันติดทำได้ แต่ถ้าครบ 4 วันติด = เกิน 3 วัน บล็อกทันที)
   const quadruplets = [
     [dMinus3, dMinus2, dMinus1, workDate],
     [dMinus2, dMinus1, workDate, dPlus1],
@@ -891,6 +930,45 @@ function checkSingleAssignmentRules({
     }
   }
 
+  // 4. ตรวจจำนวนเวรทำงานรวมต่อเนื่อง (D+N รวมกัน):
+  //    - พยาบาลกดขอเวรเอง (allowSixConsecutive = false): ขอได้สูงสุด 5 เวรติด (เช่น DDDNN, DNNN) ห้ามกดขอจนเกิด 6 เวรติด (DDDNNN)
+  //    - หัวหน้าจัดตาราง (allowSixConsecutive = true): จัด 6 เวรติด (DDDNNN) ได้กรณีขาดคน (พร้อมขึ้นแจ้งเตือน WARNING บนตาราง) แต่บล็อกหากเกินเพดานสูงสุด
+  let backWork = 0;
+  for (let step = 1; step <= 6; step++) {
+    if (WORK_SHIFT_CODES.has(shiftAt(addDaysIso(workDate, -step)))) backWork++;
+    else break;
+  }
+  let fwdWork = 0;
+  for (let step = 1; step <= 6; step++) {
+    if (WORK_SHIFT_CODES.has(shiftAt(addDaysIso(workDate, step)))) fwdWork++;
+    else break;
+  }
+  const totalConsecutiveWork = backWork + 1 + fwdWork;
+  const maxAllowedConsecutiveWork = allowSixConsecutive
+    ? Math.max(RULES.MAX_CONSECUTIVE_SHIFTS_DEFAULT, Number(maxConsecutiveWorkLimit || RULES.MAX_CONSECUTIVE_SHIFTS_DEFAULT))
+    : RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS;
+
+  if (totalConsecutiveWork > maxAllowedConsecutiveWork) {
+    const streakStart = addDaysIso(workDate, -backWork);
+    const streakEnd = addDaysIso(workDate, fwdWork);
+    if (!allowSixConsecutive && totalConsecutiveWork === RULES.MAX_CONSECUTIVE_SHIFTS_DEFAULT) {
+      return {
+        valid: false,
+        code: 'SELF_BOOKING_6_CONSECUTIVE_FORBIDDEN',
+        streakLen: totalConsecutiveWork,
+        maxAllowed: maxAllowedConsecutiveWork,
+        message: `ห้ามกดขอเวรติดต่อกันถึง 6 เวรติด (เช่น DDDNNN): ${staff.full_name} จะมีเวรทำงานต่อเนื่อง ${totalConsecutiveWork} เวร (${streakStart} ถึง ${streakEnd}) — กดขอเวรได้สูงสุด ${maxAllowedConsecutiveWork} เวรติด (เช่น DDDNN) เฉพาะกรณีขาดคนจริงๆ เท่านั้นที่หัวหน้าหอผู้ป่วยจะจัด 6 เวรติด`
+      };
+    }
+    return {
+      valid: false,
+      code: 'MAX_CONSECUTIVE_WORK_EXCEEDED',
+      streakLen: totalConsecutiveWork,
+      maxAllowed: maxAllowedConsecutiveWork,
+      message: `ห้ามจัดหรือจองเวรทำงานติดต่อกันเกิน ${maxAllowedConsecutiveWork} เวรติด: ${staff.full_name} จะมีเวรทำงานต่อเนื่อง ${totalConsecutiveWork} เวร (${streakStart} ถึง ${streakEnd})`
+    };
+  }
+
   return { valid: true };
 }
 
@@ -898,14 +976,15 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
   const { days, lookbackStartIso } = getMonthDays(monthStr);
   const lookbackDates = enumerateDateRange(lookbackStartIso, addDaysIso(days[0], -1));
 
+  const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
   const compPolicy = {
     rn_in_charge_rate: Math.max(0, Number(compensationPolicy?.rn_in_charge_rate ?? 0) || 0),
     pn_in_charge_rate: Math.max(0, Number(compensationPolicy?.pn_in_charge_rate ?? 0) || 0),
     ot_stack_shift_allowance: Boolean(compensationPolicy?.ot_stack_shift_allowance),
-    holiday_pay_mode: String(compensationPolicy?.holiday_pay_mode || 'AUTO_HOLIDAY_OT').toUpperCase() === 'EXPLICIT_OT_ONLY'
+    holiday_pay_mode: String(compensationPolicy?.holiday_pay_mode || defComp.holiday_pay_mode).toUpperCase() === 'EXPLICIT_OT_ONLY'
       ? 'EXPLICIT_OT_ONLY'
       : 'AUTO_HOLIDAY_OT',
-    std_hours_per_day: Math.max(1, Number(compensationPolicy?.std_hours_per_day ?? 8) || 8)
+    std_hours_per_day: Math.max(1, Number(compensationPolicy?.std_hours_per_day ?? defComp.std_hours_per_day) || defComp.std_hours_per_day)
   };
 
   let standardWorkdays = 0;
@@ -935,9 +1014,9 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     violations.push({ severity, code, staff_id: staffId, work_date: dateStr, message });
   };
 
-  const maxConsecutiveWork = Number(unit?.max_consecutive_shifts || 6);
+  const maxConsecutiveWork = Number(unit?.max_consecutive_shifts || RULES.MAX_CONSECUTIVE_SHIFTS_DEFAULT);
   const maxConsecutiveOff = clampMaxConsecutiveOffDays(unit?.max_consecutive_off_days);
-  const unitDefaultOffQuota = Number(unit?.default_off_quota ?? 15);
+  const unitDefaultOffQuota = Number(unit?.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
 
   for (const st of staffList) {
     const sCells = cellMap[st.staff_id] || {};
@@ -949,27 +1028,17 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     let consecutiveN = 0;
     let consecutiveOff = 0;
 
-    if (st.staff_type === 'RN') {
-      if (!st.license_no) {
+    if (st.staff_type === 'RN' && st.license_no && st.license_expiry_date) {
+      const firstDay = days[0];
+      const daysLeft = diffDays(st.license_expiry_date, firstDay);
+      if (daysLeft >= 0 && daysLeft <= 60) {
         violations.push({
           severity: 'WARNING',
-          code: 'RN_NO_LICENSE',
+          code: 'RN_LICENSE_EXPIRING_SOON',
           staff_id: st.staff_id,
-          work_date: null,
-          message: `${st.full_name} (RN) ยังไม่ได้ระบุเลขใบประกอบวิชาชีพสภาการพยาบาล`
+          work_date: st.license_expiry_date,
+          message: `${st.full_name} (RN) ใบประกอบวิชาชีพ (${st.license_no}) จะหมดอายุวันที่ ${st.license_expiry_date} (เหลือ ${daysLeft} วัน)`
         });
-      } else if (st.license_expiry_date) {
-        const firstDay = days[0];
-        const daysLeft = diffDays(st.license_expiry_date, firstDay);
-        if (daysLeft >= 0 && daysLeft <= 60) {
-          violations.push({
-            severity: 'WARNING',
-            code: 'RN_LICENSE_EXPIRING_SOON',
-            staff_id: st.staff_id,
-            work_date: st.license_expiry_date,
-            message: `${st.full_name} (RN) ใบประกอบวิชาชีพ (${st.license_no}) จะหมดอายุวันที่ ${st.license_expiry_date} (เหลือ ${daysLeft} วัน)`
-          });
-        }
       }
     }
 
@@ -990,8 +1059,6 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
 
       const prevDate = orderedDates[i - 1];
       const prevCell = sCells[prevDate];
-      const prev2Date = i >= 2 ? orderedDates[i - 2] : null;
-      const prev2Cell = prev2Date ? sCells[prev2Date] : null;
 
       if (prevCell?.shift_code === 'N' && code === 'D') {
         addCellIssue(
@@ -1003,15 +1070,7 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
         );
       }
 
-      if (prev2Cell?.shift_code === 'N' && isOffOrUnassignedCode(prevCell?.shift_code) && code === 'D') {
-        addCellIssue(
-          st.staff_id,
-          dStr,
-          'CRITICAL',
-          'NXD_PATTERN_FORBIDDEN',
-          `ห้ามจัดเวรรูปแบบ NXD (ดึก-หยุด-เช้า): ${st.full_name} ลงเวร N วันที่ ${prev2Date} พักเพียง 1 วัน (${prevDate}) แล้วต่อเวร D วันที่ ${dStr}`
-        );
-      }
+      // หมายเหตุ: รูปแบบ N_D (N -> หยุด 1 วัน -> D) อนุญาตให้ระบบ/หัวหน้าจัดตารางได้ตามเกณฑ์หน้างาน (แต่บล็อกไม่ให้พยาบาลกดขอเวร N_D เอง)
 
       if (code === 'D' && consecutiveD > 3) {
         addCellIssue(
@@ -1043,13 +1102,17 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
         );
       }
 
-      if (isWork && consecutiveWork > maxConsecutiveWork) {
+      const preferredMaxWork = Math.min(RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS, Math.max(1, maxConsecutiveWork - 1));
+      if (isWork && consecutiveWork > preferredMaxWork) {
+        const isSixStreak = consecutiveWork === maxConsecutiveWork;
         addCellIssue(
           st.staff_id,
           dStr,
           'WARNING',
           'FATIGUE_MAX_CONSECUTIVE',
-          `ความเหนื่อยล้าสะสม: ${st.full_name} ขึ้นเวร 12 ชม. รวมติดต่อกันเป็นวันที่ ${consecutiveWork} (เกณฑ์แผนกไม่เกิน ${maxConsecutiveWork} วัน)`
+          isSixStreak
+            ? `ข้อสังเกตจัดเวร ${consecutiveWork} เวรติด (เช่น DDDNNN): ${st.full_name} ขึ้นเวร 12 ชม. ติดต่อกันครบ ${consecutiveWork} เวร (วันที่ ${dStr}) — ควรจัดเฉพาะกรณีอัตรากำลังไม่เพียงพอ`
+            : `ความเหนื่อยล้าสะสม: ${st.full_name} ขึ้นเวร 12 ชม. รวมติดต่อกันเป็นวันที่ ${consecutiveWork} (เกินเพดานแผนก ${maxConsecutiveWork} เวร)`
         );
       }
 
@@ -1573,7 +1636,7 @@ function validateSwapRequest({ requester, target, requesterDate, targetDate, sto
           return {
             valid: false,
             code: 'NXD_PATTERN_FORBIDDEN',
-            message: `แลกเวรไม่ได้: จะทำให้ ${person.full_name} เกิดรูปแบบเวรต้องห้าม NXD (เวร N วันที่ ${t1} ➔ หยุด ${t2} ➔ เวร D วันที่ ${t3})`
+            message: `แลกเวรไม่ได้: จะทำให้ ${person.full_name} เกิดรูปแบบ N_D (เวร N วันที่ ${t1} ➔ หยุด ${t2} ➔ เวร D วันที่ ${t3}) ซึ่งไม่อนุญาตให้กดขอหรือแลกเวรเอง`
           };
         }
       }
@@ -1595,6 +1658,30 @@ function validateSwapRequest({ requester, target, requesterDate, targetDate, sto
           return {
             valid: false,
             message: `แลกเวรไม่ได้: จะทำให้ ${person.full_name} มีเวร N ติดต่อกันเกิน 3 คืน (${d1} ถึง ${d4})`
+          };
+        }
+      }
+
+      // ห้ามขอแลกเวรจนทำให้ตนเองหรือคู่แลกมีเวรทำงานติดต่อกันถึง 6 เวรติด (เช่น DDDNNN — จัดได้เฉพาะหัวหน้ากรณีขาดคน)
+      if (WORK_SHIFT_CODES.has(simShift(person.staff_id, centerDate))) {
+        let backW = 0;
+        for (let step = 1; step <= 6; step++) {
+          if (WORK_SHIFT_CODES.has(simShift(person.staff_id, addDaysIso(centerDate, -step)))) backW++;
+          else break;
+        }
+        let fwdW = 0;
+        for (let step = 1; step <= 6; step++) {
+          if (WORK_SHIFT_CODES.has(simShift(person.staff_id, addDaysIso(centerDate, step)))) fwdW++;
+          else break;
+        }
+        const totalSwapWork = backW + 1 + fwdW;
+        if (totalSwapWork > RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS) {
+          const sStart = addDaysIso(centerDate, -backW);
+          const sEnd = addDaysIso(centerDate, fwdW);
+          return {
+            valid: false,
+            code: 'SELF_BOOKING_6_CONSECUTIVE_FORBIDDEN',
+            message: `แลกเวรไม่ได้: จะทำให้ ${person.full_name} มีเวรทำงานติดต่อกันถึง ${totalSwapWork} เวร (${sStart} ถึง ${sEnd}) เช่น DDDNNN (แลกเวรต่อเนื่องได้สูงสุด ${RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS} เวรติด)`
           };
         }
       }
@@ -1696,7 +1783,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   const allSwaps = swaps || (unit ? storage.getSwaps(unit.unit_id) : []);
   const relevantSwaps = allSwaps.filter(
     sw => (sw.request_type === 'PRE_OFF_REQUEST' || sw.request_type === 'SHIFT_BOOKING') &&
-          (sw.status === 'PENDING' || sw.status === 'APPROVED')
+      (sw.status === 'PENDING' || sw.status === 'APPROVED')
   );
 
   let minDate = null;
@@ -1928,6 +2015,9 @@ module.exports = {
   isOffOrUnassignedCode,
   getPendingBookingsMapForStaff,
   getCurrentThaiDate,
+  getCurrentThaiMonth,
+  isUnitMonthPublished,
+  indexStaffStatsById,
   addDaysIso,
   enumerateDateRange,
   getMonthDays,

@@ -7,6 +7,7 @@
  *  - POST /api/payroll/snapshots/lock
  */
 
+const { resolveHospitalName } = require('../config/rosterPolicy');
 const { generateShiftCompensationDocx } = require('../services/docxReportGenerator');
 
 async function handleReportRoutes(req, res, ctx) {
@@ -74,8 +75,7 @@ async function handleReportRoutes(req, res, ctx) {
     }
     const monthStr = query.month || getCurrentThaiMonth();
     const full = buildFullRosterResponse(unitId, monthStr);
-    const dbSettings = storage.getSettingsMap ? storage.getSettingsMap() : {};
-    const hospitalName = dbSettings.hospital_name || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
+    const hospitalName = resolveHospitalName(storage, config);
     const targetStaffList = scope === 'all' ? (full.allPoolStaff || []) : (full.staff || []);
     const targetStaffStats = scope === 'all' ? (full.allPoolStats || []) : (full.evaluation.staffStats || []);
     const mealGroups = storage.getMealGroups ? storage.getMealGroups({ includeInactive: true }) : [];

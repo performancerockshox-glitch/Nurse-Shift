@@ -1,19 +1,210 @@
 /**
- * Shared UI Utility Helpers (SSOT) — Smart Nurse Roster Frontend
- * ใช้ร่วมกันระหว่าง app.js (Desktop), nurse-portal.js (/nurse), และ admin-portal.js (/admin)
+ * Single Source of Truth (SSOT) — Smart Nurse Roster Frontend UI, Icons, Formatters & Runtime Policy
+ * ศูนย์รวมค่าคงที่ปฏิทินไทย, ไอคอน SVG/PNG, ฟังก์ชันจัดรูปแบบวันที่/ตัวเลข และกติการะบบที่ซิงก์สดจาก Backend (/api/policy, /api/bootstrap)
+ * ใช้ร่วมกันทุกหน้าจอ: app.js (Desktop), nurse-portal.js (/nurse), admin-portal.js (/admin) และโมดูลย่อยทั้งหมด
  */
-(function initSmartNurseUI() {
-  const THAI_MONTHS_FULL = [
+(function initSmartNurseUI(global) {
+  const THAI_MONTHS_FULL = Object.freeze([
     'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
     'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
-  ];
-  const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-  const THAI_DOW_SHORT = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
-  const DUTY_ROLE_LABELS = Object.freeze({
+  ]);
+  const THAI_MONTHS_SHORT = Object.freeze([
+    'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+    'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+  ]);
+  const THAI_DOW_FULL = Object.freeze([
+    'อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'
+  ]);
+  const THAI_DOW_SHORT = Object.freeze(['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส']);
+
+  const DUTY_ROLE_LABELS = {
     IN_CHARGE: 'หัวหน้าเวร',
     IN_CHARGE_ZONE: 'หัวหน้าเวรรวม'
+  };
+
+  const SYSTEM_NOTES = {
+    AUTO_FILL_PREFIX: '[Auto-Fill]',
+    AUTO_APPROVE_TAG: '[Auto-Approve]',
+    AUTO_APPROVE_ACTOR: 'ระบบอนุมัติอัตโนมัติ (ในโควตา)',
+    AUTO_APPROVE_ACTOR_MATCH: 'อนุมัติอัตโนมัติ'
+  };
+
+  const POLICY_DEFAULTS = Object.freeze({
+    DEFAULT_HOSPITAL_NAME: 'ศูนย์การแพทย์กาญจนาภิเษก',
+    DEFAULT_COMPENSATION_POLICY: Object.freeze({
+      rn_in_charge_rate: 150,
+      pn_in_charge_rate: 0,
+      ot_stack_shift_allowance: false,
+      holiday_pay_mode: 'AUTO_HOLIDAY_OT',
+      std_hours_per_day: 8
+    }),
+    DEFAULT_SHIFT_BADGE_COLORS: Object.freeze({
+      D: '#0284c7',
+      N: '#4338ca',
+      OFF: '#64748b',
+      V: '#0d9488',
+      VAC: '#0d9488',
+      SICK: '#e11d48',
+      TRN: '#d97706'
+    }),
+    FAIRNESS_IDEAL_MAX_DN_DIFF: 3,
+    FAIRNESS_HARD_MAX_DN_DIFF: 4
   });
 
+  let runtimePolicy = {
+    defaultHospitalName: POLICY_DEFAULTS.DEFAULT_HOSPITAL_NAME,
+    stdHoursPerDay: POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY.std_hours_per_day,
+    advanceBookingMaxMonths: 2,
+    bookingOpenDay: 1,
+    bookingOpenHour: 8,
+    bookingOpenTime: '08:00',
+    maxConsecutiveSameShift: 3,
+    preferredMaxConsecutiveShifts: 5,
+    maxConsecutiveShiftsDefault: 6,
+    maxConsecutiveOffDaysHardCap: 9,
+    defaultMonthlyOffQuota: 15,
+    fairness: {
+      idealMaxDnDiff: POLICY_DEFAULTS.FAIRNESS_IDEAL_MAX_DN_DIFF,
+      hardMaxDnDiff: POLICY_DEFAULTS.FAIRNESS_HARD_MAX_DN_DIFF
+    },
+    systemNotes: {
+      autoFillPrefix: SYSTEM_NOTES.AUTO_FILL_PREFIX,
+      autoApproveTag: SYSTEM_NOTES.AUTO_APPROVE_TAG,
+      autoApproveActor: SYSTEM_NOTES.AUTO_APPROVE_ACTOR,
+      autoApproveActorMatch: SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH
+    }
+  };
+
+  function syncRuntimePolicy(payloadOrPolicy) {
+    if (!payloadOrPolicy || typeof payloadOrPolicy !== 'object') return runtimePolicy;
+    const pol = (payloadOrPolicy.policy && typeof payloadOrPolicy.policy === 'object')
+      ? payloadOrPolicy.policy
+      : payloadOrPolicy;
+    runtimePolicy = {
+      ...runtimePolicy,
+      ...pol,
+      fairness: {
+        ...runtimePolicy.fairness,
+        ...(pol.fairness || {})
+      },
+      systemNotes: {
+        ...runtimePolicy.systemNotes,
+        ...(pol.systemNotes || {})
+      }
+    };
+    if (pol.dutyRoleLabels && typeof pol.dutyRoleLabels === 'object') {
+      if (pol.dutyRoleLabels.IN_CHARGE) DUTY_ROLE_LABELS.IN_CHARGE = pol.dutyRoleLabels.IN_CHARGE;
+      if (pol.dutyRoleLabels.IN_CHARGE_ZONE) DUTY_ROLE_LABELS.IN_CHARGE_ZONE = pol.dutyRoleLabels.IN_CHARGE_ZONE;
+    }
+    if (pol.systemNotes && typeof pol.systemNotes === 'object') {
+      if (pol.systemNotes.autoFillPrefix) SYSTEM_NOTES.AUTO_FILL_PREFIX = pol.systemNotes.autoFillPrefix;
+      if (pol.systemNotes.autoApproveTag) SYSTEM_NOTES.AUTO_APPROVE_TAG = pol.systemNotes.autoApproveTag;
+      if (pol.systemNotes.autoApproveActor) SYSTEM_NOTES.AUTO_APPROVE_ACTOR = pol.systemNotes.autoApproveActor;
+      if (pol.systemNotes.autoApproveActorMatch) SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH = pol.systemNotes.autoApproveActorMatch;
+    }
+    return runtimePolicy;
+  }
+
+  function getRuntimePolicy() {
+    return runtimePolicy;
+  }
+
+  // ==================== SHARED ICONS (SSOT) ====================
+  function daySvg(size = 15, extraStyle = '', color = '#f59e0b') {
+    const styleAttr = extraStyle ? ` style="${extraStyle}"` : '';
+    return `<svg class="shift-svg-icon day" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"${styleAttr}><circle cx="12" cy="12" r="5" fill="${color}"/><g stroke="${color}" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>`;
+  }
+
+  function nightSvg(size = 15, extraStyle = '') {
+    const styleAttr = extraStyle ? ` style="${extraStyle}"` : '';
+    return `<svg class="shift-svg-icon night" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"${styleAttr}><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>`;
+  }
+
+  function vacVSvg(size = 15, extraStyle = '') {
+    const styleAttr = extraStyle ? ` style="${extraStyle}"` : '';
+    return `<svg class="shift-svg-icon vac" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"${styleAttr}><line x1="6" y1="3.8" x2="12" y2="19.5" stroke="#ed1c24" stroke-width="5.2" stroke-linecap="round"/><line x1="18" y1="3.8" x2="12" y2="19.5" stroke="#2b4fa2" stroke-width="5.2" stroke-linecap="round"/><line x1="18" y1="3.8" x2="14.8" y2="12.1" stroke="#f5a614" stroke-width="5.2" stroke-linecap="round"/></svg>`;
+  }
+
+  function money3dSvg(size = 16) {
+    return `<svg class="np-money-3d-icon inline" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"/><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"/><rect x="2" y="7" width="23" height="12" rx="3" fill="#22c55e" stroke="#bbf7d0" stroke-width="0.9"/><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"/><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="23.5" cy="21" r="6.5" fill="#b45309"/><circle cx="23" cy="19.5" r="6.5" fill="#f59e0b" stroke="#fef08a" stroke-width="1"/><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"/></svg>`;
+  }
+
+  function shiftIconSvg(code, size = 15) {
+    const upper = String(code || '').toUpperCase();
+    if (upper === 'D') return daySvg(size);
+    if (upper === 'N') return nightSvg(size);
+    return '';
+  }
+
+  function starImg(size = 14, style = 'vertical-align:-0.18em; margin-right:3px;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/star.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function thunderImg(size = 14, style = 'vertical-align:-0.18em; margin-right:3px;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/thunder.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function swapArrowsImg(size = 15, style = 'vertical-align:-0.2em; margin-right:5px;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/up-and-down-arrows.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function clipboardImg(size = 16, style = 'flex-shrink:0; display:block;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/clipboard.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function bookingImg(size = 15, style = 'vertical-align:-0.2em; margin-right:5px;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/booking.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function simClockSvg(size = null) {
+    const dimAttr = size ? ` width="${size}" height="${size}"` : '';
+    return `<svg${dimAttr} viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.8 13.9A9 9 0 1 1 18.4 5.6" stroke="#1e2c3a" stroke-width="2.6" stroke-linecap="round"/><path d="M19.8 2.8L20.5 7.2L16.1 6.5Z" fill="#1e2c3a" stroke="#1e2c3a" stroke-width="1" stroke-linejoin="round"/><g stroke="#1e2c3a" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.2" x2="12" y2="6.6"/><line x1="12" y1="17.4" x2="12" y2="18.8"/><line x1="5.2" y1="12" x2="6.6" y2="12"/><line x1="17.4" y1="12" x2="18.8" y2="12"/></g><polyline points="9.2 7.2 12 12.2 15.6 10.2" stroke="#d6303c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  const DAY_ICON_SVG = daySvg(15);
+  const NIGHT_ICON_SVG = nightSvg(15);
+  const VAC_V_ICON_SVG = vacVSvg(15);
+
+  const ICONS = Object.freeze({
+    DAY_ICON_SVG,
+    NIGHT_ICON_SVG,
+    VAC_V_ICON_SVG,
+    daySvg,
+    nightSvg,
+    vacVSvg,
+    money3dSvg,
+    shiftIconSvg,
+    starImg,
+    thunderImg,
+    swapArrowsImg,
+    clipboardImg,
+    bookingImg,
+    simClockSvg
+  });
+
+  // ==================== SHARED SYSTEM NOTE & RECORD HELPERS ====================
+  function isAutoFillNote(note) {
+    return String(note || '').startsWith(SYSTEM_NOTES.AUTO_FILL_PREFIX);
+  }
+
+  function stripAutoFillPrefix(note) {
+    return String(note || '').replace(/^\[Auto-Fill\]\s*/i, '').trim();
+  }
+
+  function isAutoApproveRecord(sw) {
+    if (!sw) return false;
+    if (sw.is_auto_approved) return true;
+    if (sw.status !== 'APPROVED') return false;
+    return String(sw.review_note || '').includes(SYSTEM_NOTES.AUTO_APPROVE_TAG) ||
+      String(sw.reviewed_by || '').includes(SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH);
+  }
+
+  // ==================== SHARED ESCAPE, NUMBER & DATE FORMATTERS ====================
   function esc(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -22,11 +213,59 @@
       .replace(/"/g, '&quot;');
   }
 
+  function fmtNum(val) {
+    const n = Number(val || 0);
+    return Number.isFinite(n) ? n.toLocaleString('en-US') : '0';
+  }
+
+  function fmtInt(val) {
+    const n = Number(val || 0);
+    return Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '0';
+  }
+
+  function fmtSigned(val) {
+    const n = Number(val || 0);
+    return n > 0 ? `+${n}` : String(n);
+  }
+
   function formatDMY(iso) {
     if (!iso || typeof iso !== 'string') return iso ? String(iso) : '-';
     const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
     if (!m) return iso;
     return `${m[3]}/${m[2]}/${Number(m[1]) + 543}`;
+  }
+
+  function formatShortDate(iso) {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return iso || '-';
+    return `${m[3]}/${m[2]}`;
+  }
+
+  function formatDateTimeDMY(ts) {
+    if (!ts) return '-';
+    const s = String(ts).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return formatDMY(s);
+    const dt = new Date(s);
+    if (!Number.isNaN(dt.getTime())) {
+      const dPart = dt.toLocaleDateString('th-TH', {
+        timeZone: 'Asia/Bangkok',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      });
+      const tPart = dt.toLocaleTimeString('th-TH', {
+        timeZone: 'Asia/Bangkok',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      });
+      return `${dPart} ${tPart}`;
+    }
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/);
+    if (!m) return s;
+    const dmy = `${m[3]}/${m[2]}/${Number(m[1]) + 543}`;
+    return m[4] ? `${dmy} ${m[4]}` : dmy;
   }
 
   function formatMonthMMYYYY(ym) {
@@ -41,6 +280,47 @@
     const [y, m] = String(ym).split('-').map(Number);
     if (!y || !m) return String(ym);
     return `${THAI_MONTHS_FULL[m - 1] || m} ${y + 543}`;
+  }
+
+  function formatThaiShortMonthLabel(ym) {
+    if (!ym || !String(ym).includes('-')) return ym || '-';
+    const [y, m] = String(ym).split('-').map(Number);
+    if (!y || !m) return String(ym);
+    return `${THAI_MONTHS_SHORT[(m || 1) - 1] || m} ${y + 543}`;
+  }
+
+  function formatThaiFullDate(iso) {
+    if (!iso || !String(iso).includes('-')) return iso || '-';
+    const dt = new Date(`${iso}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return `วัน${THAI_DOW_FULL[dt.getDay()]}ที่ ${formatDMY(iso)}`;
+  }
+
+  function formatThaiShortHeroDate(iso) {
+    const dt = iso && String(iso).includes('-') ? new Date(`${iso}T00:00:00`) : new Date();
+    if (Number.isNaN(dt.getTime())) return iso || '-';
+    const dowShort = THAI_DOW_SHORT[dt.getDay()] || '';
+    const day = dt.getDate();
+    const monShort = THAI_MONTHS_SHORT[dt.getMonth()] || '';
+    const beYear = dt.getFullYear() + 543;
+    return `${dowShort} ${day} ${monShort} ${beYear}`;
+  }
+
+  function getThaiTimeGreetingHtml() {
+    const hr = new Date().getHours();
+    const sunSvg = daySvg(16, 'margin-left:5px; margin-right:0; vertical-align:-0.18em;', '#fde047');
+    const moonSvg = nightSvg(16, 'margin-left:5px; margin-right:0; vertical-align:-0.18em;');
+    if (hr >= 5 && hr < 12) return `สวัสดีตอนเช้า${sunSvg}`;
+    if (hr >= 12 && hr < 17) return `สวัสดีตอนบ่าย${sunSvg}`;
+    if (hr >= 17 && hr < 21) return `สวัสดีตอนเย็น${sunSvg}`;
+    return `สวัสดีตอนดึก${moonSvg}`;
+  }
+
+  function shiftMonth(monthStr, delta) {
+    const [y, m] = String(monthStr || '').split('-').map(Number);
+    if (!y || !m) return String(monthStr || '');
+    const dt = new Date(Date.UTC(y, (m - 1) + Number(delta || 0), 1));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
   }
 
   function syncSelectPinHint({
@@ -114,18 +394,40 @@
     };
   }
 
-  window.SmartNurseUI = {
+  global.SmartNurseUI = {
     THAI_MONTHS_FULL,
     THAI_MONTHS_SHORT,
+    THAI_DOW_FULL,
     THAI_DOW_SHORT,
     DUTY_ROLE_LABELS,
+    SYSTEM_NOTES,
+    POLICY_DEFAULTS,
+    DAY_ICON_SVG,
+    NIGHT_ICON_SVG,
+    VAC_V_ICON_SVG,
+    ICONS,
+    syncRuntimePolicy,
+    getRuntimePolicy,
+    isAutoFillNote,
+    stripAutoFillPrefix,
+    isAutoApproveRecord,
     esc,
+    fmtNum,
+    fmtInt,
+    fmtSigned,
     formatDMY,
+    formatShortDate,
+    formatDateTimeDMY,
     formatMonthMMYYYY,
     formatThaiMonthLabel,
+    formatThaiShortMonthLabel,
+    formatThaiFullDate,
+    formatThaiShortHeroDate,
+    getThaiTimeGreetingHtml,
+    shiftMonth,
     formatDisplayTextDates,
     getLastDayOfMonthIso,
     syncSelectPinHint,
     createToast
   };
-})();
+})(window);

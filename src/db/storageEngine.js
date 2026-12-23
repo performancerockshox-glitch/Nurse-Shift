@@ -10,7 +10,14 @@ const path = require('path');
 const crypto = require('crypto');
 const { SHIFT_DEFINITIONS, INITIAL_UNITS, INITIAL_STAFF } = require('./seedData');
 const { INITIAL_THAI_HOLIDAYS } = require('./thaiHolidaysSeed');
-const { LOCKED_SHIFT_CODES, DUTY_ROLE_LABELS, syncShiftCodeSets } = require('../config/rosterPolicy');
+const {
+  LOCKED_SHIFT_CODES,
+  DUTY_ROLE_LABELS,
+  SYSTEM_DEFAULTS,
+  RULES,
+  clampMaxConsecutiveOffDays,
+  syncShiftCodeSets
+} = require('../config/rosterPolicy');
 
 function hashPin(rawPin) {
   const plain = String(rawPin ?? '').trim();
@@ -572,17 +579,18 @@ class StorageEngine {
     }
     syncShiftCodeSets(this.getShifts({ includeInactive: true }));
 
+    const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const defaultSettings = [
-      ['hospital_name', process.env.HOSPITAL_NAME || 'ศูนย์การแพทย์กาญจนาภิเษก', 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล'],
-      ['clear_roster_password_hash', hashPin(process.env.CLEAR_ROSTER_PASSWORD || '1234'), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)'],
-      ['advance_booking_max_months', '2', 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า'],
-      ['booking_open_day', '1', 'วันที่เปิดรอบการจองเดือนใหม่'],
-      ['booking_open_hour', '8', 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)'],
-      ['comp_rn_in_charge_rate', '150', 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)'],
-      ['comp_pn_in_charge_rate', '0', 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)'],
-      ['comp_ot_stack_allowance', '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)'],
-      ['comp_holiday_pay_mode', 'AUTO_HOLIDAY_OT', 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)'],
-      ['comp_std_hours_per_day', '8', 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)']
+      ['hospital_name', process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล'],
+      ['clear_roster_password_hash', hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)'],
+      ['advance_booking_max_months', String(RULES.ADVANCE_BOOKING_MAX_MONTHS), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า'],
+      ['booking_open_day', String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), 'วันที่เปิดรอบการจองเดือนใหม่'],
+      ['booking_open_hour', String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)'],
+      ['comp_rn_in_charge_rate', String(defComp.rn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)'],
+      ['comp_pn_in_charge_rate', String(defComp.pn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)'],
+      ['comp_ot_stack_allowance', defComp.ot_stack_shift_allowance ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)'],
+      ['comp_holiday_pay_mode', defComp.holiday_pay_mode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)'],
+      ['comp_std_hours_per_day', String(defComp.std_hours_per_day), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)']
     ];
     const nowInitIso = new Date().toISOString();
     const insSetting = this.sqliteDb.prepare(`
@@ -654,11 +662,11 @@ class StorageEngine {
     }
     const nowIso = new Date().toISOString();
     const defaultSettingsObj = {
-      hospital_name: { value: process.env.HOSPITAL_NAME || 'ศูนย์การแพทย์กาญจนาภิเษก', description_th: 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล', updated_at: nowIso },
-      clear_roster_password_hash: { value: hashPin(process.env.CLEAR_ROSTER_PASSWORD || '1234'), description_th: 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ', updated_at: nowIso },
-      advance_booking_max_months: { value: '2', description_th: 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า', updated_at: nowIso },
-      booking_open_day: { value: '1', description_th: 'วันที่เปิดรอบการจองเดือนใหม่', updated_at: nowIso },
-      booking_open_hour: { value: '8', description_th: 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)', updated_at: nowIso }
+      hospital_name: { value: process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, description_th: 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล', updated_at: nowIso },
+      clear_roster_password_hash: { value: hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), description_th: 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ', updated_at: nowIso },
+      advance_booking_max_months: { value: String(RULES.ADVANCE_BOOKING_MAX_MONTHS), description_th: 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า', updated_at: nowIso },
+      booking_open_day: { value: String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), description_th: 'วันที่เปิดรอบการจองเดือนใหม่', updated_at: nowIso },
+      booking_open_hour: { value: String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), description_th: 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)', updated_at: nowIso }
     };
     if (!this.mem) {
       this.mem = {
@@ -999,20 +1007,21 @@ class StorageEngine {
 
   // ==================== UNITS ====================
   _normalizeUnitRecord(u, isSqlite = false) {
-    const minRnD = Math.max(0, Number(u.min_rn_day ?? 7));
+    const qDef = RULES.DEFAULT_UNIT_QUOTAS;
+    const minRnD = Math.max(0, Number(u.min_rn_day ?? qDef.min_rn_day));
     const maxRnD = (u.max_rn_day !== null && u.max_rn_day !== undefined)
       ? Math.max(minRnD, Number(u.max_rn_day))
       : minRnD;
-    const minPnD = Math.max(0, Number(u.min_pn_day ?? 4));
+    const minPnD = Math.max(0, Number(u.min_pn_day ?? qDef.min_pn_day));
     const maxPnD = (u.max_pn_day !== null && u.max_pn_day !== undefined)
       ? Math.max(minPnD, Number(u.max_pn_day))
       : minPnD;
 
-    const minRnN = Math.max(0, Number(u.min_rn_night ?? 6));
+    const minRnN = Math.max(0, Number(u.min_rn_night ?? qDef.min_rn_night));
     const maxRnN = (u.max_rn_night !== null && u.max_rn_night !== undefined)
       ? Math.max(minRnN, Number(u.max_rn_night))
       : minRnN;
-    const minPnN = Math.max(0, Number(u.min_pn_night ?? 4));
+    const minPnN = Math.max(0, Number(u.min_pn_night ?? qDef.min_pn_night));
     const maxPnN = (u.max_pn_night !== null && u.max_pn_night !== undefined)
       ? Math.max(minPnN, Number(u.max_pn_night))
       : minPnN;
@@ -1045,8 +1054,8 @@ class StorageEngine {
       max_total_night: maxTotalN,
       quota_total_day: quotaD,
       quota_total_night: quotaN,
-      max_consecutive_off_days: Math.min(9, Math.max(1, Number(u.max_consecutive_off_days ?? 9))),
-      default_off_quota: Number(u.default_off_quota ?? 15),
+      max_consecutive_off_days: clampMaxConsecutiveOffDays(u.max_consecutive_off_days),
+      default_off_quota: Number(u.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA),
       zones_list: isSqlite ? JSON.parse(u.zones_json || '[]') : (Array.isArray(u.zones_list) ? u.zones_list : []),
       is_active: Boolean(u.is_active)
     };
@@ -1075,25 +1084,25 @@ class StorageEngine {
     const targetId = String(u.unit_id || `UNIT-${Date.now()}`).trim();
     const prev = this.getUnitById(targetId);
 
-    const rawMaxOff = Number(u.max_consecutive_off_days ?? prev?.max_consecutive_off_days ?? 9);
-    const cappedMaxOff = Math.min(9, Math.max(1, isNaN(rawMaxOff) ? 9 : rawMaxOff));
-    const rawQuota = Number(u.default_off_quota ?? prev?.default_off_quota ?? 15);
-    const validQuota = Math.min(31, Math.max(0, isNaN(rawQuota) ? 15 : rawQuota));
+    const qDef = RULES.DEFAULT_UNIT_QUOTAS;
+    const cappedMaxOff = clampMaxConsecutiveOffDays(u.max_consecutive_off_days ?? prev?.max_consecutive_off_days);
+    const rawQuota = Number(u.default_off_quota ?? prev?.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
+    const validQuota = Math.min(31, Math.max(0, isNaN(rawQuota) ? RULES.DEFAULT_MONTHLY_OFF_QUOTA : rawQuota));
 
-    const minRnD = Math.max(0, Math.round(Number(u.min_rn_day ?? prev?.min_rn_day ?? 7)));
+    const minRnD = Math.max(0, Math.round(Number(u.min_rn_day ?? prev?.min_rn_day ?? qDef.min_rn_day)));
     const maxRnD = (u.max_rn_day !== undefined && u.max_rn_day !== null && u.max_rn_day !== '')
       ? Math.max(minRnD, Math.round(Number(u.max_rn_day)))
       : (prev?.max_rn_day !== undefined ? Math.max(minRnD, Number(prev.max_rn_day)) : minRnD);
-    const minPnD = Math.max(0, Math.round(Number(u.min_pn_day ?? prev?.min_pn_day ?? 4)));
+    const minPnD = Math.max(0, Math.round(Number(u.min_pn_day ?? prev?.min_pn_day ?? qDef.min_pn_day)));
     const maxPnD = (u.max_pn_day !== undefined && u.max_pn_day !== null && u.max_pn_day !== '')
       ? Math.max(minPnD, Math.round(Number(u.max_pn_day)))
       : (prev?.max_pn_day !== undefined ? Math.max(minPnD, Number(prev.max_pn_day)) : minPnD);
 
-    const minRnN = Math.max(0, Math.round(Number(u.min_rn_night ?? prev?.min_rn_night ?? 6)));
+    const minRnN = Math.max(0, Math.round(Number(u.min_rn_night ?? prev?.min_rn_night ?? qDef.min_rn_night)));
     const maxRnN = (u.max_rn_night !== undefined && u.max_rn_night !== null && u.max_rn_night !== '')
       ? Math.max(minRnN, Math.round(Number(u.max_rn_night)))
       : (prev?.max_rn_night !== undefined ? Math.max(minRnN, Number(prev.max_rn_night)) : minRnN);
-    const minPnN = Math.max(0, Math.round(Number(u.min_pn_night ?? prev?.min_pn_night ?? 4)));
+    const minPnN = Math.max(0, Math.round(Number(u.min_pn_night ?? prev?.min_pn_night ?? qDef.min_pn_night)));
     const maxPnN = (u.max_pn_night !== undefined && u.max_pn_night !== null && u.max_pn_night !== '')
       ? Math.max(minPnN, Math.round(Number(u.max_pn_night)))
       : (prev?.max_pn_night !== undefined ? Math.max(minPnN, Number(prev.max_pn_night)) : minPnN);
@@ -1810,20 +1819,21 @@ class StorageEngine {
   }
 
   getCompensationPolicy() {
+    const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const map = this.getSettingsMap();
-    const rnIc = Number(map.comp_rn_in_charge_rate ?? 150);
-    const pnIc = Number(map.comp_pn_in_charge_rate ?? 0);
-    const stdHrs = Number(map.comp_std_hours_per_day ?? 8);
-    const stackRaw = String(map.comp_ot_stack_allowance ?? '0').trim().toLowerCase();
+    const rnIc = Number(map.comp_rn_in_charge_rate ?? defComp.rn_in_charge_rate);
+    const pnIc = Number(map.comp_pn_in_charge_rate ?? defComp.pn_in_charge_rate);
+    const stdHrs = Number(map.comp_std_hours_per_day ?? defComp.std_hours_per_day);
+    const stackRaw = String(map.comp_ot_stack_allowance ?? (defComp.ot_stack_shift_allowance ? '1' : '0')).trim().toLowerCase();
     const otStack = stackRaw === '1' || stackRaw === 'true';
-    const rawHolidayMode = String(map.comp_holiday_pay_mode || 'AUTO_HOLIDAY_OT').trim().toUpperCase();
+    const rawHolidayMode = String(map.comp_holiday_pay_mode || defComp.holiday_pay_mode).trim().toUpperCase();
     const holidayPayMode = rawHolidayMode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
     return {
-      rn_in_charge_rate: Number.isFinite(rnIc) && rnIc >= 0 ? rnIc : 150,
-      pn_in_charge_rate: Number.isFinite(pnIc) && pnIc >= 0 ? pnIc : 0,
+      rn_in_charge_rate: Number.isFinite(rnIc) && rnIc >= 0 ? rnIc : defComp.rn_in_charge_rate,
+      pn_in_charge_rate: Number.isFinite(pnIc) && pnIc >= 0 ? pnIc : defComp.pn_in_charge_rate,
       ot_stack_shift_allowance: otStack,
       holiday_pay_mode: holidayPayMode,
-      std_hours_per_day: Number.isFinite(stdHrs) && stdHrs > 0 ? stdHrs : 8
+      std_hours_per_day: Number.isFinite(stdHrs) && stdHrs > 0 ? stdHrs : defComp.std_hours_per_day
     };
   }
 
@@ -2027,7 +2037,7 @@ class StorageEngine {
       return Number(staff.base_off_quota);
     }
     const unit = staff ? this.getUnitById(staff.primary_unit_id) : null;
-    return Number(unit?.default_off_quota ?? 15);
+    return Number(unit?.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
   }
 
   adjustStaffMonthlyOffQuota(staffId, monthStr, { delta = null, exactQuota = null } = {}) {

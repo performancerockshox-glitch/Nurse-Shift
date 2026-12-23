@@ -52,15 +52,7 @@
     }
   };
 
-  function fmtNum(val) {
-    const n = Number(val || 0);
-    return Number.isFinite(n) ? n.toLocaleString('en-US') : '0';
-  }
-
-  function fmtSigned(val) {
-    const n = Number(val || 0);
-    return n > 0 ? `+${n}` : String(n);
-  }
+  const { fmtNum, fmtSigned } = window.SmartNurseUI;
 
   function getSelectedMonth() {
     const state = deps.getState();

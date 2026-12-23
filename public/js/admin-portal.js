@@ -38,7 +38,18 @@ const adminState = {
   pendingRejectSwapId: null
 };
 
-const { esc, formatDMY, createToast, THAI_MONTHS_SHORT, syncSelectPinHint } = window.SmartNurseUI;
+const {
+  ICONS,
+  syncRuntimePolicy,
+  esc,
+  formatDMY,
+  formatThaiShortMonthLabel: formatMonthLabel,
+  formatThaiShortHeroDate,
+  getThaiTimeGreetingHtml,
+  shiftMonth,
+  createToast,
+  syncSelectPinHint
+} = window.SmartNurseUI;
 const showToast = createToast({
   containerId: 'ap-toast-container',
   toastClass: 'ap-toast',
@@ -47,10 +58,8 @@ const showToast = createToast({
   formatDates: false
 });
 
-function formatMonthLabel(monthStr) {
-  if (!monthStr) return '-';
-  const [y, m] = monthStr.split('-').map(Number);
-  return `${THAI_MONTHS_SHORT[(m || 1) - 1]} ${y + 543}`;
+function formatThaiShortToday() {
+  return formatThaiShortHeroDate();
 }
 
 function formatCreatedTime(iso) {
@@ -60,12 +69,6 @@ function formatCreatedTime(iso) {
   const d = dt.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const t = dt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
   return `${d} ${t} น.`;
-}
-
-function shiftMonth(monthStr, delta) {
-  const [y, m] = monthStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, (m - 1) + delta, 1));
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 async function adminApi(url, options = {}) {
@@ -114,6 +117,7 @@ async function initAdminPortal() {
     }
 
     const dir = await adminApi('/api/admin/directory');
+    syncRuntimePolicy(dir);
     adminState.directory = dir;
     adminState.currentMonth = dir.currentMonth;
     const hospEl = document.getElementById('admin-login-hospital');
@@ -246,6 +250,22 @@ function renderHeaderAndKpis() {
   if (!d) return;
 
   document.getElementById('admin-unit-subtitle').textContent = d.unit ? d.unit.unit_name : 'ยังไม่มีหอผู้ป่วยในระบบ';
+
+  // Mobile Hero Card
+  const mGreet = document.getElementById('admin-mobile-greeting');
+  if (mGreet) mGreet.innerHTML = getThaiTimeGreetingHtml();
+  const mName = document.getElementById('admin-mobile-fullname');
+  if (mName) mName.textContent = adminState.profile?.full_name || 'หัวหน้าพยาบาล';
+  const mToday = document.getElementById('admin-mobile-today');
+  if (mToday) mToday.textContent = formatThaiShortToday();
+  const mRoleDot = document.getElementById('admin-mobile-role-dot');
+  if (mRoleDot) {
+    const rl = adminState.profile?.rbac_role === 'HEAD_NURSE' ? 'HN' : 'ADM';
+    mRoleDot.textContent = rl;
+  }
+  const mMonthLabel = document.getElementById('admin-mobile-month-label');
+  if (mMonthLabel) mMonthLabel.textContent = formatMonthLabel(d.month);
+
   const monthInp = document.getElementById('admin-input-month');
   if (monthInp) {
     monthInp.value = d.month;
@@ -253,18 +273,19 @@ function renderHeaderAndKpis() {
   }
 
   const unitSel = document.getElementById('admin-unit-select');
+  const mobileUnitSel = document.getElementById('admin-mobile-unit-select');
   const abacScope = Array.isArray(adminState.profile?.abac_unit_scope) ? adminState.profile.abac_unit_scope : [];
   const visibleUnits = (adminState.profile?.rbac_role === 'HEAD_NURSE' && abacScope.length > 0)
     ? (d.units || []).filter(u => abacScope.includes(u.unit_id))
     : (d.units || []);
-  if (visibleUnits.length === 0) {
-    unitSel.innerHTML = `<option value="">ยังไม่มีหอผู้ป่วย (กรุณาเพิ่มที่หน้าหลัก)</option>`;
-  } else {
-    unitSel.innerHTML = visibleUnits.map(u => {
+  const unitOptionsHtml = visibleUnits.length === 0
+    ? `<option value="">ยังไม่มีหอผู้ป่วย (กรุณาเพิ่มที่หน้าหลัก)</option>`
+    : visibleUnits.map(u => {
       const pendTxt = u.pending_count > 0 ? ` (รอ ${u.pending_count})` : '';
       return `<option value="${esc(u.unit_id)}" ${u.unit_id === d.unit?.unit_id ? 'selected' : ''}>${esc(u.unit_name)}${pendTxt}</option>`;
     }).join('');
-  }
+  if (unitSel) unitSel.innerHTML = unitOptionsHtml;
+  if (mobileUnitSel) mobileUnitSel.innerHTML = unitOptionsHtml;
 
   const c = d.counts || {};
   document.getElementById('kpi-pending-val').textContent = String(c.pending || 0);
@@ -276,12 +297,52 @@ function renderHeaderAndKpis() {
   safetyValEl.textContent = crit === 0 ? 'ผ่าน' : `${crit} จุด`;
   safetyValEl.style.color = crit === 0 ? '#166534' : '#dc2626';
 
-  for (const id of ['admin-badge-desktop', 'admin-nav-badge-pending']) {
+  for (const id of ['admin-badge-desktop', 'admin-nav-badge-pending', 'admin-badge-seg']) {
     const badge = document.getElementById(id);
     if (!badge) continue;
     badge.style.display = (c.pending || 0) > 0 ? 'inline-flex' : 'none';
     badge.textContent = String(c.pending || 0);
   }
+  renderAdminAccountPanel();
+}
+
+function renderAdminAccountPanel() {
+  const container = document.getElementById('admin-account-body');
+  if (!container) return;
+  const p = adminState.profile || {};
+  const unitName = adminState.dashboard?.unit?.unit_name || '-';
+  const hasStaffId = Boolean(p.staff_id && !String(p.staff_id).startsWith('ADMIN'));
+
+  container.innerHTML = `
+    <div class="account-profile-banner">
+      <div style="font-size:15.5px; font-weight:700; color:#0f172a;">${esc(p.full_name || 'หัวหน้าพยาบาล')}</div>
+      <div style="font-size:12.5px; color:#475569; margin-top:2px;">${esc(unitName)}</div>
+      <div style="font-size:11.5px; color:#0f766e; font-weight:700; margin-top:2px;">${esc(p.role_label || 'HEAD NURSE')}</div>
+    </div>
+    <div class="account-menu-list">
+      <button type="button" class="account-action-btn primary" id="admin-acc-refresh">
+        <span>↻ อัปเดตข้อมูลล่าสุด</span>
+        <span>›</span>
+      </button>
+      ${hasStaffId ? `
+        <a href="/nurse" class="account-action-btn primary">
+          <span>สลับไปหน้าจองกะของฉัน (/nurse)</span>
+          <span>›</span>
+        </a>
+      ` : ''}
+      <button type="button" class="account-action-btn danger" id="admin-acc-logout">
+        <span>ออกจากระบบ</span>
+        <span>›</span>
+      </button>
+    </div>
+  `;
+
+  document.getElementById('admin-acc-refresh')?.addEventListener('click', () => {
+    loadAdminDashboard().then(() => showToast('อัปเดตข้อมูลล่าสุดเรียบร้อย', 'success'));
+  });
+  document.getElementById('admin-acc-logout')?.addEventListener('click', () => {
+    document.getElementById('btn-admin-logout')?.click();
+  });
 }
 
 function switchAdminTab(tab) {
@@ -292,8 +353,19 @@ function switchAdminTab(tab) {
   document.querySelectorAll('.admin-panel').forEach(panel => {
     panel.classList.toggle('active', panel.id === `admin-panel-${tab}`);
   });
-  document.getElementById('admin-filter-section').style.display = tab === 'daily' ? 'none' : 'flex';
-  renderActivePanel();
+  const filterSec = document.getElementById('admin-filter-section');
+  if (filterSec) {
+    filterSec.style.display = (tab === 'daily' || tab === 'account') ? 'none' : 'flex';
+  }
+  const segPill = document.getElementById('admin-mobile-seg-pill');
+  if (segPill) {
+    segPill.style.display = (tab === 'pending' || tab === 'history') ? '' : 'none';
+  }
+  if (tab === 'account') {
+    renderAdminAccountPanel();
+  } else {
+    renderActivePanel();
+  }
 }
 
 function renderActivePanel() {
@@ -323,14 +395,7 @@ function describeRequestType(type) {
 }
 
 function getShiftIconSvg(code) {
-  const upper = String(code || '').toUpperCase();
-  if (upper === 'D') {
-    return '<svg class="shift-svg-icon day" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>';
-  }
-  if (upper === 'N') {
-    return '<svg class="shift-svg-icon night" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>';
-  }
-  return '';
+  return ICONS.shiftIconSvg(code, 14);
 }
 
 function formatRequestShiftSummary(sw) {
@@ -448,7 +513,7 @@ function renderHistoryList() {
 
   const statusTextMap = {
     PENDING: 'รอหัวหน้าพยาบาลอนุมัติ',
-    APPROVED: '✅ อนุมัติแล้ว',
+    APPROVED: 'อนุมัติแล้ว',
     REJECTED: 'ปฏิเสธแล้ว',
     CANCELLED: 'ผู้ยื่นยกเลิก'
   };
@@ -651,6 +716,10 @@ function bindAdminEvents() {
     adminState.unitId = e.target.value;
     loadAdminDashboard();
   });
+  document.getElementById('admin-mobile-unit-select')?.addEventListener('change', (e) => {
+    adminState.unitId = e.target.value;
+    loadAdminDashboard();
+  });
 
   document.getElementById('admin-prev-month')?.addEventListener('click', () => {
     adminState.currentMonth = shiftMonth(adminState.currentMonth, -1);
@@ -659,6 +728,18 @@ function bindAdminEvents() {
   document.getElementById('admin-next-month')?.addEventListener('click', () => {
     adminState.currentMonth = shiftMonth(adminState.currentMonth, 1);
     loadAdminDashboard();
+  });
+  document.getElementById('admin-mobile-prev-month')?.addEventListener('click', () => {
+    adminState.currentMonth = shiftMonth(adminState.currentMonth, -1);
+    loadAdminDashboard();
+  });
+  document.getElementById('admin-mobile-next-month')?.addEventListener('click', () => {
+    adminState.currentMonth = shiftMonth(adminState.currentMonth, 1);
+    loadAdminDashboard();
+  });
+  document.getElementById('admin-mobile-fab-refresh')?.addEventListener('click', () => {
+    switchAdminTab('pending');
+    loadAdminDashboard().then(() => showToast('อัปเดตคิวรออนุมัติล่าสุดแล้ว', 'success'));
   });
   document.getElementById('admin-input-month')?.addEventListener('change', (e) => {
     const chosen = String(e.target.value || '').trim();

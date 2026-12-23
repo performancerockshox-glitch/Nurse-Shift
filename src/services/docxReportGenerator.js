@@ -6,7 +6,7 @@
  */
 
 const zlib = require('zlib');
-const { DUTY_ROLE_LABELS } = require('../config/rosterPolicy');
+const { DUTY_ROLE_LABELS, SYSTEM_DEFAULTS } = require('../config/rosterPolicy');
 
 const THAI_MONTHS = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -291,7 +291,7 @@ function aggregateStats(items) {
 
 // ==================== MAIN DOCX GENERATOR ====================
 function generateShiftCompensationDocx({
-  hospitalName = 'ศูนย์การแพทย์กาญจนาภิเษก',
+  hospitalName = SYSTEM_DEFAULTS.HOSPITAL_NAME,
   unit = null,
   scope = 'unit',
   monthStr = '',
@@ -335,12 +335,13 @@ function generateShiftCompensationDocx({
     : `${unit?.unit_name || '-'}${unit?.unit_code ? ` (${unit.unit_code})` : ''}`;
 
   const thaiMonthLabel = formatThaiMonth(monthStr);
+  const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
   const cp = {
-    rn_in_charge_rate: Number(compensationPolicy?.rn_in_charge_rate ?? 150),
-    pn_in_charge_rate: Number(compensationPolicy?.pn_in_charge_rate ?? 0),
+    rn_in_charge_rate: Number(compensationPolicy?.rn_in_charge_rate ?? defComp.rn_in_charge_rate),
+    pn_in_charge_rate: Number(compensationPolicy?.pn_in_charge_rate ?? defComp.pn_in_charge_rate),
     ot_stack_shift_allowance: Boolean(compensationPolicy?.ot_stack_shift_allowance),
-    holiday_pay_mode: compensationPolicy?.holiday_pay_mode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT',
-    std_hours_per_day: Number(compensationPolicy?.std_hours_per_day ?? 8)
+    holiday_pay_mode: compensationPolicy?.holiday_pay_mode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : defComp.holiday_pay_mode,
+    std_hours_per_day: Number(compensationPolicy?.std_hours_per_day ?? defComp.std_hours_per_day)
   };
   const shiftD = (shifts || []).find(s => s.shift_code === 'D') || { rn_allowance_rate: 0, pn_allowance_rate: 0, rn_ot_rate: 0, pn_ot_rate: 0 };
   const shiftN = (shifts || []).find(s => s.shift_code === 'N') || { rn_allowance_rate: 0, pn_allowance_rate: 0, rn_ot_rate: 0, pn_ot_rate: 0 };

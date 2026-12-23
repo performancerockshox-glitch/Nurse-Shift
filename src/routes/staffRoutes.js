@@ -7,7 +7,7 @@
  *  - PUT        /api/staff/:id
  */
 
-const { DUTY_ROLE_LABELS } = require('../config/rosterPolicy');
+const { DUTY_ROLE_LABELS, RULES } = require('../config/rosterPolicy');
 
 async function handleStaffRoutes(req, res, ctx) {
   const {
@@ -31,10 +31,10 @@ async function handleStaffRoutes(req, res, ctx) {
       const cap = prePayload.evaluation.monthlyCapacityBalance;
       const syncedRnQuota = cap.rnStaffCount > 0
         ? cap.recommendedRnOffQuota
-        : Number(prePayload.unit.default_off_quota ?? 15);
+        : Number(prePayload.unit.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
       const syncedPnQuota = cap.pnStaffCount > 0
         ? cap.recommendedPnOffQuota
-        : Number(prePayload.unit.default_off_quota ?? 15);
+        : Number(prePayload.unit.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
       const staffInUnit = storage.getStaff({ unitId, activeOnly: true });
       const results = [];
       for (const st of staffInUnit) {
@@ -247,7 +247,8 @@ async function handleStaffRoutes(req, res, ctx) {
         });
         return true;
       }
-      if (incomingType === 'RN' && !String(body.license_no || '').trim()) {
+      const hasExplicitEmptyLicense = Object.prototype.hasOwnProperty.call(body, 'license_no') && !String(body.license_no || '').trim();
+      if (incomingType === 'RN' && hasExplicitEmptyLicense) {
         sendJson(res, 400, { success: false, message: 'พยาบาลวิชาชีพ (RN) ต้องระบุเลขใบประกอบวิชาชีพสภาการพยาบาล' });
         return true;
       }

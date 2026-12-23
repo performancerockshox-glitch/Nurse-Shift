@@ -10,6 +10,7 @@ const path = require('path');
 const { URL } = require('url');
 const { StorageEngine } = require('./src/db/storageEngine');
 const { createApiHandler } = require('./src/routes/apiRoutes');
+const { resolveHospitalName } = require('./src/config/rosterPolicy');
 
 // โหลดค่าจากไฟล์ .env ในโฟลเดอร์เดียวกัน (ถ้ามี) โดยไม่ต้องพึ่งแพ็กเกจ dotenv ภายนอก
 function loadLocalEnv() {
@@ -89,7 +90,7 @@ function createNurseRosterServer(options = {}) {
     seedDemoData: options.seedDemoData
   });
 
-  const hospitalName = options.hospitalName || storage.getSetting('hospital_name', '') || process.env.HOSPITAL_NAME || 'ศูนย์การแพทย์กาญจนาภิเษก';
+  const hospitalName = options.hospitalName || resolveHospitalName(storage);
   const apiHandler = createApiHandler(storage, { hospitalName, seedDemoData: Boolean(storage.seedDemoData) });
   const publicDir = path.join(__dirname, 'public');
 

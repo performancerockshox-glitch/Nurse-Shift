@@ -9,17 +9,17 @@
 (function (global) {
   'use strict';
 
-  const MONTHS_TH = [
+  const MONTHS_TH = global.SmartNurseUI?.THAI_MONTHS_FULL || [
     'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
     'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
   ];
 
-  const MONTHS_SHORT_TH = [
+  const MONTHS_SHORT_TH = global.SmartNurseUI?.THAI_MONTHS_SHORT || [
     'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
     'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
   ];
 
-  const WEEKDAYS_TH = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+  const WEEKDAYS_TH = global.SmartNurseUI?.THAI_DOW_SHORT || ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 
   const SVG_ICONS = {
     calendar: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`,

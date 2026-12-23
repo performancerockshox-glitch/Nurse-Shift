@@ -3,6 +3,7 @@
  * แยกออกมาจาก app.js ตามรูปแบบ Modular Strangler Refactor (Zero Regression)
  */
 (function () {
+  const { ICONS, POLICY_DEFAULTS } = window.SmartNurseUI;
   let deps = null;
   let bound = false;
   let bulkMealStaffCache = [];
@@ -128,8 +129,11 @@
       ? 'ค่าเวร OT = ค่า OT พื้นฐาน + ค่าผลัดกะนั้น (บวกซ้ำ)'
       : 'ค่าเวร OT = ค่า OT พื้นฐาน (จ่ายเรตรวม ไม่บวกผลัดซ้ำ)';
 
+    const starIconHtml = ICONS.starImg(13, 'vertical-align:-0.16em; margin:0 2px;');
+
+    const thunderIconHtml = ICONS.thunderImg(14, 'vertical-align:-0.18em; margin:0 2px;');
     const holFormulaCode = snap.holidayPayMode === 'EXPLICIT_OT_ONLY'
-      ? 'เวรปกติวันหยุด = ค่าผลัดปกติ (จ่าย OT เฉพาะช่องที่ติ๊ก ⚡ OT)'
+      ? `เวรปกติวันหยุด = ค่าผลัดปกติ (จ่าย OT เฉพาะช่องที่ติ๊ก ${thunderIconHtml}OT)`
       : (snap.otStack
         ? 'เวรปกติวันหยุดไทย = ค่า OT พื้นฐาน + ค่าผลัด (คิดเรตพิเศษอัตโนมัติ)'
         : 'เวรปกติวันหยุดไทย = ค่า OT พื้นฐาน (คิดเรตพิเศษอัตโนมัติ)');
@@ -137,8 +141,8 @@
     return `
       <div class="formula-guide-grid">
         <div class="formula-item">
-          <div class="formula-item-title"><span>1. ค่า${deps.esc(deps.DUTY_ROLE_LABELS.IN_CHARGE)} (⭐)</span></div>
-          <div class="formula-item-code">จำนวนเวรติดดาว ⭐ × เรตหัวหน้าเวร</div>
+          <div class="formula-item-title"><span>1. ค่า${deps.esc(deps.DUTY_ROLE_LABELS.IN_CHARGE)} (${starIconHtml})</span></div>
+          <div class="formula-item-code">จำนวนเวรติดดาว ${starIconHtml} × เรตหัวหน้าเวร</div>
           <div class="formula-item-note">RN = <strong>${fmt(snap.rnIc)} บาท/เวร</strong> • PN = <strong>${fmt(snap.pnIc)} บาท/เวร</strong> (จ่ายเพิ่มทั้งเวรปกติ Di/Ni และเวร OT Di*/Ni*)</div>
         </div>
         <div class="formula-item">
@@ -170,17 +174,17 @@
       <div class="formula-example-bar">
         <div style="font-weight:700; color:#0f172a;">ตัวอย่างยอดค่าตอบแทนต่อ 1 กะ (ยังไม่รวมค่าอาหาร):</div>
         <div class="formula-example-row">
-          <span class="formula-chip"><strong class="rn">RN</strong> ปกติ: D = ${fmt(snap.dRn)} บาท | Di⭐ = ${fmt(snap.dRn + snap.rnIc)} บาท | N = ${fmt(snap.nRn)} บาท | Ni⭐ = ${fmt(snap.nRn + snap.rnIc)} บาท</span>
+          <span class="formula-chip"><strong class="rn">RN</strong> ปกติ: D = ${fmt(snap.dRn)} บาท | Di${starIconHtml}= ${fmt(snap.dRn + snap.rnIc)} บาท | N = ${fmt(snap.nRn)} บาท | Ni${starIconHtml}= ${fmt(snap.nRn + snap.rnIc)} บาท</span>
         </div>
         <div class="formula-example-row">
-          <span class="formula-chip"><strong class="rn">RN</strong> เวร OT⚡: D* = ${fmt(rnDStar)} บาท | Di*⭐ = ${fmt(rnDiStar)} บาท | N* = ${fmt(rnNStar)} บาท | Ni*⭐ = ${fmt(rnNiStar)} บาท</span>
+          <span class="formula-chip"><strong class="rn">RN</strong> เวร OT${thunderIconHtml}: D* = ${fmt(rnDStar)} บาท | Di*${starIconHtml}= ${fmt(rnDiStar)} บาท | N* = ${fmt(rnNStar)} บาท | Ni*${starIconHtml}= ${fmt(rnNiStar)} บาท</span>
         </div>
         <div class="formula-example-row">
-          <span class="formula-chip"><strong class="pn">PN</strong> ปกติ: D = ${fmt(snap.dPn)} บาท | N = ${fmt(snap.nPn)} บาท &nbsp;•&nbsp; <strong class="pn">PN</strong> เวร OT⚡: D* = ${fmt(pnDStar)} บาท | N* = ${fmt(pnNStar)} บาท</span>
+          <span class="formula-chip"><strong class="pn">PN</strong> ปกติ: D = ${fmt(snap.dPn)} บาท | N = ${fmt(snap.nPn)} บาท &nbsp;•&nbsp; <strong class="pn">PN</strong> เวร OT${thunderIconHtml}: D* = ${fmt(pnDStar)} บาท | N* = ${fmt(pnNStar)} บาท</span>
         </div>
       </div>
       <div class="formula-total-bar">
-        สูตรยอดรวมสุทธิรายบุคคล = ค่าหัวหน้าเวร (⭐) + ค่าผลัดปกติ + ค่าเวรวันหยุด + ค่าล่วงเวลา OT${snap.otStack ? ' + ค่าผลัด OT' : ''} + ค่าอาหาร (ตามกลุ่มบุคลากร)
+        สูตรยอดรวมสุทธิรายบุคคล = ค่าหัวหน้าเวร (${starIconHtml}) + ค่าผลัดปกติ + ค่าเวรวันหยุด + ค่าล่วงเวลา OT${snap.otStack ? ' + ค่าผลัด OT' : ''} + ค่าอาหาร (ตามกลุ่มบุคลากร)
       </div>
     `;
   }
@@ -193,17 +197,19 @@
     if (masterBody) masterBody.innerHTML = html;
 
     const footNoteEl = document.getElementById('rate-policy-foot-note');
+    const thunderIco = ICONS.thunderImg(14, 'vertical-align:-0.18em; margin:0 2px;');
     if (footNoteEl) {
       footNoteEl.innerHTML = snap.holidayPayMode === 'EXPLICIT_OT_ONLY'
-        ? `โหมดปัจจุบัน: <strong>คิด OT เฉพาะเวรที่ติ๊ก ⚡ OT</strong> (แบบ Excel รพ.) • ${snap.otStack ? '<strong>OT บวกค่าผลัดซ้ำ</strong>' : 'จ่ายเรต OT รวม'} • ค่าหัวหน้าเวร RN <strong>${snap.rnIc.toLocaleString()} บาท/เวร</strong>`
+        ? `โหมดปัจจุบัน: <strong>คิด OT เฉพาะเวรที่ติ๊ก ${thunderIco}OT</strong> (แบบ Excel รพ.) • ${snap.otStack ? '<strong>OT บวกค่าผลัดซ้ำ</strong>' : 'จ่ายเรต OT รวม'} • ค่าหัวหน้าเวร RN <strong>${snap.rnIc.toLocaleString()} บาท/เวร</strong>`
         : `โหมดปัจจุบัน: <strong>วันหยุดไทยคิดเรต OT อัตโนมัติ</strong> • ${snap.otStack ? '<strong>OT บวกค่าผลัดซ้ำ</strong>' : 'จ่ายเรต OT รวม'} • ค่าหัวหน้าเวร RN <strong>${snap.rnIc.toLocaleString()} บาท/เวร</strong>`;
     }
 
     const staffSummaryEl = document.getElementById('staff-formula-summary-line');
     if (staffSummaryEl) {
-      const modeLabel = snap.holidayPayMode === 'EXPLICIT_OT_ONLY' ? 'OT เฉพาะติ๊ก ⚡' : 'วันหยุดคิด OT อัตโนมัติ';
+      const modeLabel = snap.holidayPayMode === 'EXPLICIT_OT_ONLY' ? `OT เฉพาะติ๊ก ${thunderIco}` : 'วันหยุดคิด OT อัตโนมัติ';
       const stackLabel = snap.otStack ? 'OT+ค่าผลัด' : 'เรต OT รวม';
-      staffSummaryEl.innerHTML = `RN: D <strong>${snap.dRn.toLocaleString()} บาท</strong> / N <strong>${snap.nRn.toLocaleString()} บาท</strong> / OT <strong>${snap.dRnOt.toLocaleString()} บาท</strong> / ⭐ <strong>${snap.rnIc.toLocaleString()} บาท</strong> &nbsp;|&nbsp; PN: D <strong>${snap.dPn.toLocaleString()} บาท</strong> / N <strong>${snap.nPn.toLocaleString()} บาท</strong> / OT <strong>${snap.dPnOt.toLocaleString()} บาท</strong> &nbsp;•&nbsp; <span style="color:#0369a1; font-weight:700;">${stackLabel} • ${modeLabel}</span>`;
+      const starIco = ICONS.starImg(13, 'vertical-align:-0.16em; margin:0 2px;');
+      staffSummaryEl.innerHTML = `RN: D <strong>${snap.dRn.toLocaleString()} บาท</strong> / N <strong>${snap.nRn.toLocaleString()} บาท</strong> / OT <strong>${snap.dRnOt.toLocaleString()} บาท</strong> / ${starIco}<strong>${snap.rnIc.toLocaleString()} บาท</strong> &nbsp;|&nbsp; PN: D <strong>${snap.dPn.toLocaleString()} บาท</strong> / N <strong>${snap.nPn.toLocaleString()} บาท</strong> / OT <strong>${snap.dPnOt.toLocaleString()} บาท</strong> &nbsp;•&nbsp; <span style="color:#0369a1; font-weight:700;">${stackLabel} • ${modeLabel}</span>`;
     }
     const staffDetailBody = document.getElementById('staff-formula-detail-body');
     if (staffDetailBody) staffDetailBody.innerHTML = html;
@@ -428,7 +434,7 @@
         'ต้องการโหลดเรตค่าตอบแทนมาตรฐานโรงพยาบาล (อ้างอิงไฟล์ RN-12 / PN-12) หรือไม่?\n\n'
         + `• RN: กะ D 160 บาท | กะ N 630 บาท | OT 1,800 บาท (+ค่าผลัดซ้ำ) | ${deps.DUTY_ROLE_LABELS.IN_CHARGE} 150 บาท\n`
         + `• PN: กะ D 100 บาท | กะ N 380 บาท | OT 1,170 บาท (+ค่าผลัดซ้ำ) | ${deps.DUTY_ROLE_LABELS.IN_CHARGE} 0 บาท\n`
-        + '• กฎวันหยุด: คิด OT เฉพาะช่องที่ติ๊ก ⚡ OT | ชั่วโมงมาตรฐาน 8 ชม./วัน'
+        + '• กฎวันหยุด: คิด OT เฉพาะช่องที่ติ๊ก OT | ชั่วโมงมาตรฐาน 8 ชม./วัน'
       );
       if (!ok) return;
       try {

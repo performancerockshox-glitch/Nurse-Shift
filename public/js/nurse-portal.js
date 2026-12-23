@@ -3,11 +3,6 @@
  * รองรับทั้งมือถือ (Mobile-First Slide-Up Bottom Sheet) และคอมพิวเตอร์ (Desktop 2-Column)
  */
 
-const NP_THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
-];
-const NP_THAI_DAYS_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
 const AuthSession = window.SmartNurseAuth;
 const STORAGE_SESSION_KEY = AuthSession.KEYS.NURSE_STAFF_ID;
 const STORAGE_TOKEN_KEY = AuthSession.KEYS.NURSE_TOKEN;
@@ -32,21 +27,27 @@ const npState = {
   reqFilter: 'ALL'
 };
 
-const npVacVIconSvg = '<svg class="shift-svg-icon vac" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="6" y1="3.8" x2="12" y2="19.5" stroke="#ed1c24" stroke-width="5.2" stroke-linecap="round"/><line x1="18" y1="3.8" x2="12" y2="19.5" stroke="#2b4fa2" stroke-width="5.2" stroke-linecap="round"/><line x1="18" y1="3.8" x2="14.8" y2="12.1" stroke="#f5a614" stroke-width="5.2" stroke-linecap="round"/></svg>';
-
-const npMoney3dSvg = (size = 16) => `<svg class="np-money-3d-icon inline" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="2" y="13" width="23" height="12" rx="3" fill="#15803d"/><rect x="2" y="10" width="23" height="12" rx="3" fill="#16a34a"/><rect x="2" y="7" width="23" height="12" rx="3" fill="#22c55e" stroke="#bbf7d0" stroke-width="0.9"/><rect x="10.5" y="7" width="6" height="12" rx="1" fill="#fef9c3" opacity="0.92"/><circle cx="7" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="20" cy="13" r="1.5" fill="#bbf7d0"/><circle cx="23.5" cy="21" r="6.5" fill="#b45309"/><circle cx="23" cy="19.5" r="6.5" fill="#f59e0b" stroke="#fef08a" stroke-width="1"/><circle cx="23" cy="19.5" r="2.2" fill="#78350f" opacity="0.7"/></svg>`;
-
 const {
   DUTY_ROLE_LABELS,
+  DAY_ICON_SVG,
+  NIGHT_ICON_SVG,
+  VAC_V_ICON_SVG: npVacVIconSvg,
+  ICONS,
+  syncRuntimePolicy,
+  isAutoFillNote,
   esc,
   formatDMY,
   formatMonthMMYYYY,
   formatThaiMonthLabel,
+  formatThaiFullDate,
+  formatThaiShortHeroDate,
+  getThaiTimeGreetingHtml,
   formatDisplayTextDates,
   getLastDayOfMonthIso,
   syncSelectPinHint,
   createToast
 } = window.SmartNurseUI;
+const npMoney3dSvg = ICONS.money3dSvg;
 const showToast = createToast({ containerId: 'np-toast-container', toastClass: 'np-toast', durationMs: 4200 });
 
 async function npApi(url, options = {}) {
@@ -72,12 +73,6 @@ async function npApi(url, options = {}) {
 }
 
 const formatThaiMonth = formatThaiMonthLabel;
-
-function formatThaiFullDate(iso) {
-  if (!iso || !iso.includes('-')) return iso || '-';
-  const dt = new Date(`${iso}T00:00:00`);
-  return `วัน${NP_THAI_DAYS_FULL[dt.getDay()]}ที่ ${formatDMY(iso)}`;
-}
 
 function isMobileViewport() {
   return window.innerWidth < 1024;
@@ -172,6 +167,7 @@ async function loadNurseRoster(keepSelectedDate = true) {
   const unitParam = chosenUnit ? `&unitId=${encodeURIComponent(chosenUnit)}` : '';
   const url = `/api/nurse/me-roster?staffId=${encodeURIComponent(npState.staffId)}&month=${encodeURIComponent(npState.currentMonth)}${unitParam}`;
   const data = await npApi(url);
+  syncRuntimePolicy(data);
   npState.roster = data;
   npState.unitId = data.unit?.unit_id || npState.unitId;
   npState.currentMonth = data.month;
@@ -186,6 +182,7 @@ async function loadNurseRoster(keepSelectedDate = true) {
   renderActionPanel(npState.selectedDate);
   renderRequestsList();
   renderPersonalSummary();
+  renderAccountPanel();
 }
 
 function renderHeader() {
@@ -205,6 +202,20 @@ function renderHeader() {
   roleBadge.textContent = p.staff_type;
   document.getElementById('np-ladder-badge').textContent = p.clinical_ladder;
   document.getElementById('np-unit-line').textContent = `${r.unit.unit_name} • ${p.employee_code}`;
+
+  // Mobile Teal Hero Greeting Card
+  const mGreet = document.getElementById('np-mobile-greeting');
+  if (mGreet) mGreet.innerHTML = getThaiTimeGreetingHtml();
+  const mName = document.getElementById('np-mobile-fullname');
+  if (mName) mName.textContent = p.full_name;
+  const mToday = document.getElementById('np-mobile-today');
+  if (mToday) mToday.textContent = formatThaiShortHeroDate(r.todayDate);
+  const mRoleDot = document.getElementById('np-mobile-role-dot');
+  if (mRoleDot) {
+    mRoleDot.className = `mobile-avatar-badge ${isPn ? 'pn' : 'rn'}`;
+    mRoleDot.textContent = p.staff_type;
+  }
+
   const monthInp = document.getElementById('np-input-month');
   if (monthInp) {
     monthInp.value = r.month;
@@ -216,12 +227,12 @@ function renderHeader() {
     const horizonTxt = r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
       ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น. (ขณะนี้จองได้ถึง ${formatThaiMonth(r.maxAllowedMonth)})`
       : `จองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ 1 เวลา ${r.bookingOpenTime} น.)`;
-    const ruleTxt = 'รองรับ DDDNN • ห้าม ND และ NXD • D/N ≤ 3 วันติด • หยุด ≤ 9 วันติด';
+    const ruleTxt = 'ขอเวรได้: DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN (≤ 5 เวรติด) • ห้ามกดขอ ND, N_D และ 6 เวรติด (DDDNNN) • D/N ≤ 3 วันติด • หยุด ≤ 9 วันติด';
     hBar.innerHTML = `<span>${esc(horizonTxt)}</span><span style="color:#64748b;">${esc(ruleTxt)}</span>`;
   }
 
   const pendingCount = (r.myRequests || []).filter(x => x.status === 'PENDING' && x.is_requester).length;
-  for (const id of ['np-pending-badge-desktop', 'np-pending-badge-mobile']) {
+  for (const id of ['np-pending-badge-desktop', 'np-pending-badge-mobile', 'np-pending-badge-seg']) {
     const b = document.getElementById(id);
     if (b) {
       b.style.display = pendingCount > 0 ? 'inline-flex' : 'none';
@@ -231,10 +242,12 @@ function renderHeader() {
 }
 
 function renderMiniKpis() {
-  const st = npState.roster?.myStats;
+  const r = npState.roster;
+  const st = r?.myStats;
   if (!st) return;
+  const totalShifts = Number(st.count_d || 0) + Number(st.count_n || 0);
   document.getElementById('kpi-dn-val').textContent = `${st.count_d} / ${st.count_n}`;
-  document.getElementById('kpi-hours-sub').textContent = `รวม ${Number(st.total_hours || 0).toLocaleString()} ชม.${st.count_ot ? ` (+${st.count_ot} OT)` : ''}`;
+  document.getElementById('kpi-hours-sub').textContent = `รวม ${totalShifts} กะ${st.count_ot ? ` (+${st.count_ot} OT)` : ''}`;
 
   document.getElementById('kpi-off-val').textContent = `${st.used_off_total} / ${st.off_quota}`;
   const rem = Number(st.remaining_off_quota ?? (st.off_quota - st.used_off_total));
@@ -242,8 +255,30 @@ function renderMiniKpis() {
   remEl.textContent = rem >= 0 ? `คงเหลือ ${rem} วัน` : `เกินโควตา ${Math.abs(rem)} วัน`;
   remEl.style.color = rem < 0 ? '#dc2626' : '#047857';
 
-  document.getElementById('kpi-pay-val').textContent = `${Number(st.total_allowance || 0).toLocaleString()} บาท`;
-  document.getElementById('kpi-hol-sub').textContent = `เวรวันหยุดไทย ${st.count_holiday_work || 0} กะ`;
+  const actualHrs = Number(st.total_hours || 0);
+  const stdHrs = Number(r.standardMonthlyHours || 0);
+  const valEl = document.getElementById('kpi-std-hours-val');
+  const subEl = document.getElementById('kpi-std-hours-sub');
+  if (valEl) {
+    valEl.textContent = stdHrs > 0
+      ? `${actualHrs.toLocaleString()} / ${stdHrs.toLocaleString()} ชม.`
+      : `${actualHrs.toLocaleString()} ชม.`;
+  }
+  if (subEl) {
+    if (stdHrs > 0) {
+      const diff = actualHrs - stdHrs;
+      if (diff >= 0) {
+        subEl.textContent = diff > 0 ? `ครบเกณฑ์ (+${diff.toLocaleString()} ชม.)` : 'ครบเกณฑ์เดือนนี้แล้ว';
+        subEl.style.color = '#047857';
+      } else {
+        subEl.textContent = `ยังขาด ${Math.abs(diff).toLocaleString()} ชม.`;
+        subEl.style.color = '#ea580c';
+      }
+    } else {
+      subEl.textContent = `เวรวันหยุดไทย ${st.count_holiday_work || 0} กะ`;
+      subEl.style.color = '#475569';
+    }
+  }
 }
 
 // ==================== INTERACTIVE CALENDAR ====================
@@ -252,14 +287,19 @@ function renderCalendar() {
   const grid = document.getElementById('np-cal-grid');
   if (!r || !grid) return;
 
-  document.getElementById('np-cal-title').textContent = `ปฏิทินเวรของฉัน — ${formatThaiMonth(r.month)}`;
+  const thaiMonthLabel = formatThaiMonth(r.month);
+  document.getElementById('np-cal-title').textContent = `ปฏิทินเวรของฉัน — ${thaiMonthLabel}`;
+  const mobileMonthTitle = document.getElementById('np-cal-month-title');
+  if (mobileMonthTitle) mobileMonthTitle.textContent = thaiMonthLabel;
 
   const firstDay = new Date(`${r.days[0]}T00:00:00`);
   const leadingEmpty = firstDay.getDay(); // 0=Sun..6=Sat
+  const prevMonthLastDate = new Date(firstDay.getFullYear(), firstDay.getMonth(), 0).getDate();
   let html = '';
 
-  for (let i = 0; i < leadingEmpty; i++) {
-    html += `<div class="cal-cell-empty"></div>`;
+  for (let i = leadingEmpty - 1; i >= 0; i--) {
+    const prevNum = prevMonthLastDate - i;
+    html += `<div class="cal-cell-other" aria-hidden="true"><span>${prevNum}</span></div>`;
   }
 
   for (const iso of r.days) {
@@ -280,6 +320,16 @@ function renderCalendar() {
       ? (openSlots >= 2 ? 'open' : 'limited')
       : 'full';
 
+    let mobileDotClass = 'mdot-full';
+    if (hasPending) mobileDotClass = 'mdot-pend';
+    else if (code === 'D') mobileDotClass = 'mdot-d';
+    else if (code === 'N') mobileDotClass = 'mdot-n';
+    else if (code === 'OFF') mobileDotClass = 'mdot-off';
+    else if (code === 'TRN' || code === 'EDU') mobileDotClass = 'mdot-trn';
+    else if (code === 'V' || code === 'VAC' || code === 'SICK') mobileDotClass = 'mdot-leave';
+    else if (hasHol) mobileDotClass = 'mdot-hol';
+    else if (av.canBookD || av.canBookN) mobileDotClass = 'mdot-open';
+
     const npStarSvg = '<svg class="cal-star-svg" viewBox="0 0 36 36" aria-hidden="true"><polygon points="18,3 22.94,12 33.03,13.92 25.99,21.4 27.29,31.58 18,27.2 8.71,31.58 10.01,21.4 2.97,13.92 13.06,12" fill="var(--star-fill, #0284c7)" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>';
     const chipHtml = code
       ? (isInCharge
@@ -289,8 +339,8 @@ function renderCalendar() {
 
     const calClockSvg = '<svg class="cal-pend-clock" width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.8 13.9A9 9 0 1 1 18.4 5.6" stroke="#1e2c3a" stroke-width="2.5" stroke-linecap="round"/><path d="M19.8 2.8L20.5 7.2L16.1 6.5Z" fill="#1e2c3a" stroke="#1e2c3a" stroke-width="1" stroke-linejoin="round"/><g stroke="#1e2c3a" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.2" x2="12" y2="6.6"/><line x1="12" y1="17.4" x2="12" y2="18.8"/><line x1="5.2" y1="12" x2="6.6" y2="12"/><line x1="17.4" y1="12" x2="18.8" y2="12"/></g><polyline points="9.2 7.2 12 12.2 15.6 10.2" stroke="#d6303c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const footHtml = hasPending
-      ? `<span class="cal-pend-tag">${calClockSvg}${esc(av.pendingReq.shift_code)}</span>`
-      : `<i class="avail-dot ${availClass}" title="${(av.canBookD || av.canBookN) ? 'มีโควตากะว่าง' : 'เต็มหรือไม่เข้าเงื่อนไข'}"></i>`;
+      ? `<span class="cal-pend-tag">${calClockSvg}${esc(av.pendingReq.shift_code)}</span><i class="cal-mobile-dot ${mobileDotClass}"></i>`
+      : `<i class="avail-dot ${availClass}" title="${(av.canBookD || av.canBookN) ? 'มีโควตากะว่าง' : 'เต็มหรือไม่เข้าเงื่อนไข'}"></i><i class="cal-mobile-dot ${mobileDotClass}"></i>`;
 
     html += `
       <button type="button"
@@ -298,12 +348,19 @@ function renderCalendar() {
         data-cal-date="${esc(iso)}">
         <div class="cal-day-top">
           <span class="cal-day-num">${dayNum}</span>
-          <span>${hasHol ? '🇹🇭' : ''}</span>
+          <span class="cal-hol-flag">${hasHol ? '🇹🇭' : ''}</span>
         </div>
         ${chipHtml}
         <div class="cal-day-foot">${footHtml}</div>
       </button>
     `;
+  }
+
+  // Fill trailing days of next month so the calendar forms clean complete weeks
+  const totalRendered = leadingEmpty + r.days.length;
+  const trailingCount = (7 - (totalRendered % 7)) % 7;
+  for (let d = 1; d <= trailingCount; d++) {
+    html += `<div class="cal-cell-other" aria-hidden="true"><span>${d}</span></div>`;
   }
 
   grid.innerHTML = html;
@@ -349,9 +406,9 @@ function renderActionPanel(iso) {
     `;
   }
 
-  const npDaySvg = '<svg class="shift-svg-icon day" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>';
-  const npNightSvg = '<svg class="shift-svg-icon night" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>';
-  const npSwapSvg = '<svg class="shift-svg-icon swap" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19V5"/><path d="M3.5 8.5 7 5l3.5 3.5"/><path d="M17 5v14"/><path d="M13.5 15.5 17 19l3.5-3.5"/></svg>';
+  const npDaySvg = DAY_ICON_SVG;
+  const npNightSvg = NIGHT_ICON_SVG;
+  const npSwapSvg = ICONS.swapArrowsImg(15);
   const shiftDescMap = {
     D: 'เวร D (07:00 – 19:00 น.)',
     N: 'เวร N (19:00 – 07:00 น.)',
@@ -379,10 +436,11 @@ function renderActionPanel(iso) {
         <div style="font-size:11.5px; color:#64748b; font-weight:600;">ตารางปัจจุบันของฉันในวันนี้</div>
         <div style="font-size:14px; font-weight:700; margin-top:2px;">
           ${curShiftIcon}${esc(curShiftText)}
-          ${av.myRole === 'IN_CHARGE' ? ` <span style="color:#d97706;">⭐ ${esc(DUTY_ROLE_LABELS.IN_CHARGE)}</span>` : ''}
-          ${av.myIsOt ? ' <span style="color:#ea580c;">⚡ OT</span>' : ''}
+          ${av.myRole === 'IN_CHARGE' ? ` <span style="color:#d97706;">${ICONS.starImg(14)}${esc(DUTY_ROLE_LABELS.IN_CHARGE)}</span>` : ''}
+          ${av.myIsOt ? ` <span style="color:#ea580c;">${ICONS.thunderImg(14)}OT</span>` : ''}
         </div>
         ${av.myZone ? `<div style="font-size:11.5px; color:#475569;">โซน/ห้อง: <strong>${esc(av.myZone)}</strong></div>` : ''}
+        ${(av.myShift && isAutoFillNote(av.myNote)) ? '<div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:600;">จัดเติมอัตโนมัติโดยระบบเพื่อให้ครบชั่วโมงทำงานและสมดุล D:N</div>' : ''}
       </div>
     </div>
   `;
@@ -471,6 +529,13 @@ function renderActionPanel(iso) {
     }
     if (!av.canBookN && av.blockReasonN) {
       html += `<div class="ap-block-alert" style="margin-bottom:8px;">${npNightSvg}เวร N: ${esc(formatDisplayTextDates(av.blockReasonN))}</div>`;
+    }
+    const fi = r.fairnessInfo;
+    if (fi && fi.dn_diff <= -(fi.ideal_max_spread || 3)) {
+      html += `<div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:11.5px; line-height:1.45;">⚖️ <strong>สมดุลเวร D : N เดือนนี้ของคุณ:</strong> D ${fi.count_d} : N ${fi.count_n} (เวร N มากกว่า D อยู่ ${Math.abs(fi.dn_diff)} เวร) — แนะนำจองเวร D สลับเพื่อคงความเท่าเทียมในกรอบ ±${fi.ideal_max_spread}–${fi.hard_max_spread} เวร</div>`;
+    }
+    if (r.autoApprovePolicy?.enabled && r.autoApprovePolicy?.auto_shift_booking && !r.isPublished) {
+      html += `<div style="margin-bottom:8px; padding:7px 10px; border-radius:8px; background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; font-size:11.5px; line-height:1.4;"><strong>โหมดอนุมัติอัตโนมัติเปิดอยู่:</strong> หากโควตากะยังมีว่างและผ่านเกณฑ์ ระบบจะอนุมัติลงตารางให้ทันที</div>`;
     }
 
     html += `
@@ -662,7 +727,11 @@ async function submitBookingAction(iso) {
   try {
     const res = await npApi('/api/swaps', { method: 'POST', body: JSON.stringify(payload) });
     const q = res?.queueInfo;
-    if (q && q.queue_status === 'WAITLIST') {
+    if (res?.autoApproved) {
+      showToast('อนุมัติอัตโนมัติและลงตารางเวรให้คุณทันทีแล้ว!', 'success');
+    } else if (res?.autoApproveInfo && ['DN_FAIRNESS_GUARD_PENDING', 'MONTH_ALREADY_PUBLISHED', 'LEAVE_REQUIRES_HEAD_REVIEW'].includes(res.autoApproveInfo.defer_code)) {
+      showToast(`ส่งเข้าคิวรอหัวหน้าพิจารณา: ${res.autoApproveInfo.defer_reason_th}`, 'warning');
+    } else if (q && q.queue_status === 'WAITLIST') {
       showToast(`⏳ ส่งคำขอเข้าคิวสำรองแล้ว • ${q.queue_label} (รอหัวหน้าพิจารณา)`, 'warning');
     } else if (q && q.queue_label) {
       showToast(`✅ ส่งคำขอเรียบร้อย! • ${q.queue_label}`, 'success');
@@ -679,11 +748,15 @@ async function submitBookingAction(iso) {
 window.npCancelRequest = async function (swapId) {
   if (!confirm('ยืนยันการยกเลิกคำขอนี้ใช่หรือไม่?')) return;
   try {
-    await npApi(`/api/swaps/${encodeURIComponent(swapId)}/cancel`, {
+    const res = await npApi(`/api/swaps/${encodeURIComponent(swapId)}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ staff_id: npState.staffId })
     });
-    showToast('ยกเลิกคำขอเรียบร้อยแล้ว สามารถจองกะใหม่ได้ทันที', 'warning');
+    if (res?.cancelledAutoApproved) {
+      showToast('ยกเลิกเวรที่อนุมัติอัตโนมัติและนำออกจากตาราง Draft เรียบร้อยแล้ว', 'warning');
+    } else {
+      showToast('ยกเลิกคำขอเรียบร้อยแล้ว สามารถจองกะใหม่ได้ทันที', 'warning');
+    }
     closeBottomSheet();
     await loadNurseRoster(true);
   } catch (err) {
@@ -715,8 +788,8 @@ function renderRequestsList() {
     CANCELLED: 'ยกเลิกแล้ว'
   };
 
-  const daySvg14 = '<svg class="shift-svg-icon day" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>';
-  const nightSvg14 = '<svg class="shift-svg-icon night" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>';
+  const daySvg14 = ICONS.daySvg(14);
+  const nightSvg14 = ICONS.nightSvg(14);
 
   container.innerHTML = list.map(sw => {
     let titleHtml = '';
@@ -730,11 +803,14 @@ function renderRequestsList() {
         : formatDMY(sw.requester_date);
       titleHtml = `<strong>${npVacVIconSvg}ขอหยุด (${esc(sw.requester_shift_code)})</strong> • ${esc(rangeTxt)}`;
     } else {
-      const npSwapArrowImg = '<img src="/assets/up-and-down-arrows.png" alt="" width="15" height="15" style="vertical-align:-0.2em; margin-right:5px;">';
-      titleHtml = `<strong>${npSwapArrowImg}แลกเวร</strong> • ${esc(sw.requester_name)} (${esc(formatDMY(sw.requester_date))}) ↔ ${esc(sw.target_name)} (${esc(formatDMY(sw.target_date))})`;
+      titleHtml = `<strong>${ICONS.swapArrowsImg(15)}แลกเวร</strong> • ${esc(sw.requester_name)} (${esc(formatDMY(sw.requester_date))}) ↔ ${esc(sw.target_name)} (${esc(formatDMY(sw.target_date))})`;
     }
 
-    const canCancel = sw.status === 'PENDING' && sw.is_requester;
+    const canCancel = Boolean(sw.can_self_cancel !== undefined ? sw.can_self_cancel : (sw.status === 'PENDING' && sw.is_requester));
+    const isAutoApproved = Boolean(sw.is_auto_approved);
+    const autoPill = isAutoApproved
+      ? '<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;">อนุมัติอัตโนมัติ</span>'
+      : '';
     const fq = sw.status === 'PENDING' ? sw.fifo_queue : null;
     const fifoPill = fq
       ? `<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;${fq.queue_status === 'IN_QUOTA' ? 'background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;' : 'background:#fffbeb;color:#b45309;border:1px solid #fde68a;'}">${esc(fq.queue_label)}</span>`
@@ -755,6 +831,7 @@ function renderRequestsList() {
         <div style="flex:1; min-width:220px;">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
             <span class="req-status-pill ${esc(sw.status)}">${statusLabelHtml[sw.status] || esc(sw.status)}</span>
+            ${autoPill}
             ${fifoPill}
             <small style="color:#64748b; font-weight:700;">#${esc(sw.swap_id)}</small>
           </div>
@@ -765,7 +842,7 @@ function renderRequestsList() {
         ${canCancel ? `
           <div>
             <button type="button" class="np-btn np-btn-danger-soft" onclick="window.npCancelRequest('${esc(sw.swap_id)}')">
-              ยกเลิกคำขอ
+              ${sw.status === 'APPROVED' ? 'ยกเลิกเวรที่จองอัตโนมัติ' : 'ยกเลิกคำขอ'}
             </button>
           </div>
         ` : ''}
@@ -781,7 +858,6 @@ function renderPersonalSummary() {
   if (!container || !r) return;
 
   const st = r.myStats;
-  const p = r.profile;
   const holDatesTxt = (st.holiday_work_dates || []).length > 0
     ? st.holiday_work_dates.map(formatDMY).join(', ')
     : 'ไม่มี';
@@ -789,25 +865,70 @@ function renderPersonalSummary() {
   container.innerHTML = `
     <div class="summary-grid">
       <div class="summary-box">
-        <h3>📊 สรุปชั่วโมงและจำนวนเวร (${esc(formatThaiMonth(r.month))})</h3>
-        <div class="summary-row"><span><svg class="shift-svg-icon day" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="#f59e0b"/><g stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/></g></svg>เวรกลางวัน (D: 07:00–19:00)</span><strong>${st.count_d} กะ</strong></div>
-        <div class="summary-row"><span><svg class="shift-svg-icon night" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.35 15.36A9 9 0 0 1 8.64 3.65a9 9 0 1 0 11.71 11.71Z" fill="#4f46e5"/><path d="M17.5 4.5l.65 1.45 1.45.65-1.45.65-.65 1.45-.65-1.45-1.45-.65 1.45-.65.65-1.45Z" fill="#f59e0b"/><circle cx="20.5" cy="9.5" r="1" fill="#6366f1"/></svg>เวรกลางคืน (N: 19:00–07:00)</span><strong>${st.count_n} กะ</strong></div>
+        <h3><img src="/assets/profit.png" alt="" width="18" height="18" style="vertical-align:-0.22em; margin-right:6px;">สรุปชั่วโมงและจำนวนเวร (${esc(formatThaiMonth(r.month))})</h3>
+        <div class="summary-row"><span>${DAY_ICON_SVG}เวรกลางวัน (D: 07:00–19:00)</span><strong>${st.count_d} กะ</strong></div>
+        <div class="summary-row"><span>${NIGHT_ICON_SVG}เวรกลางคืน (N: 19:00–07:00)</span><strong>${st.count_n} กะ</strong></div>
         <div class="summary-row"><span>🇹🇭 เวรตรงวันหยุดราชการไทย</span><strong style="color:#dc2626;">${st.count_holiday_work || 0} กะ</strong></div>
-        <div class="summary-row"><span>⚡ เวรเสริมล่วงเวลา (OT)</span><strong>${st.count_ot || 0} กะ</strong></div>
-        <div class="summary-row"><span>${npVacVIconSvg}วันหยุดใช้ไป / โควตาเดือนนี้</span><strong>${st.used_off_total} / ${st.off_quota} วัน</strong></div>
-        <div class="summary-row total"><span>⏱️ ชั่วโมงทำงานรวม</span><span>${Number(st.total_hours || 0).toLocaleString()} ชม.</span></div>
-      </div>
-
-      <div class="summary-box">
-        <h3>${npMoney3dSvg(17)}ประมาณการค่าตอบแทนเวรส่วนตัว (${esc(p.staff_type)})</h3>
-        <div class="summary-row"><span>ค่าเวรวันปกติ</span><strong>${Number(st.regular_allowance || 0).toLocaleString()} บาท</strong></div>
-        <div class="summary-row"><span>ค่าเวรวันหยุดนักขัตฤกษ์ (เรตพิเศษ/OT)</span><strong style="color:#b45309;">${Number(st.holiday_allowance || 0).toLocaleString()} บาท</strong></div>
-        <div class="summary-row"><span>ค่าเวรล่วงเวลาเสริม (OT)</span><strong>${Number(st.ot_allowance || 0).toLocaleString()} บาท</strong></div>
         <div class="summary-row"><span>วันที่ขึ้นเวรตรงวันหยุดไทย</span><small style="color:#475569; text-align:right;">${esc(holDatesTxt)}</small></div>
-        <div class="summary-row total"><span>รวมค่าตอบแทนประมาณการ</span><span>${Number(st.total_allowance || 0).toLocaleString()} บาท</span></div>
+        <div class="summary-row"><span>${ICONS.thunderImg(15, 'vertical-align:-0.2em; margin-right:5px;')}เวรเสริมล่วงเวลา (OT)</span><strong>${st.count_ot || 0} กะ</strong></div>
+        <div class="summary-row"><span>${npVacVIconSvg}วันหยุดใช้ไป / โควตาเดือนนี้</span><strong>${st.used_off_total} / ${st.off_quota} วัน</strong></div>
+        <div class="summary-row total"><span><img src="/assets/vecteezy_clock-icon-illustration-clock-with-blue-style-flat-icon_83072746.png" alt="" width="18" height="18" style="vertical-align:-0.24em; margin-right:5px;">ชั่วโมงทำงานรวม</span><span>${Number(st.total_hours || 0).toLocaleString()} ชม.</span></div>
       </div>
     </div>
   `;
+}
+
+// ==================== TAB D: ACCOUNT & RULES (MOBILE) ====================
+function renderAccountPanel() {
+  const container = document.getElementById('np-account-body');
+  const r = npState.roster;
+  if (!container || !r) return;
+
+  const p = r.profile;
+  const isManager = npState.currentUser && NP_MANAGER_ROLES.has(npState.currentUser.rbac_role);
+  const horizonTxt = r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
+    ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น.`
+    : `เปิดจองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ 1 เวลา ${r.bookingOpenTime} น.)`;
+
+  container.innerHTML = `
+    <div class="account-profile-banner">
+      <div style="min-width:0;">
+        <div style="font-size:15.5px; font-weight:700; color:#0f172a;">${esc(p.full_name)}</div>
+        <div style="font-size:12.5px; color:#475569; margin-top:2px;">${esc(r.unit.unit_name)}</div>
+        <div style="font-size:11.5px; color:#1d4ed8; font-weight:700; margin-top:2px;">${esc(p.staff_type)} • ${esc(p.clinical_ladder)} • รหัส ${esc(p.employee_code)}</div>
+      </div>
+    </div>
+
+    <div class="account-info-box">
+      <div class="account-info-row"><span>รอบการจองเวร</span><strong style="text-align:right; color:#ea580c;">${esc(horizonTxt)}</strong></div>
+      <div class="account-info-row"><span>เกณฑ์เวรต่อเนื่อง</span><strong style="text-align:right;">ขอเวรได้สูงสุด 5 เวรติด (D/N ≤ 3)</strong></div>
+      <div class="account-info-row"><span>เกณฑ์หยุดต่อเนื่อง</span><strong style="text-align:right;">ไม่เกิน ${r.unit.max_consecutive_off_days || 9} วันติด</strong></div>
+    </div>
+
+    <div class="account-menu-list">
+      <button type="button" class="account-action-btn primary" id="np-acc-refresh">
+        <span>↻ อัปเดตข้อมูลตารางเวรล่าสุด</span>
+        <span>›</span>
+      </button>
+      ${isManager ? `
+        <a href="/admin" class="account-action-btn primary">
+          <span>✅ สลับไปหน้าอนุมัติเวร (หัวหน้าพยาบาล)</span>
+          <span>›</span>
+        </a>
+      ` : ''}
+      <button type="button" class="account-action-btn danger" id="np-acc-logout">
+        <span>ออกจากระบบ</span>
+        <span>›</span>
+      </button>
+    </div>
+  `;
+
+  document.getElementById('np-acc-refresh')?.addEventListener('click', () => {
+    loadNurseRoster(true).then(() => showToast('อัปเดตข้อมูลล่าสุดเรียบร้อย', 'info'));
+  });
+  document.getElementById('np-acc-logout')?.addEventListener('click', () => {
+    document.getElementById('btn-switch-nurse')?.click();
+  });
 }
 
 // ==================== NAVIGATION & EVENTS ====================
@@ -819,6 +940,10 @@ function switchNpTab(tabName) {
   document.querySelectorAll('.np-panel').forEach(p => {
     p.classList.toggle('active', p.id === `np-panel-${tabName}`);
   });
+  const segPill = document.getElementById('np-mobile-seg-pill');
+  if (segPill) {
+    segPill.style.display = (tabName === 'calendar' || tabName === 'requests') ? '' : 'none';
+  }
   if (tabName !== 'calendar') closeBottomSheet();
 }
 
@@ -885,6 +1010,20 @@ function bindEvents() {
 
   document.getElementById('np-prev-month')?.addEventListener('click', () => shiftNpMonth(-1));
   document.getElementById('np-next-month')?.addEventListener('click', () => shiftNpMonth(1));
+  document.getElementById('np-cal-prev-month')?.addEventListener('click', () => shiftNpMonth(-1));
+  document.getElementById('np-cal-next-month')?.addEventListener('click', () => shiftNpMonth(1));
+  document.getElementById('np-mobile-fab-book')?.addEventListener('click', () => {
+    if (npState.activeTab !== 'calendar') switchNpTab('calendar');
+    const r = npState.roster;
+    if (r) {
+      if (!npState.selectedDate || !r.days.includes(npState.selectedDate)) {
+        npState.selectedDate = r.days.includes(r.todayDate) ? r.todayDate : r.days[0];
+      }
+      renderCalendar();
+      renderActionPanel(npState.selectedDate);
+      openBottomSheetIfMobile();
+    }
+  });
   document.getElementById('np-input-month')?.addEventListener('change', async (e) => {
     const chosen = String(e.target.value || '').trim();
     if (!chosen) return;

@@ -9,9 +9,10 @@
  *  - GET                   /api/audits
  */
 
-const { RULES } = require('../config/rosterPolicy');
+const { RULES, SYSTEM_DEFAULTS, normalizeBookingOpenHour, resolveHospitalName } = require('../config/rosterPolicy');
 const { hashPin } = require('../db/storageEngine');
 const { INITIAL_THAI_HOLIDAYS, parseThaiHolidaysIcs } = require('../db/thaiHolidaysSeed');
+const { loadAutoApprovePolicy, saveAutoApprovePolicy } = require('../services/autoApprovePolicyService');
 
 async function handleMasterRoutes(req, res, ctx) {
   const {
@@ -29,11 +30,12 @@ async function handleMasterRoutes(req, res, ctx) {
       sendJson(res, 200, {
         success: true,
         data: {
-          hospital_name: dbSettings.hospital_name || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก',
-          advance_booking_max_months: Number(dbSettings.advance_booking_max_months || 2),
-          booking_open_day: Number(dbSettings.booking_open_day || 1),
-          booking_open_hour: Number(dbSettings.booking_open_hour || 8),
-          has_master_password: Boolean(dbSettings.clear_roster_password_hash)
+          hospital_name: resolveHospitalName(storage, config),
+          advance_booking_max_months: Number(dbSettings.advance_booking_max_months || RULES.ADVANCE_BOOKING_MAX_MONTHS),
+          booking_open_day: Number(dbSettings.booking_open_day || SYSTEM_DEFAULTS.BOOKING_OPEN_DAY),
+          booking_open_hour: normalizeBookingOpenHour(dbSettings.booking_open_hour ?? RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI),
+          has_master_password: Boolean(dbSettings.clear_roster_password_hash),
+          auto_approve_policy: loadAutoApprovePolicy(storage)
         }
       });
       return true;
@@ -45,15 +47,15 @@ async function handleMasterRoutes(req, res, ctx) {
         storage.setSetting('hospital_name', String(body.hospital_name).trim(), 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล');
       }
       if (body.advance_booking_max_months !== undefined) {
-        const m = Math.min(12, Math.max(1, Number(body.advance_booking_max_months) || 2));
+        const m = Math.min(12, Math.max(1, Number(body.advance_booking_max_months) || RULES.ADVANCE_BOOKING_MAX_MONTHS));
         storage.setSetting('advance_booking_max_months', String(m), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า');
       }
       if (body.booking_open_day !== undefined) {
-        const d = Math.min(28, Math.max(1, Number(body.booking_open_day) || 1));
+        const d = Math.min(28, Math.max(1, Number(body.booking_open_day) || SYSTEM_DEFAULTS.BOOKING_OPEN_DAY));
         storage.setSetting('booking_open_day', String(d), 'วันที่เปิดรอบการจองเดือนใหม่');
       }
       if (body.booking_open_hour !== undefined) {
-        const h = Math.min(23, Math.max(0, Number(body.booking_open_hour) || 8));
+        const h = normalizeBookingOpenHour(body.booking_open_hour);
         storage.setSetting('booking_open_hour', String(h), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)');
       }
       if (body.clear_roster_password !== undefined && String(body.clear_roster_password).trim()) {
@@ -68,12 +70,40 @@ async function handleMasterRoutes(req, res, ctx) {
       sendJson(res, 200, {
         success: true,
         data: {
-          hospital_name: updated.hospital_name,
-          advance_booking_max_months: Number(updated.advance_booking_max_months || 2),
-          booking_open_day: Number(updated.booking_open_day || 1),
-          booking_open_hour: Number(updated.booking_open_hour || 8),
-          has_master_password: Boolean(updated.clear_roster_password_hash)
+          hospital_name: updated.hospital_name || resolveHospitalName(storage, config),
+          advance_booking_max_months: Number(updated.advance_booking_max_months || RULES.ADVANCE_BOOKING_MAX_MONTHS),
+          booking_open_day: Number(updated.booking_open_day || SYSTEM_DEFAULTS.BOOKING_OPEN_DAY),
+          booking_open_hour: normalizeBookingOpenHour(updated.booking_open_hour ?? RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI),
+          has_master_password: Boolean(updated.clear_roster_password_hash),
+          auto_approve_policy: loadAutoApprovePolicy(storage)
         }
+      });
+      return true;
+    }
+  }
+
+  // 1B. GET / PUT /api/settings/auto-approve — ตั้งค่านโยบายอนุมัติคำขออัตโนมัติเมื่อมีโควตาเหลือ
+  if (pathname === '/api/settings/auto-approve') {
+    if (req.method === 'GET') {
+      if (!requireAuth()) return true;
+      sendJson(res, 200, {
+        success: true,
+        policy: loadAutoApprovePolicy(storage)
+      });
+      return true;
+    }
+    if (req.method === 'PUT') {
+      if (!requireAuth(MANAGER_ROLES)) return true;
+      const body = await readJsonBody(req);
+      const saved = saveAutoApprovePolicy(storage, body.policy || body);
+      logAudit({
+        action: 'UPDATE_AUTO_APPROVE_POLICY',
+        unit_id: null,
+        detail: `${saved.enabled ? 'เปิด' : 'ปิด'}ระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือ (จองเวร D/N: ${saved.auto_shift_booking ? 'เปิด' : 'ปิด'}, ขอหยุด OFF: ${saved.auto_pre_off_only ? 'เปิด' : 'ปิด'}, กันเหมาเวร N เกิน ±${saved.max_dn_spread_for_auto}: ${saved.enforce_dn_fairness_guard ? 'เปิด' : 'ปิด'}, เฉพาะ Draft: ${saved.draft_only ? 'ใช่' : 'ไม่'})`
+      });
+      sendJson(res, 200, {
+        success: true,
+        policy: saved
       });
       return true;
     }

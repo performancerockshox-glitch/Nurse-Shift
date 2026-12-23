@@ -11,16 +11,7 @@
   let focusedStaffId = '';
   let activeReqSeq = 0;
 
-  function fmtNum(n) {
-    const num = Number(n || 0);
-    return Number.isFinite(num) ? Math.round(num).toLocaleString('en-US') : '0';
-  }
-
-  function fmtDateTh(iso) {
-    if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return '-';
-    const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
-    return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y + 543}`;
-  }
+  const { fmtInt: fmtNum, formatDMY: fmtDateTh, ICONS } = window.SmartNurseUI;
 
   function fmtTimeShort(dtStr) {
     if (!dtStr) return '-';
@@ -415,13 +406,13 @@
       if (st.regular_pay > 0) paySubParts.push(`ผลัด ${fmtNum(st.regular_pay)}`);
       if (st.holiday_pay > 0) paySubParts.push(`วันหยุด ${fmtNum(st.holiday_pay)}`);
       if (st.ot_pay > 0) paySubParts.push(`OT ${fmtNum(st.ot_pay)}`);
-      if (st.in_charge_pay > 0) paySubParts.push(`⭐${fmtNum(st.in_charge_pay)}`);
+      if (st.in_charge_pay > 0) paySubParts.push(`หัวหน้า ${fmtNum(st.in_charge_pay)}`);
       if (st.meal_pay > 0) paySubParts.push(`อาหาร ${fmtNum(st.meal_pay)}`);
       const payBreakdownTip = [
         `ค่าผลัดปกติ: ${fmtNum(st.regular_pay)} บาท`,
         `ค่าเวรวันหยุด: ${fmtNum(st.holiday_pay)} บาท`,
         `ค่าล่วงเวลา OT: ${fmtNum(st.ot_pay)} บาท`,
-        `ค่าหัวหน้าเวร (⭐): ${fmtNum(st.in_charge_pay)} บาท`,
+        `ค่าหัวหน้าเวร: ${fmtNum(st.in_charge_pay)} บาท`,
         `ค่าอาหาร: ${fmtNum(st.meal_pay)} บาท`
       ].join(' | ');
       const paySubHtml = paySubParts.length > 0
@@ -635,7 +626,7 @@
           <td style="white-space:nowrap;">${fmtDateTh(r.work_date)}</td>
           <td><strong>${deps.esc(r.full_name)}</strong> <small style="color:#64748b;">(${deps.esc(r.sap_id || '-')})</small></td>
           <td class="text-center" style="white-space:nowrap;">
-            <strong>${deps.esc(r.shift_code)}</strong>${r.is_overtime ? ' <span class="att-mini-tag ot">OT</span>' : ''}${r.duty_role === 'IN_CHARGE' ? ' ⭐' : ''}
+            <strong>${deps.esc(r.shift_code)}</strong>${r.is_overtime ? ' <span class="att-mini-tag ot">OT</span>' : ''}${r.duty_role === 'IN_CHARGE' ? ` ${ICONS.starImg(13, 'vertical-align:-0.16em;')}` : ''}
             <div style="font-size:11px; color:#64748b;">${deps.esc(r.expected_start)}–${deps.esc(r.expected_end)}</div>
           </td>
           <td class="text-center">${inCell}</td>

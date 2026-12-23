@@ -126,17 +126,65 @@ async function runVerification() {
       }
     }
 
-    // 3.1 ทดสอบบล็อก NXD: RN-001 วันที่ 07=N, วันที่ 08=ว่าง(X), พยายามวาง วันที่ 09=D -> ต้องถูกบล็อก NXD_PATTERN_FORBIDDEN!
+    // 3.1 ทดสอบกฎแยกสิทธิ์ N_D (NXD: ดึก -> หยุด 1 วัน -> เช้า):
+    //     - พยาบาลกดขอเวร SHIFT_BOOKING หรือขอหยุด PRE_OFF_REQUEST ให้เกิด N_D -> ต้องถูกบล็อก NXD_PATTERN_FORBIDDEN!
+    //     - หัวหน้าพยาบาล/ระบบจัดตาราง POST /api/roster/cell รูปแบบ N_D -> ต้องจัดได้สำเร็จ 200 และไม่ติด CRITICAL!
     assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
       method: 'POST',
       body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-07`, shift_code: 'N' })
     })).status, 200);
-    const nxdCellAttempt = await requestJson(baseUrl, '/api/roster/cell', {
+
+    const nxdSelfBookAttempt = await requestJson(baseUrl, '/api/swaps', {
+      method: 'POST',
+      body: JSON.stringify({
+        unit_id: 'WARD-MED',
+        request_type: 'SHIFT_BOOKING',
+        requester_staff_id: 'RN-001',
+        requester_date: `${curM}-09`,
+        requester_shift_code: 'D',
+        reason: 'ทดสอบพยาบาลกดขอเวร N_D เอง (ต้องถูกบล็อก)'
+      })
+    });
+    assert.strictEqual(nxdSelfBookAttempt.status, 400, 'พยาบาลห้ามกดขอเวร N_D เอง');
+    assert.strictEqual(nxdSelfBookAttempt.json.code, 'NXD_PATTERN_FORBIDDEN');
+
+    const nxdHeadAssignOk = await requestJson(baseUrl, '/api/roster/cell', {
       method: 'POST',
       body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-09`, shift_code: 'D' })
     });
-    assert.strictEqual(nxdCellAttempt.status, 409);
-    assert.strictEqual(nxdCellAttempt.json.code, 'NXD_PATTERN_FORBIDDEN');
+    assert.strictEqual(nxdHeadAssignOk.status, 200, 'หัวหน้าพยาบาลจัดตาราง N_D (07=N, 08=ว่าง, 09=D) ต้องบันทึกสำเร็จ 200');
+    assert.strictEqual((nxdHeadAssignOk.json.evaluation.cellWarnings[`RN-001_${curM}-09`] || []).filter(w => w.severity === 'CRITICAL').length, 0, 'หัวหน้าจัด N_D ต้องไม่เป็น CRITICAL');
+
+    // พยาบาลกดขอหยุด PRE_OFF_REQUEST คั่นวันที่ 08 ระหว่าง 07=N และ 09=D ก็ต้องถูกบล็อก NXD_PATTERN_FORBIDDEN
+    const nxdPreOffAttempt = await requestJson(baseUrl, '/api/swaps', {
+      method: 'POST',
+      body: JSON.stringify({
+        unit_id: 'WARD-MED',
+        request_type: 'PRE_OFF_REQUEST',
+        requester_staff_id: 'RN-001',
+        requester_date: `${curM}-08`,
+        requester_end_date: `${curM}-08`,
+        requester_shift_code: 'OFF',
+        reason: 'ทดสอบกดขอหยุดคั่น 1 วันให้เกิด N_D'
+      })
+    });
+    assert.strictEqual(nxdPreOffAttempt.status, 400);
+    assert.strictEqual(nxdPreOffAttempt.json.code, 'NXD_PATTERN_FORBIDDEN');
+
+    // หัวหน้าวาง OFF วันที่ 08 และล้างกลับได้โดยไม่ติดบล็อก
+    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-08`, shift_code: 'OFF' })
+    })).status, 200);
+    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-08`, shift_code: 'CLEAR' })
+    })).status, 200);
+    // ล้างวันที่ 09 กลับเพื่อทดสอบข้อ 3.2 ต่อเนื่อง
+    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-001', work_date: `${curM}-09`, shift_code: 'CLEAR' })
+    })).status, 200);
 
     // 3.2 ทดสอบบล็อก ND ชน 24 ชม. ทั้งขาไป (07=N -> 08=D) และขากลับ (10=D <- 09=N) รวมถึงการจองเวร SHIFT_BOOKING!
     const ndForwardAttempt = await requestJson(baseUrl, '/api/roster/cell', {
@@ -191,7 +239,89 @@ async function runVerification() {
         }
       }
     }
-    console.log('✅ 3. กฎเหล็กห้าม ND (ชน 24 ชม.) และห้าม NXD บล็อกสมบูรณ์ 100% ทั้งลงตาราง/จองเวร ขณะที่ DDDNN และ NXXD ผ่านไร้แจ้งเตือน');
+
+    // 3.4 ทดสอบรูปแบบ DDDNNN (6 เวรติด) & รูปแบบมาตรฐาน DN, DDN, DNN, DNNN, D_N, D_NN, NNN:
+    //  - พยาบาลกดขอจองเวร SHIFT_BOOKING วันที่ 12=N ต่อจาก 07..11 (DDDNN -> DDDNNN 6 เวรติด) -> ต้องถูกบล็อก SELF_BOOKING_6_CONSECUTIVE_FORBIDDEN!
+    const selfBook6thAttempt = await requestJson(baseUrl, '/api/swaps', {
+      method: 'POST',
+      body: JSON.stringify({
+        unit_id: 'WARD-MED',
+        request_type: 'SHIFT_BOOKING',
+        requester_staff_id: 'RN-002',
+        requester_date: `${curM}-12`,
+        requester_shift_code: 'N',
+        reason: 'ทดสอบพยาบาลกดขอเวรที่ 6 ติดกันเอง (DDDNNN)'
+      })
+    });
+    assert.strictEqual(selfBook6thAttempt.status, 400, 'พยาบาลกดขอเวรจนเกิด 6 เวรติด (DDDNNN) ต้องถูกบล็อก 400');
+    assert.strictEqual(selfBook6thAttempt.json.code, 'SELF_BOOKING_6_CONSECUTIVE_FORBIDDEN');
+
+    //  - พยาบาลขอแลกเวร SWAP ที่ทำให้เกิด 6 เวรติด (RN-005 มี N วันที่ 12 แล้ว RN-002 ขอแลกมาใส่) -> ต้องถูกบล็อก SELF_BOOKING_6_CONSECUTIVE_FORBIDDEN!
+    assert.strictEqual((await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-005', work_date: `${curM}-12`, shift_code: 'N' })
+    })).status, 200);
+    const swap6thAttempt = await requestJson(baseUrl, '/api/swaps', {
+      method: 'POST',
+      body: JSON.stringify({
+        unit_id: 'WARD-MED',
+        request_type: 'SWAP',
+        requester_staff_id: 'RN-002',
+        requester_date: `${curM}-12`,
+        target_staff_id: 'RN-005',
+        target_date: `${curM}-12`,
+        reason: 'ทดสอบแลกเวรที่ทำให้เกิด DDDNNN 6 เวรติด'
+      })
+    });
+    assert.strictEqual(swap6thAttempt.status, 400);
+    assert.strictEqual(swap6thAttempt.json.code, 'SELF_BOOKING_6_CONSECUTIVE_FORBIDDEN');
+    await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-005', work_date: `${curM}-12`, shift_code: 'CLEAR' })
+    });
+
+    //  - หัวหน้าพยาบาลจัด DDDNNN (6 เวรติด) เองกรณีขาดคน -> ต้องบันทึกผ่าน 200, ไม่มี CRITICAL แต่ขึ้น WARNING (FATIGUE_MAX_CONSECUTIVE) ที่วันที่ 12!
+    const headAssign6thRes = await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-002', work_date: `${curM}-12`, shift_code: 'N' })
+    });
+    assert.strictEqual(headAssign6thRes.status, 200, 'หัวหน้าพยาบาลต้องสามารถจัด DDDNNN (6 เวรติด) ได้เมื่อจำเป็น');
+    const day12Warns = headAssign6thRes.json.evaluation.cellWarnings[`RN-002_${curM}-12`] || [];
+    assert.ok(day12Warns.some(w => w.code === 'FATIGUE_MAX_CONSECUTIVE' && w.severity === 'WARNING'), 'DDDNNN วันที่ 6 ต้องขึ้น WARNING แจ้งเตือนความเหนื่อยล้า');
+    assert.strictEqual(day12Warns.filter(w => w.severity === 'CRITICAL').length, 0, 'DDDNNN ต้องไม่เป็น CRITICAL เพื่อไม่บล็อกการ Publish');
+    // ล้างวันที่ 12 กลับเป็น DDDNN
+    await requestJson(baseUrl, '/api/roster/cell', {
+      method: 'POST',
+      body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-002', work_date: `${curM}-12`, shift_code: 'CLEAR' })
+    });
+
+    //  - ทดสอบรูปแบบ DNNN (07=D, 08=N, 09=N, 10=N -> รวม DN, DNN, DNNN) และ D_NN (07=D, 08=OFF, 09=N, 10=N -> รวม D_N, D_NN) ต้องผ่านไร้แจ้งเตือน!
+    for (const [dd, sc] of [['07', 'D'], ['08', 'N'], ['09', 'N'], ['10', 'N']]) {
+      const r = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-005', work_date: `${curM}-${dd}`, shift_code: sc })
+      });
+      assert.strictEqual(r.status, 200, `รูปแบบ DNNN วันที่ ${dd} (${sc}) ต้องผ่าน 200`);
+      assert.strictEqual((r.json.evaluation.cellWarnings[`RN-005_${curM}-${dd}`] || []).length, 0);
+    }
+    for (const [dd, sc] of [['07', 'D'], ['08', 'OFF'], ['09', 'N'], ['10', 'N']]) {
+      const r = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: 'RN-006', work_date: `${curM}-${dd}`, shift_code: sc })
+      });
+      assert.strictEqual(r.status, 200, `รูปแบบ D_NN วันที่ ${dd} (${sc}) ต้องผ่าน 200`);
+      assert.strictEqual((r.json.evaluation.cellWarnings[`RN-006_${curM}-${dd}`] || []).length, 0);
+    }
+    for (const stClean of ['RN-005', 'RN-006']) {
+      for (const dd of ['07', '08', '09', '10']) {
+        await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: 'WARD-MED', staff_id: stClean, work_date: `${curM}-${dd}`, shift_code: 'CLEAR', allowForce: true })
+        });
+      }
+    }
+
+    console.log('✅ 3. กฎเกณฑ์เวรครบชุด (รองรับ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN • ระบบจัด N_D ได้แต่ห้ามกดขอเอง • หัวหน้าจัด DDDNNN 6 เวรติดได้พร้อมขึ้นเตือนแต่ห้ามกดขอเอง • บล็อก ND 100%) ผ่านสมบูรณ์');
 
     // 3B. ทดสอบกฎเหล็ก: "ห้ามเกิน D 3 วัน และ N 3 วัน (3 วันติดได้ ไม่เกิน 3 วัน)" + บล็อกการแลกเวรที่ทำให้เกิน 3 วันติด
     await requestJson(baseUrl, '/api/quotas/adjust', {
@@ -2262,7 +2392,6 @@ async function runVerification() {
         'id="dash-analytics-body"',
         'id="dash-action-list"',
         'id="dash-wards-tbody"',
-        'id="dash-recent-audits"',
         '/js/dashboard-overview.js',
         // ระบบตรวจสอบเวลาสแกนนิ้ว & Adjust Master Policy
         'data-tab="attendance"',
@@ -2306,7 +2435,8 @@ async function runVerification() {
         'getShiftPillVisual',
         'WorkforcePlannerModule',
         'AttendanceReconcileModule',
-        'DashboardOverviewModule'
+        'DashboardOverviewModule',
+        'DeficitAutoFillModule'
       ];
       for (const tok of requiredJsTokens) {
         assert.ok(mainJs.includes(tok), `[ZERO-REGRESSION GUARD] ฟังก์ชัน/ตัวเชื่อมสำคัญใน app.js หายไป: ${tok}`);
@@ -2565,8 +2695,529 @@ async function runVerification() {
       console.log('✅ 26. ระบบ Executive & Operations Command Dashboard (Type C: KPI รวมทั้ง รพ./รายแผนก, งบ & วินัยสแกนนิ้ว, Action Center, Ward Matrix, Recent Audit) ผ่าน 100%');
     }
 
+    // 27. ระบบเติมกะอัตโนมัติสำหรับพยาบาลที่ชั่วโมงไม่ครบเกณฑ์เดือน + เกลี่ยความเท่าเทียม D:N (±3–4 เวร) + Day-Only + Zero-Overwrite + Undo
+    {
+      // 27A. ป้องกันการเข้าถึงโดยไม่ยืนยันตัวตน (401) และคงสถานะ 410 ของ endpoint เก่า
+      const unauthFill = await requestJson(baseUrl, '/api/roster/deficit-fill/preview', {
+        method: 'POST',
+        noAuth: true,
+        body: JSON.stringify({})
+      });
+      assert.strictEqual(unauthFill.status, 401, 'POST /api/roster/deficit-fill/preview ต้องบังคับ Auth');
+
+      const oldAuto = await requestJson(baseUrl, '/api/roster/auto-generate', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: 'WARD_TEST', month: '2026-10' })
+      });
+      assert.strictEqual(oldAuto.status, 410, 'POST /api/roster/auto-generate เดิมต้องยังคงคืนค่า 410 AUTO_ROSTER_DISABLED');
+
+      // 27B. เตรียมข้อมูลทดสอบเดือน 2026-10 และประวัติเดือนก่อน 2026-09
+      const targetMonth = '2026-10';
+      const firstUnit = (await requestJson(baseUrl, '/api/units')).json.data[0];
+      const activeRns = (await requestJson(baseUrl, `/api/staff?unitId=${encodeURIComponent(firstUnit.unit_id)}`))
+        .json.data.filter(s => s.status === 'ACTIVE' && s.staff_type === 'RN');
+      assert.ok(activeRns.length >= 3, 'ต้องมี RN Active อย่างน้อย 3 คนสำหรับทดสอบสมดุล D:N');
+
+      const [rnA, rnB, rnC] = activeRns;
+
+      // ประวัติเดือนก่อน (2026-09): rnB เสียสละขึ้นเวร D ล้วน 8 วัน (จะได้แต้มชดเชยคิว N ในเดือน 2026-10)
+      for (const d of ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-06', '2026-09-07', '2026-09-08', '2026-09-11', '2026-09-12']) {
+        const pr = await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: rnB.staff_id, work_date: d, shift_code: 'D' })
+        });
+        assert.strictEqual(pr.status, 200);
+      }
+      // ประวัติเดือนก่อน (2026-09): rnA ขึ้นเวร N ล้วน 6 คืน
+      for (const d of ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-07', '2026-09-08', '2026-09-09']) {
+        const pr = await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: rnA.staff_id, work_date: d, shift_code: 'N' })
+        });
+        assert.strictEqual(pr.status, 200);
+      }
+
+      // เดือน 2026-10:
+      // - rnA ลง N ไปแล้ว 5 คืน (0D : 5N = 60 ชม.) + ล็อกวันหยุด OFF วันที่ 12
+      for (const d of ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-07', '2026-10-08']) {
+        const r = await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: rnA.staff_id, work_date: d, shift_code: 'N' })
+        });
+        assert.strictEqual(r.status, 200);
+      }
+      const offLockRes = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: rnA.staff_id, work_date: '2026-10-12', shift_code: 'OFF' })
+      });
+      assert.strictEqual(offLockRes.status, 200);
+
+      // - rnB ลง D ไปแล้ว 5 วัน (5D : 0N = 60 ชม.)
+      for (const d of ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-07', '2026-10-08']) {
+        const r = await requestJson(baseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: rnB.staff_id, work_date: d, shift_code: 'D' })
+        });
+        assert.strictEqual(r.status, 200);
+      }
+
+      // 27C. เรียก Preview โดยตั้งกรอบ |D-N| <= 4 และยกเว้น rnC เป็นเฉพาะเวรเช้า (Day-Only)
+      const prevRes = await requestJson(baseUrl, '/api/roster/deficit-fill/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: targetMonth,
+          targetMode: 'STANDARD_HOURS',
+          maxDnSpread: 4,
+          respectPendingRequests: true,
+          dayOnlyStaffIds: [rnC.staff_id],
+          selectedStaffIds: [rnA.staff_id, rnB.staff_id, rnC.staff_id]
+        })
+      });
+      assert.strictEqual(prevRes.status, 200, `Preview ล้มเหลว: ${prevRes.json?.message || ''}`);
+      const pv = prevRes.json.preview;
+      assert.strictEqual(pv.standard_monthly_hours, pv.standard_workdays * pv.std_hours_per_day, 'ชั่วโมงเกณฑ์ต้องคำนวณจาก วันทำการ × 8 ชม.');
+      assert.ok(pv.standard_monthly_hours >= 144 && pv.standard_monthly_hours <= 184, 'เกณฑ์ชั่วโมงเดือน ต.ค. ต้องอยู่ในช่วงมาตรฐาน');
+
+      const propA = pv.all_staff.find(x => x.staff_id === rnA.staff_id);
+      const propB = pv.all_staff.find(x => x.staff_id === rnB.staff_id);
+      const propC = pv.all_staff.find(x => x.staff_id === rnC.staff_id);
+      assert.ok(propA && propB && propC, 'ต้องมีผลคำนวณครบทั้ง 3 คน');
+
+      // ตรวจ rnA (เดิม 0D:5N -> ระบบต้องเติม D เพื่อดึงสมดุลเข้ากรอบ ±4, ไม่ทับวันหยุดวันที่ 12 และลงตัวเป๊ะไม่เกินเกณฑ์เดือน)
+      assert.strictEqual(propA.after_hours, propA.target_hours, `rnA ต้องลงตัวเป๊ะไม่เกินเกณฑ์ชั่วโมง (ได้ ${propA.after_hours}/${propA.target_hours})`);
+      assert.ok(Math.abs(propA.after_dn_diff) <= 4, `rnA ต้องมีผลต่าง D:N อยู่ในกรอบ ±4 (ได้ ${propA.after_d}:${propA.after_n})`);
+      assert.ok(!propA.proposed_shifts.some(s => s.work_date === '2026-10-12'), 'ห้ามเสนอเติมกะทับวันหยุด OFF ที่ล็อกไว้');
+      assert.ok(!propA.proposed_shifts.some(s => s.work_date === '2026-10-04' && s.shift_code === 'D'), 'ห้ามเสนอเวร D วันที่ 4 ชน ND กับเวร N วันที่ 3');
+      if (propA.target_hours % 12 !== 0) {
+        const partialA = propA.proposed_shifts.find(s => s.is_partial_shift);
+        assert.ok(partialA && partialA.is_adhoc && partialA.custom_start_time === '07:00' && partialA.hours === (propA.target_hours - propA.before_hours) % 12,
+          'เมื่อเกณฑ์หาร 12 ไม่ลงตัวต้องสร้างกะเช้าสั้น (Ad-Hoc D4/D8) ให้รวมชั่วโมงเป๊ะเท่าเกณฑ์ไม่เกิน');
+      }
+
+      // ตรวจ rnB (เดิม 5D:0N + ประวัติเดือนก่อนรับ D เยอะ -> ต้องได้แต้มชดเชย N, ดึงเข้ากรอบ ±4 และไม่เกินเกณฑ์)
+      assert.ok(propB.history.night_comp_credit > 0, 'rnB ที่เดือนก่อนรับเวรเช้าเยอะต้องได้รับแต้มชดเชยคิวเวร N');
+      assert.strictEqual(propB.after_hours, propB.target_hours, `rnB ต้องลงตัวเป๊ะไม่เกินเกณฑ์ชั่วโมง (ได้ ${propB.after_hours}/${propB.target_hours})`);
+      assert.ok(Math.abs(propB.after_dn_diff) <= 4, `rnB ต้องมีผลต่าง D:N อยู่ในกรอบ ±4 (ได้ ${propB.after_d}:${propB.after_n})`);
+      assert.ok(propB.after_n >= 4, 'rnB ต้องได้รับการเติมเวร N เพื่อชดเชยความเท่าเทียม');
+
+      // ตรวจ rnC (Day-Only -> ต้องเติมเฉพาะเวร D ล้วน 0 เวร N และไม่เกินเกณฑ์)
+      assert.strictEqual(propC.is_day_only, true);
+      assert.ok(propC.proposed_shifts.length > 0, 'rnC ต้องได้รับกะเติมครบเกณฑ์');
+      assert.strictEqual(propC.after_hours, propC.target_hours, 'rnC ต้องลงตัวเป๊ะเท่ากับเกณฑ์ชั่วโมง');
+      assert.ok(propC.proposed_shifts.every(s => s.shift_code === 'D'), 'บุคลากรที่ติ๊ก Day-Only ต้องได้รับเฉพาะเวรเช้า D เท่านั้น');
+
+      // 27D. ทดสอบ Apply พร้อมแทรกรายการจงใจชนวันลา OFF และชนกฎเหล็ก ND เพื่อยืนยัน Zero-Overwrite & Hard-Rule Guard
+      const placementsToApply = [
+        ...propA.proposed_shifts.map(s => ({ staff_id: rnA.staff_id, ...s })),
+        ...propB.proposed_shifts.map(s => ({ staff_id: rnB.staff_id, ...s })),
+        ...propC.proposed_shifts.map(s => ({ staff_id: rnC.staff_id, ...s })),
+        { staff_id: rnA.staff_id, work_date: '2026-10-12', shift_code: 'D', reason_th: 'จงใจทับวันหยุด OFF' },
+        { staff_id: rnA.staff_id, work_date: '2026-10-04', shift_code: 'D', reason_th: 'จงใจชน ND 24 ชม.' }
+      ];
+      const expectedValidCount = propA.proposed_shifts.length + propB.proposed_shifts.length + propC.proposed_shifts.length;
+
+      const applyRes = await requestJson(baseUrl, '/api/roster/deficit-fill/apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: targetMonth,
+          placements: placementsToApply,
+          dayOnlyStaffIds: [rnC.staff_id]
+        })
+      });
+      assert.strictEqual(applyRes.status, 200, `Apply ล้มเหลว: ${applyRes.json?.message || ''}`);
+      assert.strictEqual(applyRes.json.result.appliedCount, expectedValidCount, 'ต้องบันทึกเฉพาะช่องที่ว่างและผ่านกฎปลอดภัยครบถ้วน');
+      assert.ok(applyRes.json.result.skippedOccupiedCount >= 1, 'ต้องข้ามช่องที่มีวันหยุด OFF เดิม (Zero-Overwrite)');
+      assert.ok(applyRes.json.result.skippedRuleConflictCount >= 1, 'ต้องบล็อกช่องที่ชนกฎเหล็ก ND 24 ชม.');
+
+      // ตรวจข้อมูลจริงในตารางหลัง Apply (รวมทั้งตรวจสอบชั่วโมงจริงในฐานข้อมูลต้องเท่ากับเกณฑ์เป๊ะไม่เกิน)
+      const afterRoster = applyRes.json;
+      assert.strictEqual(afterRoster.evaluation.cellMap[rnA.staff_id]['2026-10-12']?.shift_code, 'OFF', 'วันหยุด OFF เดิมต้องไม่ถูกเขียนทับ');
+      assert.strictEqual(afterRoster.evaluation.cellMap[rnA.staff_id]['2026-10-04'], undefined, 'ช่องที่ชน ND ต้องไม่ถูกบันทึก');
+      const rnAStatAfter = afterRoster.evaluation.staffStats.find(s => s.staff_id === rnA.staff_id);
+      const rnBStatAfter = afterRoster.evaluation.staffStats.find(s => s.staff_id === rnB.staff_id);
+      const rnCStatAfter = afterRoster.evaluation.staffStats.find(s => s.staff_id === rnC.staff_id);
+      assert.strictEqual(rnAStatAfter.total_hours, pv.standard_monthly_hours, 'หลัง Apply ชั่วโมงจริงของ rnA ในตารางต้องเท่ากับเกณฑ์เดือนเป๊ะไม่เกิน');
+      assert.strictEqual(rnBStatAfter.total_hours, pv.standard_monthly_hours, 'หลัง Apply ชั่วโมงจริงของ rnB ในตารางต้องเท่ากับเกณฑ์เดือนเป๊ะไม่เกิน');
+      assert.strictEqual(rnCStatAfter.total_hours, pv.standard_monthly_hours, 'หลัง Apply ชั่วโมงจริงของ rnC ในตารางต้องเท่ากับเกณฑ์เดือนเป๊ะไม่เกิน');
+      const criticalForTrio = afterRoster.evaluation.violations.filter(
+        v => [rnA.staff_id, rnB.staff_id, rnC.staff_id].includes(v.staff_id) &&
+          ['N_TO_D_24H_CLASH', 'CONSECUTIVE_D_EXCEEDED', 'CONSECUTIVE_N_EXCEEDED'].includes(v.code)
+      );
+      assert.strictEqual(criticalForTrio.length, 0, 'กะที่เติมอัตโนมัติต้องไม่สร้างข้อผิดพลาดกฎเหล็ก ND หรือเกิน 3 วันติด');
+
+      // 27E. ทดสอบ Undo เฉพาะช่อง [Auto-Fill] (ต้องลบเฉพาะช่องอัตโนมัติ คงช่องเดิม 100%)
+      const undoRes = await requestJson(baseUrl, '/api/roster/deficit-fill/undo', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: targetMonth })
+      });
+      assert.strictEqual(undoRes.status, 200);
+      assert.strictEqual(undoRes.json.removedCount, expectedValidCount, 'Undo ต้องลบช่อง [Auto-Fill] กลับได้ครบทุกช่อง');
+      assert.strictEqual(undoRes.json.evaluation.cellMap[rnA.staff_id]['2026-10-01']?.shift_code, 'N', 'เวรเดิมที่หัวหน้าจัดเองต้องอยู่ครบ 100% หลัง Undo');
+      assert.strictEqual(undoRes.json.evaluation.cellMap[rnA.staff_id]['2026-10-12']?.shift_code, 'OFF', 'วันหยุด OFF เดิมต้องอยู่ครบ 100% หลัง Undo');
+      assert.strictEqual(undoRes.json.evaluation.cellMap[rnB.staff_id]['2026-10-01']?.shift_code, 'D', 'เวร D เดิมของ rnB ต้องอยู่ครบ 100% หลัง Undo');
+
+      // 27F. ตรวจ /api/nurse/me-roster มี fairnessInfo
+      const meRes = await requestJson(baseUrl, `/api/nurse/me-roster?staffId=${encodeURIComponent(rnA.staff_id)}&month=${targetMonth}`);
+      assert.strictEqual(meRes.status, 200);
+      assert.ok(meRes.json.fairnessInfo && typeof meRes.json.fairnessInfo.dn_diff === 'number', '/api/nurse/me-roster ต้องส่งข้อมูล fairnessInfo สมดุล D:N');
+
+      // 27G. ตรวจไฟล์ Frontend ใหม่พร้อมใช้งาน
+      const deficitJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'deficit-autofill.js'), 'utf8');
+      assert.ok(deficitJs.includes('/api/roster/deficit-fill/preview') && deficitJs.includes('/api/roster/deficit-fill/apply') && deficitJs.includes('/api/roster/deficit-fill/undo'));
+      assert.ok(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8').includes('modal-deficit-autofill'));
+
+      console.log('✅ 27. ระบบเติมกะชั่วโมงไม่ครบเกณฑ์เดือน & เกลี่ยความเท่าเทียม D:N (±3–4 เวร, ชดเชยข้ามเดือน, Day-Only, Zero-Overwrite, Hard-Rule Guard, Undo 100%) ผ่าน 100%');
+    }
+
+    // 28. ระบบอนุมัติคำขออัตโนมัติเมื่อมีโควตาเหลือ (Auto-Approve In-Quota + Fairness Guard D:N + Waitlist + Draft Self-Cancel + Published Lock)
+    {
+      // 28A. ตรวจสอบ GET / PUT /api/settings/auto-approve
+      const aaGet0 = await requestJson(baseUrl, '/api/settings/auto-approve');
+      assert.strictEqual(aaGet0.status, 200);
+      assert.strictEqual(aaGet0.json.policy.enabled, false, 'ค่าเริ่มต้นฐานข้อมูลทดสอบต้องเป็น false เพื่อความเข้ากันได้ย้อนหลัง');
+
+      const aaEnable = await requestJson(baseUrl, '/api/settings/auto-approve', {
+        method: 'PUT',
+        body: JSON.stringify({
+          policy: {
+            enabled: true,
+            auto_shift_booking: true,
+            auto_pre_off_only: true,
+            auto_other_leaves: false,
+            enforce_dn_fairness_guard: true,
+            max_dn_spread_for_auto: 4,
+            draft_only: true,
+            allow_self_cancel_draft: true
+          }
+        })
+      });
+      assert.strictEqual(aaEnable.status, 200);
+      assert.strictEqual(aaEnable.json.policy.enabled, true);
+
+      const aaMonth = '2026-08';
+      const firstUnit = (await requestJson(baseUrl, '/api/units')).json.data[0];
+      const uStaff = (await requestJson(baseUrl, `/api/staff?unitId=${encodeURIComponent(firstUnit.unit_id)}`)).json.data.filter(s => s.status === 'ACTIVE');
+      const rns = uStaff.filter(s => s.staff_type === 'RN');
+      const pns = uStaff.filter(s => s.staff_type === 'PN');
+      assert.ok(rns.length >= 2 && pns.length >= 5, 'ต้องมี RN ≥ 2 และ PN ≥ 5 สำหรับทดสอบโควตาเต็ม');
+
+      const rnAuto = rns[0];
+      const rnPeer = rns[1];
+
+      // 28B. จองเวร D เมื่อโควตาว่าง -> ต้องอนุมัติอัตโนมัติทันทีและลงตารางจริง
+      const bookD = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: rnAuto.staff_id,
+          requester_date: '2026-08-02',
+          requester_shift_code: 'D',
+          reason: 'ทดสอบจองเวร D อัตโนมัติ'
+        })
+      });
+      assert.strictEqual(bookD.status, 200);
+      assert.strictEqual(bookD.json.autoApproved, true, 'จองเวร D เมื่อมีโควตาเหลือต้องอนุมัติอัตโนมัติทันที');
+      assert.strictEqual(bookD.json.data.status, 'APPROVED');
+      assert.ok(String(bookD.json.data.reviewed_by || '').includes('อนุมัติอัตโนมัติ'));
+
+      const rosterAfterD = await requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${aaMonth}`);
+      assert.strictEqual(rosterAfterD.json.evaluation.cellMap[rnAuto.staff_id]['2026-08-02']?.shift_code, 'D', 'เวร D ที่อนุมัติอัตโนมัติต้องลงตารางจริงทันที');
+
+      // 28C. ขอหยุด OFF เมื่อโควตาหยุดว่าง -> อนุมัติอัตโนมัติทันที แต่ขอลาพักร้อน V -> รอหัวหน้าตรวจเอกสาร (PENDING)
+      const offAuto = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'PRE_OFF_REQUEST',
+          requester_staff_id: rnAuto.staff_id,
+          requester_date: '2026-08-05',
+          requester_end_date: '2026-08-05',
+          requester_shift_code: 'OFF',
+          reason: 'ทดสอบขอหยุด OFF อัตโนมัติ'
+        })
+      });
+      assert.strictEqual(offAuto.status, 200);
+      assert.strictEqual(offAuto.json.autoApproved, true, 'ขอหยุด OFF เมื่อโควตาหยุดว่างต้องอนุมัติอัตโนมัติ');
+
+      const vacPending = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'PRE_OFF_REQUEST',
+          requester_staff_id: rnAuto.staff_id,
+          requester_date: '2026-08-06',
+          requester_end_date: '2026-08-06',
+          requester_shift_code: 'V',
+          reason: 'ทดสอบลาพักร้อนรอตรวจเอกสาร'
+        })
+      });
+      assert.strictEqual(vacPending.status, 200);
+      assert.strictEqual(vacPending.json.autoApproved, false, 'วันลาพักร้อน V ต้องไม่ Auto-Approve เมื่อปิด auto_other_leaves');
+      assert.strictEqual(vacPending.json.data.status, 'PENDING');
+      assert.strictEqual(vacPending.json.autoApproveInfo.defer_code, 'LEAVE_REQUIRES_HEAD_REVIEW');
+
+      // 28D. Self-Cancel กรณีจองผิดตอนตารางยังเป็น DRAFT -> ยกเลิกได้และล้างเวรออกจากตาราง
+      const selfCancelRes = await requestJson(baseUrl, `/api/swaps/${bookD.json.data.swap_id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ staff_id: rnAuto.staff_id })
+      });
+      assert.strictEqual(selfCancelRes.status, 200, `Self-Cancel ตอน Draft ล้มเหลว: ${selfCancelRes.json?.message || ''}`);
+      assert.strictEqual(selfCancelRes.json.cancelledAutoApproved, true);
+      assert.strictEqual(selfCancelRes.json.removedCellsCount, 1);
+      const rosterAfterCancel = await requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${aaMonth}`);
+      assert.strictEqual(rosterAfterCancel.json.evaluation.cellMap[rnAuto.staff_id]['2026-08-02'], undefined, 'หลัง Self-Cancel ตอน Draft ช่องเวรต้องถูกล้างออกจากตาราง');
+
+      // 28E. เกราะกันเหมาเวร N เกินกรอบ ±4: ให้ rnPeer ลง N 4 คืน (0D:4N) แล้วจอง N คืนที่ 5 -> ต้องส่งเข้า PENDING (DN_FAIRNESS_GUARD_PENDING)
+      for (const nDate of ['2026-08-01', '2026-08-02', '2026-08-03', '2026-08-08']) {
+        const nr = await requestJson(baseUrl, '/api/swaps', {
+          method: 'POST',
+          body: JSON.stringify({
+            unit_id: firstUnit.unit_id,
+            request_type: 'SHIFT_BOOKING',
+            requester_staff_id: rnPeer.staff_id,
+            requester_date: nDate,
+            requester_shift_code: 'N',
+            reason: 'จองเวร N สะสมในกรอบ'
+          })
+        });
+        assert.strictEqual(nr.status, 200);
+        assert.strictEqual(nr.json.autoApproved, true, `เวร N ในกรอบ ±4 (${nDate}) ต้องอนุมัติอัตโนมัติ`);
+      }
+      const n5FairGuard = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: rnPeer.staff_id,
+          requester_date: '2026-08-09',
+          requester_shift_code: 'N',
+          reason: 'จองเวร N เกินกรอบ 5:0'
+        })
+      });
+      assert.strictEqual(n5FairGuard.status, 200);
+      assert.strictEqual(n5FairGuard.json.autoApproved, false, 'เวร N นำ D เป็น +5 เกินกรอบ ±4 ต้องไม่ Auto-Approve');
+      assert.strictEqual(n5FairGuard.json.data.status, 'PENDING');
+      assert.strictEqual(n5FairGuard.json.autoApproveInfo.defer_code, 'DN_FAIRNESS_GUARD_PENDING');
+
+      // 28F. โควตากะเต็ม -> สลับเข้าคิวสำรอง PENDING (QUOTA_FULL_WAITLIST) อัตโนมัติ (PN max_pn_night = 4)
+      for (let i = 0; i < 4; i++) {
+        const pnRes = await requestJson(baseUrl, '/api/swaps', {
+          method: 'POST',
+          body: JSON.stringify({
+            unit_id: firstUnit.unit_id,
+            request_type: 'SHIFT_BOOKING',
+            requester_staff_id: pns[i].staff_id,
+            requester_date: '2026-08-15',
+            requester_shift_code: 'N',
+            reason: `PN คนที่ ${i + 1} จอง N`
+          })
+        });
+        assert.strictEqual(pnRes.status, 200);
+        assert.strictEqual(pnRes.json.autoApproved, true, `PN คนที่ ${i + 1} ยังอยู่ในโควตา ต้องอนุมัติอัตโนมัติ`);
+      }
+      const pn5Waitlist = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: pns[4].staff_id,
+          requester_date: '2026-08-15',
+          requester_shift_code: 'N',
+          reason: 'PN คนที่ 5 โควตาเต็ม'
+        })
+      });
+      assert.strictEqual(pn5Waitlist.status, 200);
+      assert.strictEqual(pn5Waitlist.json.autoApproved, false, 'เมื่อโควตา PN เต็ม 4/4 คนที่ 5 ต้องเข้าคิวสำรอง PENDING');
+      assert.strictEqual(pn5Waitlist.json.data.status, 'PENDING');
+      assert.strictEqual(pn5Waitlist.json.autoApproveInfo.defer_code, 'QUOTA_FULL_WAITLIST');
+
+      // 28G. ล็อกเมื่อตารางประกาศใช้แล้ว (PUBLISHED): ห้าม Auto-Approve และห้าม Self-Cancel
+      const pubRes = await requestJson(baseUrl, '/api/roster/publish', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: aaMonth, forcePublish: true })
+      });
+      assert.strictEqual(pubRes.status, 200);
+
+      const postPubBook = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: rnAuto.staff_id,
+          requester_date: '2026-08-20',
+          requester_shift_code: 'D',
+          reason: 'จองหลังประกาศตารางแล้ว'
+        })
+      });
+      assert.strictEqual(postPubBook.status, 200);
+      assert.strictEqual(postPubBook.json.autoApproved, false, 'หลัง Publish ตารางแล้ว ห้าม Auto-Approve ทับตารางจริง');
+      assert.strictEqual(postPubBook.json.autoApproveInfo.defer_code, 'MONTH_ALREADY_PUBLISHED');
+
+      const cancelAfterPub = await requestJson(baseUrl, `/api/swaps/${offAuto.json.data.swap_id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ staff_id: rnAuto.staff_id })
+      });
+      assert.strictEqual(cancelAfterPub.status, 400);
+      assert.strictEqual(cancelAfterPub.json.code, 'CANNOT_CANCEL_NON_PENDING', 'หลัง Publish แล้วต้องล็อกห้ามเจ้าตัวยกเลิกเอง');
+
+      // คืนค่า Policy กลับเป็นปิดหลังจบการทดสอบ
+      await requestJson(baseUrl, '/api/settings/auto-approve', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { enabled: false } })
+      });
+
+      console.log('✅ 28. ระบบอนุมัติคำขออัตโนมัติเมื่อมีโควตาเหลือ (Auto-Approve D/N & OFF, กั้นลาพักร้อน V, กันเหมาเวร N เกิน ±4, โควตาเต็มเข้าคิว Waitlist, Self-Cancel ตอน Draft, ล็อกหลัง Publish) ผ่าน 100%');
+    }
+
+    // 29. มาตรฐาน Single Source of Truth (SSOT Architecture & Zero-Drift Guard ทั้งฝั่ง Backend และ Frontend)
+    {
+      const rosterPolicy = require('../src/config/rosterPolicy');
+
+      // 29A. ตรวจสอบ API Policy Metadata ครบถ้วนตรงกับ rosterPolicy.js 100%
+      const polRes = await requestJson(baseUrl, '/api/policy', { noAuth: true });
+      assert.strictEqual(polRes.status, 200);
+      const pol = polRes.json.policy;
+      assert.strictEqual(pol.defaultHospitalName, rosterPolicy.SYSTEM_DEFAULTS.HOSPITAL_NAME);
+      assert.strictEqual(pol.stdHoursPerDay, rosterPolicy.SYSTEM_DEFAULTS.STD_HOURS_PER_DAY);
+      assert.strictEqual(pol.defaultMonthlyOffQuota, rosterPolicy.RULES.DEFAULT_MONTHLY_OFF_QUOTA);
+      assert.deepStrictEqual(pol.defaultUnitQuotas, rosterPolicy.RULES.DEFAULT_UNIT_QUOTAS);
+      assert.deepStrictEqual(pol.defaultCompensationPolicy, rosterPolicy.SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY);
+      assert.deepStrictEqual(pol.dutyRoleLabels, rosterPolicy.DUTY_ROLE_LABELS);
+      assert.strictEqual(pol.fairness.idealMaxDnDiff, 3);
+      assert.strictEqual(pol.fairness.hardMaxDnDiff, 4);
+      assert.strictEqual(pol.systemNotes.autoFillPrefix, '[Auto-Fill]');
+      assert.strictEqual(pol.systemNotes.autoApproveTag, '[Auto-Approve]');
+      assert.ok(Array.isArray(pol.roleGroups.managerRoles) && pol.roleGroups.managerRoles.includes('HEAD_NURSE'));
+
+      const bootCheck = await requestJson(baseUrl, '/api/bootstrap');
+      assert.strictEqual(bootCheck.status, 200);
+      assert.deepStrictEqual(bootCheck.json.policy.fairness, pol.fairness, '/api/bootstrap ต้องส่ง SSOT policy ตรงกับ /api/policy');
+      assert.deepStrictEqual(bootCheck.json.policy.systemNotes, pol.systemNotes);
+
+      const adminDirCheck = await requestJson(baseUrl, '/api/admin/directory', { noAuth: true });
+      assert.strictEqual(adminDirCheck.status, 200);
+      assert.deepStrictEqual(adminDirCheck.json.policy.systemNotes, pol.systemNotes, '/api/admin/directory ต้องส่ง SSOT policy');
+
+      // 29B. ตรวจสอบ Live Hospital Name SSOT Propagation ข้ามทุก Endpoint ทันทีเมื่อแก้ /api/settings
+      const origSettings = (await requestJson(baseUrl, '/api/settings')).json.data;
+      const customHospName = 'โรงพยาบาลทดสอบมาตรฐาน SSOT';
+      const updHosp = await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ hospital_name: customHospName })
+      });
+      assert.strictEqual(updHosp.status, 200);
+      assert.strictEqual(updHosp.json.data.hospital_name, customHospName);
+
+      const [hHealth, hBoot, hNurseDir, hAdminDir, hAuthMe] = await Promise.all([
+        requestJson(baseUrl, '/api/health', { noAuth: true }),
+        requestJson(baseUrl, '/api/bootstrap'),
+        requestJson(baseUrl, '/api/nurse/directory', { noAuth: true }),
+        requestJson(baseUrl, '/api/admin/directory', { noAuth: true }),
+        requestJson(baseUrl, '/api/auth/me', { noAuth: true })
+      ]);
+      assert.strictEqual(hHealth.json.hospitalName, customHospName, '/api/health ต้องอ่านชื่อ รพ. สดจาก SSOT');
+      assert.strictEqual(hBoot.json.hospitalName, customHospName, '/api/bootstrap ต้องอ่านชื่อ รพ. สดจาก SSOT');
+      assert.strictEqual(hNurseDir.json.hospitalName, customHospName, '/api/nurse/directory ต้องอ่านชื่อ รพ. สดจาก SSOT');
+      assert.strictEqual(hAdminDir.json.hospitalName, customHospName, '/api/admin/directory ต้องอ่านชื่อ รพ. สดจาก SSOT');
+      assert.strictEqual(hAuthMe.json.hospitalName, customHospName, '/api/auth/me ต้องอ่านชื่อ รพ. สดจาก SSOT');
+
+      // คืนชื่อโรงพยาบาลเดิม
+      await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ hospital_name: origSettings.hospital_name || rosterPolicy.SYSTEM_DEFAULTS.HOSPITAL_NAME })
+      });
+
+      // 29C. Backend Static Zero-Drift Guard — ห้ามประกาศค่าคงที่ซ้ำซ้อนนอก src/config/rosterPolicy.js และ rosterValidator.js
+      const projectRoot = path.join(__dirname, '..');
+      const stripComments = (code) => code
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+
+      const backendFiles = [path.join(projectRoot, 'server.js')];
+      for (const sub of ['config', 'db', 'routes', 'services']) {
+        const dirPath = path.join(projectRoot, 'src', sub);
+        if (fs.existsSync(dirPath)) {
+          for (const f of fs.readdirSync(dirPath)) {
+            if (f.endsWith('.js')) backendFiles.push(path.join(dirPath, f));
+          }
+        }
+      }
+
+      for (const filePath of backendFiles) {
+        const rel = path.relative(projectRoot, filePath).replace(/\\/g, '/');
+        const cleanCode = stripComments(fs.readFileSync(filePath, 'utf8'));
+        if (rel !== 'src/config/rosterPolicy.js') {
+          assert.strictEqual(
+            cleanCode.includes('ศูนย์การแพทย์กาญจนาภิเษก'),
+            false,
+            `[SSOT BACKEND DRIFT] พบการ Hardcode ชื่อโรงพยาบาลซ้ำนอก rosterPolicy.js ที่ไฟล์ ${rel}`
+          );
+          assert.strictEqual(
+            cleanCode.includes("'[Auto-Approve]'") || cleanCode.includes('"[Auto-Approve]"'),
+            false,
+            `[SSOT BACKEND DRIFT] พบการ Hardcode '[Auto-Approve]' ซ้ำนอก rosterPolicy.js ที่ไฟล์ ${rel}`
+          );
+        }
+        if (rel !== 'src/services/rosterValidator.js') {
+          assert.strictEqual(
+            /function\s+getCurrentThaiMonth\s*\(/.test(cleanCode),
+            false,
+            `[SSOT BACKEND DRIFT] พบการนิยาม function getCurrentThaiMonth ซ้ำนอก rosterValidator.js ที่ไฟล์ ${rel}`
+          );
+          assert.strictEqual(
+            /function\s+isUnitMonthPublished\s*\(/.test(cleanCode),
+            false,
+            `[SSOT BACKEND DRIFT] พบการนิยาม function isUnitMonthPublished ซ้ำนอก rosterValidator.js ที่ไฟล์ ${rel}`
+          );
+        }
+      }
+
+      // 29D. Frontend Static Zero-Drift Guard — ห้ามประกาศปฏิทินไทย, SVG ดวงจันทร์, ไอคอน PNG หรือฟอร์แมตซ้ำนอก ui-utils.js
+      const publicJsDir = path.join(projectRoot, 'public', 'js');
+      const frontendFiles = fs.readdirSync(publicJsDir).filter(f => f.endsWith('.js'));
+      const bannedOutsideUiUtils = [
+        { token: 'M20.35 15.36A9', desc: 'Night Moon SVG literal' },
+        { token: '/assets/star.png', desc: 'star.png inline HTML' },
+        { token: '/assets/thunder.png', desc: 'thunder.png inline HTML' },
+        { token: '/assets/up-and-down-arrows.png', desc: 'up-and-down-arrows.png inline HTML' },
+        { token: '[Auto-Fill]', desc: '[Auto-Fill] string literal' },
+        { token: '[Auto-Approve]', desc: '[Auto-Approve] string literal' },
+        { token: 'ศูนย์การแพทย์กาญจนาภิเษก', desc: 'Default hospital name literal' },
+        { token: 'function fmtNum(', desc: 'Duplicate fmtNum helper' },
+        { token: 'function fmtInt(', desc: 'Duplicate fmtInt helper' },
+        { token: 'function fmtSigned(', desc: 'Duplicate fmtSigned helper' },
+        { token: 'const THAI_MONTHS = [', desc: 'Duplicate THAI_MONTHS array' },
+        { token: 'const NP_THAI_MONTHS = [', desc: 'Duplicate NP_THAI_MONTHS array' }
+      ];
+
+      for (const f of frontendFiles) {
+        if (f === 'ui-utils.js') continue;
+        const cleanJs = stripComments(fs.readFileSync(path.join(publicJsDir, f), 'utf8'));
+        for (const rule of bannedOutsideUiUtils) {
+          assert.strictEqual(
+            cleanJs.includes(rule.token),
+            false,
+            `[SSOT FRONTEND DRIFT] พบ ${rule.desc} (${rule.token}) ซ้ำนอก ui-utils.js ที่ไฟล์ public/js/${f}`
+          );
+        }
+      }
+
+      // ตรวจลำดับการโหลด SSOT Scripts ในทุกหน้า HTML Entrypoint
+      for (const htmlName of ['index.html', 'nurse.html', 'admin.html', 'mobile-login.html']) {
+        const htmlContent = fs.readFileSync(path.join(projectRoot, 'public', htmlName), 'utf8');
+        const idxUi = htmlContent.indexOf('/js/ui-utils.js');
+        const idxAuth = htmlContent.indexOf('/js/auth-session.js');
+        assert.ok(idxUi > -1 && idxAuth > -1, `${htmlName} ต้องโหลดทั้ง /js/ui-utils.js และ /js/auth-session.js`);
+      }
+
+      console.log('✅ 29. มาตรฐาน Single Source of Truth (SSOT Policy Sync, Live Settings Propagation & Static Zero-Drift Guard ทั้ง Backend/Frontend) ผ่าน 100%');
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 26 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 29 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

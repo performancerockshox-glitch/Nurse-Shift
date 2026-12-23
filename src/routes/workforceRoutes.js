@@ -8,6 +8,7 @@
  *  - POST /api/workforce/report/docx
  */
 
+const { resolveHospitalName } = require('../config/rosterPolicy');
 const {
   loadWorkforceProfile,
   saveWorkforceProfile,
@@ -105,8 +106,7 @@ async function handleWorkforceRoutes(req, res, ctx) {
       ? null
       : runStrategicWhatIfSimulation({ analysis, scenario: body.scenario || body });
 
-    const dbSettings = storage.getSettingsMap ? storage.getSettingsMap() : {};
-    const hospitalName = dbSettings.hospital_name || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
+    const hospitalName = resolveHospitalName(storage, config);
     const currentAuth = getCurrentAuth();
 
     const docxBuffer = generateWorkforceExecutiveDocx({

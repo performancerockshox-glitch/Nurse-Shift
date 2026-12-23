@@ -14,6 +14,7 @@
  */
 
 const { hashPin } = require('../db/storageEngine');
+const { resolveHospitalName } = require('../config/rosterPolicy');
 
 async function handleAuthRoutes(req, res, ctx) {
   const {
@@ -28,7 +29,7 @@ async function handleAuthRoutes(req, res, ctx) {
   // 0A. GET /api/auth/status & GET /api/auth/me (Public)
   if (req.method === 'GET' && pathname === '/api/auth/status') {
     const adminCount = getAdminAccountCount();
-    const hospitalName = storage.getSetting('hospital_name', '') || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
+    const hospitalName = resolveHospitalName(storage, config);
     sendJson(res, 200, {
       success: true,
       needsSetup: adminCount === 0,
@@ -41,7 +42,7 @@ async function handleAuthRoutes(req, res, ctx) {
 
   if (req.method === 'GET' && pathname === '/api/auth/me') {
     const adminCount = getAdminAccountCount();
-    const hospitalName = storage.getSetting('hospital_name', '') || config.hospitalName || 'ศูนย์การแพทย์กาญจนาภิเษก';
+    const hospitalName = resolveHospitalName(storage, config);
     sendJson(res, 200, {
       success: true,
       authenticated: Boolean(currentAuth),

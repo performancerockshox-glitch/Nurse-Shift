@@ -2,7 +2,7 @@
  * Smart 12-Hour D/N Auto-Roster Generator (RN & PN Balanced Scheduler)
  * กฎเหล็กที่บังคับ 100% ทุกกรณี:
  *  - เวร D = Day (07:00-19:00) และ เวร N = Night (19:00-07:00)
- *  1) ห้ามจัดเวรชน 24 ชม. รูปแบบ ND (N -> D) และห้ามจัดรูปแบบ NXD (N -> หยุด 1 วัน -> D) เด็ดขาด (รองรับ DDDNN และ NXXD)
+ *  1) ห้ามจัดเวรชน 24 ชม. รูปแบบ ND (N -> D) เด็ดขาด; ส่วน N_D (N -> หยุด 1 วัน -> D) และ DDDNNN (6 เวรติด) จะหลีกเลี่ยงในรอบปกติ (ไม่เกิน 5 เวรติด เช่น DDDNN) และอนุญาตให้ระบบจัดได้ในรอบสำรองเมื่ออัตรากำลังไม่พอจริงๆ
  *  2) ห้ามจัดเวร D ติดต่อกันเกิน 3 วันเด็ดขาด (3 วันติดได้ สูงสุดไม่เกิน 3 วันติด)
  *  3) ห้ามจัดเวร N ติดต่อกันเกิน 3 วันเด็ดขาด (3 คืนติดได้ สูงสุดไม่เกิน 3 คืนติด)
  *  4) ใช้ Lookahead Staggering ป้องกันการดึงคนเข้าวันที่ 3 ของเวร D หรือ N พร้อมกันมากเกินไปจนวันถัดไปขาดคน
@@ -59,7 +59,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
   const dailyOverrideMap = storage.getDailyShiftQuotasMap
     ? storage.getDailyShiftQuotasMap(unit.unit_id, days[0], days[days.length - 1])
     : {};
-  const unitDefaultOffQuota = Number(unit.default_off_quota ?? 15);
+  const unitDefaultOffQuota = Number(unit.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA);
 
   for (const s of staffList) {
     assigned[s.staff_id] = {};
@@ -96,6 +96,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
   }
 
   const maxConsecutive = Number(unit.max_consecutive_shifts || RULES.MAX_CONSECUTIVE_SHIFTS_DEFAULT);
+  const preferredMaxConsecutive = Math.min(RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS, Math.max(1, maxConsecutive - 1));
   const maxConsecutiveOff = clampMaxConsecutiveOffDays(unit.max_consecutive_off_days);
   const zones = Array.isArray(unit.zones_list) && unit.zones_list.length > 0
     ? unit.zones_list
@@ -150,18 +151,18 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
         const prev2 = assigned[st.staff_id][prev2Date]?.shift_code || 'OFF';
         const prev3 = assigned[st.staff_id][prev3Date]?.shift_code || 'OFF';
 
-        // กฎเหล็กข้อ 1: ห้าม ND ชน 24 ชม. (N -> D) และห้าม NXD (N -> พักวันเดียว -> D) เด็ดขาด
+        // กฎเหล็กข้อ 1: ห้าม ND ชน 24 ชม. (N -> D) เด็ดขาด; ส่วน N_D (NXD) หลีกเลี่ยงในรอบปกติ แต่อนุญาตให้ระบบจัดได้เมื่อคนไม่พอ (allowRelaxedTotalStreak)
         if (shiftCode === 'D' && prev1 === 'N') return false;
-        if (shiftCode === 'D' && prev2 === 'N' && prev1 !== 'D' && prev1 !== 'N') return false;
+        if (!allowRelaxedTotalStreak && shiftCode === 'D' && prev2 === 'N' && prev1 !== 'D' && prev1 !== 'N') return false;
 
-        // กฎเหล็กข้อ 1B (มองไปข้างหน้ากับช่องที่ถูกล็อก): หากวาง N วันนี้ แล้วพรุ่งนี้ล็อก D (ND) หรือพรุ่งนี้หยุด/ลาและมะรืนล็อก D (NXD) -> ห้ามวาง!
+        // กฎเหล็กข้อ 1B (มองไปข้างหน้ากับช่องที่ถูกล็อก): ห้าม ND เด็ดขาด; ส่วน N_D หลีกเลี่ยงในรอบปกติ
         const next1LockCode = lockedCells[`${st.staff_id}_${next1Date}`]?.shift_code || '';
         const next2LockCode = lockedCells[`${st.staff_id}_${next2Date}`]?.shift_code || '';
         const next3LockCode = lockedCells[`${st.staff_id}_${next3Date}`]?.shift_code || '';
         if (shiftCode === 'N' && next1LockCode === 'D') {
           return false;
         }
-        if (shiftCode === 'N' && PRESERVED_OFF_CODES.has(next1LockCode) && next2LockCode === 'D') {
+        if (!allowRelaxedTotalStreak && shiftCode === 'N' && PRESERVED_OFF_CODES.has(next1LockCode) && next2LockCode === 'D') {
           return false;
         }
 
@@ -184,19 +185,20 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
         }
         if (backSame + 1 + fwdSame > RULES.MAX_CONSECUTIVE_SAME_SHIFT) return false;
 
-        // กฎความเหนื่อยล้ารวม (เช่น D/N รวมติดกันไม่เกิน maxConsecutive)
-        if (!allowRelaxedTotalStreak) {
-          let fwdWork = 0;
-          if (next1LockCode === 'D' || next1LockCode === 'N') {
-            fwdWork = 1;
-            if (next2LockCode === 'D' || next2LockCode === 'N') {
-              fwdWork = 2;
-              if (next3LockCode === 'D' || next3LockCode === 'N') fwdWork = 3;
-            }
+        // กฎความเหนื่อยล้ารวม:
+        // - รอบปกติ (!allowRelaxedTotalStreak): จำกัดไม่เกิน preferredMaxConsecutive (5 เวรติด เช่น DDDNN, DNNN) เพื่อไม่จัด 6 เวรติดหากไม่ขาดคน
+        // - รอบสำรองเมื่อคนขาดจริงๆ (allowRelaxedTotalStreak): อนุญาตสูงสุดถึง maxConsecutive (6 เวรติด เช่น DDDNNN)
+        let fwdWork = 0;
+        if (next1LockCode === 'D' || next1LockCode === 'N') {
+          fwdWork = 1;
+          if (next2LockCode === 'D' || next2LockCode === 'N') {
+            fwdWork = 2;
+            if (next3LockCode === 'D' || next3LockCode === 'N') fwdWork = 3;
           }
-          if (counters[st.staff_id].streak + 1 + fwdWork > maxConsecutive) {
-            return false;
-          }
+        }
+        const streakCap = allowRelaxedTotalStreak ? maxConsecutive : preferredMaxConsecutive;
+        if (counters[st.staff_id].streak + 1 + fwdWork > streakCap) {
+          return false;
         }
         return true;
       });
