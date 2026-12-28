@@ -4502,12 +4502,14 @@ async function runVerification() {
       const updRec = staffAfter.find(s => s.staff_id === existingStaffSample.staff_id);
       assert.strictEqual(updRec.nickname, 'อัปเดตแล้ว', 'ต้องอัปเดตชื่อเล่นของบุคลากรเดิมสำเร็จ');
 
-      // 34E. Feature-Presence ตรวจปุ่มและ Modal ในหน้า index.html
+      // 34E. Feature-Presence ตรวจปุ่มรวม นำเข้า/ส่งออก และ Modal ในหน้า index.html
       const idxHtml = await (await fetch(`${baseUrl}/`)).text();
-      assert.ok(idxHtml.includes('id="btn-staff-template"'), 'หน้าเว็บต้องมีปุ่มดาวน์โหลด Template บุคลากร');
-      assert.ok(idxHtml.includes('id="btn-staff-export"'), 'หน้าเว็บต้องมีปุ่ม Export บุคลากร');
-      assert.ok(idxHtml.includes('id="btn-open-staff-import"'), 'หน้าเว็บต้องมีปุ่ม Import บุคลากร');
+      assert.ok(idxHtml.includes('id="btn-open-staff-import"'), 'หน้าเว็บต้องมีปุ่มรวม นำเข้า / ส่งออก Excel');
       assert.ok(idxHtml.includes('id="modal-staff-import"'), 'หน้าเว็บต้องมี Modal นำเข้า/ส่งออกบุคลากร');
+      assert.ok(idxHtml.includes('id="btn-modal-staff-tpl-xlsx"'), 'ใน Modal ต้องมีปุ่ม Template (.xlsx)');
+      assert.ok(idxHtml.includes('id="btn-modal-staff-tpl-csv"'), 'ใน Modal ต้องมีปุ่ม Template (.csv)');
+      assert.ok(idxHtml.includes('id="btn-modal-staff-exp-unit"'), 'ใน Modal ต้องมีปุ่ม Export แผนกนี้ (.xlsx)');
+      assert.ok(idxHtml.includes('id="btn-modal-staff-exp-all"'), 'ใน Modal ต้องมีปุ่ม Export ทั้งหมด (.xlsx)');
 
       console.log('✅ 34. ระบบนำเข้า / ส่งออกข้อมูลบุคลากร (Template .xlsx/.csv, Export ปลอดรหัสผ่าน, Preview/Commit Upsert & RBAC/In-Charge Guard) ผ่าน 100%');
     }

@@ -1611,8 +1611,6 @@
     document.getElementById('btn-open-add-staff')?.addEventListener('click', () => {
       openUnifiedStaffAccountModal({ defaultRole: 'RN' });
     });
-    document.getElementById('btn-staff-template')?.addEventListener('click', () => downloadStaffTemplate('xlsx'));
-    document.getElementById('btn-staff-export')?.addEventListener('click', () => downloadStaffExport({ scope: 'all', format: 'xlsx' }));
     document.getElementById('btn-open-staff-import')?.addEventListener('click', openStaffImportModal);
     document.getElementById('btn-close-staff-import')?.addEventListener('click', closeStaffImportModal);
     document.getElementById('btn-cancel-staff-import')?.addEventListener('click', closeStaffImportModal);
