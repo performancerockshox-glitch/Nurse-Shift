@@ -85,7 +85,175 @@ const DUTY_ROLE_LABELS = Object.freeze({
   IN_CHARGE_ZONE: 'หัวหน้าเวรรวม'
 });
 
-const ALL_CLINICAL_LADDERS = Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']);
+const CLINICAL_LADDER_CATALOG = Object.freeze([
+  Object.freeze({
+    code: 'HEAD',
+    staffType: 'RN',
+    shortLabel: 'Head Nurse',
+    label: 'Head Nurse — หัวหน้าหอผู้ป่วย/แผนก',
+    rank: 1,
+    isSenior: true,
+    aliases: Object.freeze(['HEAD', 'HN', 'HEAD NURSE', 'HEAD_NURSE', 'HEADNURSE', 'หัวหน้าหอผู้ป่วย/แผนก', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าแผนก', 'หัวหน้าตึก', 'หัวหน้าพยาบาล', 'หัวหน้างาน'])
+  }),
+  Object.freeze({
+    code: 'SR_RN',
+    staffType: 'RN',
+    shortLabel: 'Senior RN',
+    label: 'Senior RN — พยาบาลวิชาชีพอาวุโส',
+    rank: 2,
+    isSenior: true,
+    aliases: Object.freeze(['SR_RN', 'SENIOR RN', 'SENIOR_RN', 'SENIORRN', 'SR RN', 'N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2', 'พยาบาลวิชาชีพชำนาญการพิเศษ', 'พยาบาลชำนาญการพิเศษ', 'ชำนาญการพิเศษ', 'พยาบาลเชี่ยวชาญ', 'เชี่ยวชาญ', 'พยาบาลวิชาชีพอาวุโส', 'พยาบาลอาวุโส', 'พยาบาลวิชาชีพชำนาญการ', 'พยาบาลชำนาญการ', 'ชำนาญการ', 'พยาบาลวิชาชีพปฏิบัติการ', 'พยาบาลปฏิบัติการ'])
+  }),
+  Object.freeze({
+    code: 'NEW_RN',
+    staffType: 'RN',
+    shortLabel: 'New RN',
+    label: 'New RN — พยาบาลวิชาชีพใหม่',
+    rank: 3,
+    isSenior: false,
+    aliases: Object.freeze(['NEW_RN', 'NEW RN', 'NEWRN', 'N1', 'RN1', 'พยาบาลวิชาชีพใหม่', 'พยาบาลใหม่', 'พยาบาลจบใหม่', 'จบใหม่', 'NEW GRAD'])
+  }),
+  Object.freeze({
+    code: 'SR_PN',
+    staffType: 'PN',
+    shortLabel: 'Senior PN',
+    label: 'Senior PN — ผู้ช่วยพยาบาลอาวุโส',
+    rank: 4,
+    isSenior: false,
+    aliases: Object.freeze(['SR_PN', 'SENIOR PN', 'SENIOR_PN', 'SENIORPN', 'SR PN', 'PN2', 'PN1', 'ผู้ช่วยพยาบาลอาวุโส', 'ผู้ช่วยอาวุโส', 'ผู้ช่วยพยาบาลชำนาญงาน', 'ผู้ช่วยชำนาญงาน', 'ผู้ช่วยพยาบาลปฏิบัติการ', 'ผู้ช่วยปฏิบัติการ', 'ผู้ช่วยพยาบาล', 'ผู้ช่วย'])
+  }),
+  Object.freeze({
+    code: 'NEW_PN',
+    staffType: 'PN',
+    shortLabel: 'New PN',
+    label: 'New PN — ผู้ช่วยพยาบาลใหม่',
+    rank: 5,
+    isSenior: false,
+    aliases: Object.freeze(['NEW_PN', 'NEW PN', 'NEWPN', 'PN0', 'ผู้ช่วยพยาบาลใหม่', 'ผู้ช่วยใหม่', 'ผู้ช่วยจบใหม่'])
+  })
+]);
+
+const ALL_CLINICAL_LADDERS = Object.freeze(CLINICAL_LADDER_CATALOG.map(x => x.code));
+const SENIOR_CLINICAL_LADDERS = Object.freeze(CLINICAL_LADDER_CATALOG.filter(x => x.isSenior).map(x => x.code));
+const CLINICAL_LADDER_BY_CODE = Object.freeze(
+  Object.fromEntries(CLINICAL_LADDER_CATALOG.map(x => [x.code, x]))
+);
+const CLINICAL_LADDER_ALIAS_MAP = new Map();
+for (const opt of CLINICAL_LADDER_CATALOG) {
+  CLINICAL_LADDER_ALIAS_MAP.set(opt.code.toLowerCase(), opt.code);
+  CLINICAL_LADDER_ALIAS_MAP.set(opt.shortLabel.toLowerCase(), opt.code);
+  CLINICAL_LADDER_ALIAS_MAP.set(opt.label.toLowerCase().replace(/\s+/g, ' '), opt.code);
+  for (const al of opt.aliases) {
+    CLINICAL_LADDER_ALIAS_MAP.set(al.toLowerCase().replace(/\s+/g, ' '), opt.code);
+  }
+}
+
+function getDefaultLadderForStaffType(staffType = 'RN') {
+  return String(staffType || 'RN').toUpperCase() === 'PN' ? 'SR_PN' : 'SR_RN';
+}
+
+function normalizeThaiPrefix(rawPrefix) {
+  const s = String(rawPrefix ?? '').trim();
+  if (!s) return '';
+  if (s === 'นางสาว' || s === 'นางสาว.' || s === 'น.ส') return 'น.ส.';
+  return s;
+}
+
+function getClinicalLadderLabel(code) {
+  const key = String(code || '').trim().toUpperCase();
+  const matched = CLINICAL_LADDER_BY_CODE[key];
+  if (matched) return matched.shortLabel;
+  const resolved = CLINICAL_LADDER_ALIAS_MAP.get(key.toLowerCase());
+  return resolved ? CLINICAL_LADDER_BY_CODE[resolved].shortLabel : (key || '-');
+}
+
+function normalizeClinicalLadderCode(rawVal, staffType = 'RN', fallbackCode = '') {
+  const role = String(staffType || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+  const defCode = fallbackCode && CLINICAL_LADDER_BY_CODE[String(fallbackCode).toUpperCase()]
+    ? String(fallbackCode).toUpperCase()
+    : getDefaultLadderForStaffType(role);
+  const rawStr = String(rawVal ?? '').trim();
+  if (!rawStr) {
+    return { code: defCode, isValid: true, normalizedFromAlias: false, rawInput: '' };
+  }
+  const collapsed = rawStr.replace(/\s+/g, ' ').trim();
+  const lower = collapsed.toLowerCase();
+  const upper = collapsed.toUpperCase();
+
+  let resolvedCode = '';
+  if (CLINICAL_LADDER_BY_CODE[upper]) {
+    resolvedCode = upper;
+  }
+  // ตัดส่วนคำอธิบายด้านหลัง เช่น "Head Nurse — หัวหน้าหอผู้ป่วย/แผนก", "Senior RN - ...", "HEAD — ...", "N2 — ..."
+  if (!resolvedCode) {
+    const prefixPart = collapsed.split(/\s*[\u2014\u2013\-:|/(]\s*/)[0].trim().toLowerCase();
+    if (prefixPart && CLINICAL_LADDER_ALIAS_MAP.has(prefixPart)) {
+      resolvedCode = CLINICAL_LADDER_ALIAS_MAP.get(prefixPart);
+    }
+  }
+  if (!resolvedCode && CLINICAL_LADDER_ALIAS_MAP.has(lower)) {
+    resolvedCode = CLINICAL_LADDER_ALIAS_MAP.get(lower);
+  }
+  if (!resolvedCode) {
+    if (lower.includes('head') || lower.includes('หัวหน้า')) {
+      resolvedCode = 'HEAD';
+    } else if (lower.includes('ผู้ช่วย') && (lower.includes('ใหม่') || lower.includes('จบใหม่'))) {
+      resolvedCode = 'NEW_PN';
+    } else if (lower.includes('new') && lower.includes('pn')) {
+      resolvedCode = 'NEW_PN';
+    } else if (lower.includes('senior') && lower.includes('pn')) {
+      resolvedCode = 'SR_PN';
+    } else if (lower.includes('ผู้ช่วย')) {
+      resolvedCode = 'SR_PN';
+    } else if (lower.includes('new') && lower.includes('rn')) {
+      resolvedCode = 'NEW_RN';
+    } else if (lower.includes('senior') && lower.includes('rn')) {
+      resolvedCode = 'SR_RN';
+    } else if (lower.includes('ใหม่') || lower.includes('จบใหม่')) {
+      resolvedCode = role === 'PN' ? 'NEW_PN' : 'NEW_RN';
+    } else if (lower.includes('อาวุโส') || lower.includes('ชำนาญการ') || lower.includes('ปฏิบัติการ') || lower.includes('เชี่ยวชาญ')) {
+      resolvedCode = role === 'PN' ? 'SR_PN' : 'SR_RN';
+    } else if (/^N[2-5]$/i.test(upper) || /^RN[2-5]$/i.test(upper)) {
+      resolvedCode = 'SR_RN';
+    } else if (/^N1$/i.test(upper) || /^RN1$/i.test(upper)) {
+      resolvedCode = 'NEW_RN';
+    } else if (/^PN[1-3]$/i.test(upper)) {
+      resolvedCode = 'SR_PN';
+    } else if (/^PN0$/i.test(upper)) {
+      resolvedCode = 'NEW_PN';
+    }
+  }
+
+  if (!resolvedCode) {
+    return {
+      code: upper,
+      isValid: false,
+      normalizedFromAlias: false,
+      rawInput: rawStr,
+      error: `ระดับ clinical_ladder ไม่ถูกต้อง ("${rawStr}") — รองรับเฉพาะ 5 ระดับมาตรฐาน: Head Nurse (HEAD), Senior RN (SR_RN), New RN (NEW_RN), Senior PN (SR_PN), New PN (NEW_PN)`
+    };
+  }
+
+  const meta = CLINICAL_LADDER_BY_CODE[resolvedCode];
+  if (meta.staffType !== role) {
+    return {
+      code: resolvedCode,
+      isValid: false,
+      normalizedFromAlias: resolvedCode !== upper,
+      rawInput: rawStr,
+      error: role === 'PN'
+        ? `ผู้ช่วยพยาบาล (PN) ไม่สามารถใช้ระดับ "${meta.shortLabel}" ได้ (ต้องเป็น Senior PN หรือ New PN)`
+        : `พยาบาลวิชาชีพ (RN) ไม่สามารถใช้ระดับ "${meta.shortLabel}" ได้ (ต้องเป็น Head Nurse, Senior RN หรือ New RN)`
+    };
+  }
+
+  return {
+    code: resolvedCode,
+    isValid: true,
+    normalizedFromAlias: resolvedCode !== upper,
+    rawInput: rawStr
+  };
+}
 
 const SETTING_KEYS = Object.freeze({
   AUTO_APPROVE_POLICY: 'auto_approve_policy_json',
@@ -147,10 +315,9 @@ const SYSTEM_DEFAULTS = Object.freeze({
     allow_ot_above_ward_cap: false
   }),
   DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
-    // ตัวเลือก A (Whitelist): ระดับที่อยู่ในรายการนี้นับเป็นอัตรากำลังลงกะ นอกเหนือจากนี้ไม่นับ (Supernumerary)
-    counted_ladders: Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']),
-    // พฤติกรรม Auto-Fill สำหรับผู้ที่ไม่นับเป็นอัตรากำลัง: 'SEPARATE_NO_QUOTA' | 'SKIP'
-    auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+    // ตัวเลือก A (Whitelist): ระดับที่อยู่ในรายการนี้นับเป็นอัตรากำลังลงกะและเข้า Auto-Fill • ระดับที่ไม่ได้ติ๊กไม่นับและข้าม Auto-Fill เสมอ
+    counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']),
+    auto_fill_non_headcount: 'SKIP'
   })
 });
 
@@ -288,14 +455,21 @@ function sanitizeShiftHeadcountPolicy(raw = {}) {
   const def = SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY;
   const src = raw && typeof raw === 'object' ? raw : {};
   const rawList = Array.isArray(src.counted_ladders) ? src.counted_ladders : def.counted_ladders;
-  const cleanLadders = Array.from(
-    new Set(rawList.map(x => String(x || '').trim().toUpperCase()).filter(Boolean))
-  );
-  const modeRaw = String(src.auto_fill_non_headcount || def.auto_fill_non_headcount).trim().toUpperCase();
-  const autoFillMode = modeRaw === 'SKIP' ? 'SKIP' : 'SEPARATE_NO_QUOTA';
+  const mapped = [];
+  for (const x of rawList) {
+    const token = String(x || '').trim().toUpperCase();
+    if (!token) continue;
+    if (CLINICAL_LADDER_BY_CODE[token]) {
+      mapped.push(token);
+    } else if (CLINICAL_LADDER_ALIAS_MAP.has(token.toLowerCase())) {
+      mapped.push(CLINICAL_LADDER_ALIAS_MAP.get(token.toLowerCase()));
+    }
+  }
+  const cleanLadders = Array.from(new Set(mapped));
   return {
     counted_ladders: cleanLadders,
-    auto_fill_non_headcount: autoFillMode
+    // บังคับมาตรฐานเดียว: ระดับที่ไม่ได้ติ๊กจะไม่นับเป็นอัตรากำลังและข้ามออกจากระบบ Auto-Fill เสมอ
+    auto_fill_non_headcount: 'SKIP'
   };
 }
 
@@ -335,9 +509,13 @@ function isStaffCountedInShiftQuota(staff, headcountPolicy = null) {
   if (override === true) return true;
   if (override === false) return false;
   const pol = headcountPolicy ? sanitizeShiftHeadcountPolicy(headcountPolicy) : SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY;
-  const ladder = String(staff.clinical_ladder || '').trim().toUpperCase();
-  if (!ladder) return false;
-  return pol.counted_ladders.includes(ladder);
+  const rawLadder = String(staff.clinical_ladder || '').trim();
+  if (!rawLadder) return false;
+  const upper = rawLadder.toUpperCase();
+  const canonical = CLINICAL_LADDER_BY_CODE[upper]
+    ? upper
+    : (CLINICAL_LADDER_ALIAS_MAP.get(rawLadder.toLowerCase()) || upper);
+  return pol.counted_ladders.includes(canonical);
 }
 
 /**
@@ -450,6 +628,16 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
       tiers: SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
     },
     allClinicalLadders: [...ALL_CLINICAL_LADDERS],
+    seniorClinicalLadders: [...SENIOR_CLINICAL_LADDERS],
+    clinicalLadderCatalog: CLINICAL_LADDER_CATALOG.map(x => ({
+      code: x.code,
+      staffType: x.staffType,
+      shortLabel: x.shortLabel,
+      label: x.label,
+      rank: x.rank,
+      isSenior: x.isSenior,
+      aliases: [...x.aliases]
+    })),
     defaultShiftHeadcountPolicy: {
       ...SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY,
       counted_ladders: [...SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY.counted_ladders]
@@ -506,7 +694,14 @@ module.exports = {
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
   LOCKED_SHIFT_CODES,
+  CLINICAL_LADDER_CATALOG,
+  CLINICAL_LADDER_BY_CODE,
   ALL_CLINICAL_LADDERS,
+  SENIOR_CLINICAL_LADDERS,
+  getDefaultLadderForStaffType,
+  normalizeThaiPrefix,
+  getClinicalLadderLabel,
+  normalizeClinicalLadderCode,
   ROLE_GROUPS,
   DUTY_ROLE_LABELS,
   SETTING_KEYS,

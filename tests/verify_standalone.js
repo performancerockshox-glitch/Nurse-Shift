@@ -4125,7 +4125,8 @@ async function runVerification() {
             state.ddlExecutedCount++;
             return { rows: [], rowCount: 0 };
           }
-          if (/^ALTER\s+TABLE\s+/i.test(trimmed)) {
+      // 33/34 compatibility: Mock PG also executes idempotent UPDATE clinical_ladder migration as a no-op
+          if (/^ALTER\s+TABLE\s+/i.test(trimmed) || /^UPDATE\s+m_nursing_staff\s+SET\s+(clinical_ladder|prefix)/i.test(trimmed) || /^UPDATE\s+sys_users_auth\s+SET\s+display_name/i.test(trimmed)) {
             return { rows: [], rowCount: 0 };
           }
           if (/^SELECT\s+1\s+AS\s+ok$/i.test(trimmed)) {
@@ -4511,13 +4512,13 @@ async function runVerification() {
       assert.strictEqual(newRec.clinical_ladder, 'HEAD', 'ต้องแปลง "HEAD — หัวหน้าหอผู้ป่วย/แผนก" เป็นรหัส HEAD');
       assert.strictEqual(newRec.system_role, 'HEAD_NURSE', 'เมื่อ clinical_ladder เป็น HEAD และเว้นว่าง rbac_role ต้องตั้งสิทธิ์ HEAD_NURSE อัตโนมัติ');
       const newPnRec = staffAfter.find(s => s.employee_code === 'EMP-IMP-902');
-      assert.ok(newPnRec && newPnRec.clinical_ladder === 'PN2', 'ต้องแปลง alias ภาษาไทย "ผู้ช่วยพยาบาลอาวุโส" เป็นรหัส PN2');
+      assert.ok(newPnRec && newPnRec.clinical_ladder === 'SR_PN', 'ต้องแปลง alias ภาษาไทย "ผู้ช่วยพยาบาลอาวุโส" เป็นรหัสมาตรฐาน SR_PN');
       const updRec = staffAfter.find(s => s.staff_id === existingStaffSample.staff_id);
       assert.strictEqual(updRec.nickname, 'อัปเดตแล้ว', 'ต้องอัปเดตชื่อเล่นของบุคลากรเดิมสำเร็จ');
       assert.strictEqual(
         updRec.clinical_ladder,
-        existingStaffSample.staff_type === 'PN' ? 'PN1' : 'N4',
-        'ต้องแปลง alias ภาษาไทยตอนอัปเดตเป็นรหัสมาตรฐาน (N4/PN1) ได้ถูกต้อง'
+        existingStaffSample.staff_type === 'PN' ? 'SR_PN' : 'SR_RN',
+        'ต้องแปลง alias ภาษาไทยตอนอัปเดตเป็นรหัสมาตรฐาน 5 ระดับ SSOT (SR_RN/SR_PN) ได้ถูกต้อง'
       );
 
       // 34E. Feature-Presence ตรวจปุ่มรวม นำเข้า/ส่งออก และ Modal ในหน้า index.html
@@ -4532,9 +4533,11 @@ async function runVerification() {
       console.log('✅ 34. ระบบนำเข้า / ส่งออกข้อมูลบุคลากร (Template .xlsx/.csv, Export ปลอดรหัสผ่าน, Preview/Commit Upsert & RBAC/In-Charge Guard) ผ่าน 100%');
     }
 
-    // 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (Shift Headcount Eligibility / Supernumerary Whitelist & Per-Staff Override)
+    // 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (Whitelist Policy, Per-Staff Override, 5-Level SSOT Clinical Ladder, OT Pool Recovery & SKIP Mode)
     {
       const {
+        ALL_CLINICAL_LADDERS,
+        normalizeThaiPrefix,
         isStaffCountedInShiftQuota,
         countsTowardDailyQuota,
         saveShiftHeadcountPolicy
@@ -4548,57 +4551,71 @@ async function runVerification() {
       const testMonth = require('../src/services/rosterValidator').getCurrentThaiMonth();
       const testDay = `${testMonth}-15`;
 
-      // 35A. ตรวจรองรับระดับใหม่ PN0 (ผู้ช่วยพยาบาลใหม่ / New PN) และ alias ภาษาไทย
-      assert.strictEqual(normalizeClinicalLadder('PN0', 'PN').code, 'PN0');
-      assert.strictEqual(normalizeClinicalLadder('PN0 — ผู้ช่วยพยาบาลใหม่ (New PN)', 'PN').code, 'PN0');
-      assert.strictEqual(normalizeClinicalLadder('ผู้ช่วยพยาบาลใหม่', 'PN').code, 'PN0');
-      assert.strictEqual(normalizeClinicalLadder('New PN', 'PN').code, 'PN0');
+      // 35A. ตรวจ 5 ระดับมาตรฐาน SSOT (HEAD, SR_RN, NEW_RN, SR_PN, NEW_PN), คำนำหน้า นางสาว -> น.ส. และการแปลงรหัสเก่า/Alias ภาษาไทย
+      assert.strictEqual(normalizeThaiPrefix('นางสาว'), 'น.ส.', 'คำนำหน้า "นางสาว" ต้องแปลงเป็น "น.ส." ตามมาตรฐาน SSOT');
+      assert.strictEqual(normalizeThaiPrefix('น.ส'), 'น.ส.');
+      assert.strictEqual(normalizeThaiPrefix('นาย'), 'นาย');
+      assert.deepStrictEqual(ALL_CLINICAL_LADDERS, ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'], 'ระบบต้องเหลือ Clinical Ladder มาตรฐาน SSOT 5 ระดับเท่านั้น');
+      assert.strictEqual(normalizeClinicalLadder('Head Nurse', 'RN').code, 'HEAD');
+      assert.strictEqual(normalizeClinicalLadder('Senior RN', 'RN').code, 'SR_RN');
+      assert.strictEqual(normalizeClinicalLadder('N4', 'RN').code, 'SR_RN');
+      assert.strictEqual(normalizeClinicalLadder('N3', 'RN').code, 'SR_RN');
+      assert.strictEqual(normalizeClinicalLadder('N2', 'RN').code, 'SR_RN');
+      assert.strictEqual(normalizeClinicalLadder('New RN', 'RN').code, 'NEW_RN');
+      assert.strictEqual(normalizeClinicalLadder('N1', 'RN').code, 'NEW_RN');
+      assert.strictEqual(normalizeClinicalLadder('Senior PN', 'PN').code, 'SR_PN');
+      assert.strictEqual(normalizeClinicalLadder('PN2', 'PN').code, 'SR_PN');
+      assert.strictEqual(normalizeClinicalLadder('PN1', 'PN').code, 'SR_PN');
+      assert.strictEqual(normalizeClinicalLadder('New PN', 'PN').code, 'NEW_PN');
+      assert.strictEqual(normalizeClinicalLadder('PN0', 'PN').code, 'NEW_PN');
+      assert.strictEqual(normalizeClinicalLadder('NEW_PN — ผู้ช่วยพยาบาลใหม่', 'PN').code, 'NEW_PN');
+      assert.strictEqual(normalizeClinicalLadder('ผู้ช่วยพยาบาลใหม่', 'PN').code, 'NEW_PN');
 
-      // 35B. ตรวจ Whitelist Policy (ตัวเลือก A): เฉพาะ HEAD, N3, N1, PN2, PN0 นับอัตรากำลัง -> N2, N4, PN1 ไม่นับอัตโนมัติ
+      // 35B. ตรวจ Whitelist Policy (ตัวเลือก A): เฉพาะ HEAD, SR_RN, NEW_RN, SR_PN, NEW_PN — หากเอาบางระดับออกต้องไม่นับทันที
       const customPol = {
-        counted_ladders: ['HEAD', 'N3', 'N1', 'PN2', 'PN0'],
+        counted_ladders: ['HEAD', 'SR_RN', 'SR_PN'],
         auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
       };
       assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'HEAD', count_in_shift_quota: null }, customPol), true);
-      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N3', count_in_shift_quota: null }, customPol), true);
-      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N2', count_in_shift_quota: null }, customPol), false);
-      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'PN1', count_in_shift_quota: null }, customPol), false);
-      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'PN0', count_in_shift_quota: null }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'SR_RN', count_in_shift_quota: null }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'NEW_RN', count_in_shift_quota: null }, customPol), false);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'SR_PN', count_in_shift_quota: null }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'NEW_PN', count_in_shift_quota: null }, customPol), false);
       // Per-Staff Override ชนะ Policy
-      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N2', count_in_shift_quota: true }, customPol), true);
-      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N3', count_in_shift_quota: false }, customPol), false);
-      assert.strictEqual(countsTowardDailyQuota({ is_overtime: false }, { clinical_ladder: 'N2', count_in_shift_quota: null }, customPol), false);
-      assert.strictEqual(countsTowardDailyQuota({ is_overtime: false }, { clinical_ladder: 'N2', count_in_shift_quota: true }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'NEW_RN', count_in_shift_quota: true }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'SR_RN', count_in_shift_quota: false }, customPol), false);
+      assert.strictEqual(countsTowardDailyQuota({ is_overtime: false }, { clinical_ladder: 'NEW_PN', count_in_shift_quota: null }, customPol), false);
+      assert.strictEqual(countsTowardDailyQuota({ is_overtime: false }, { clinical_ladder: 'NEW_PN', count_in_shift_quota: true }, customPol), true);
 
-      // 35C. สร้าง PN0 ที่บังคับไม่นับอัตรากำลัง (count_in_shift_quota = false) และตรวจ API /api/settings + /api/roster
+      // 35C. สร้าง NEW_PN ที่บังคับไม่นับอัตรากำลัง (count_in_shift_quota = false) และตรวจ API /api/settings + /api/roster
       const savePolRes = await requestJson(baseUrl, '/api/settings', {
         method: 'PUT',
         body: JSON.stringify({
           shift_headcount_policy: {
-            counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
+            counted_ladders: ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'],
             auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
           }
         })
       });
       assert.strictEqual(savePolRes.status, 200);
-      assert.ok(savePolRes.json.policy.shiftHeadcountPolicy.counted_ladders.includes('PN0'));
+      assert.deepStrictEqual(savePolRes.json.policy.shiftHeadcountPolicy.counted_ladders, ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']);
 
       const pnNewRes = await requestJson(baseUrl, '/api/staff', {
         method: 'POST',
         body: JSON.stringify({
-          employee_code: 'EMP-PN0-SUP',
+          employee_code: 'EMP-NEWPN-SUP',
           prefix: 'ผช.',
           first_name: 'ทดลอง',
           last_name: 'ไม่นับกำลัง',
           staff_type: 'PN',
-          clinical_ladder: 'PN0',
+          clinical_ladder: 'NEW_PN',
           primary_unit_id: unit.unit_id,
           count_in_shift_quota: false,
           status: 'ACTIVE'
         })
       });
       assert.strictEqual(pnNewRes.status, 200);
-      assert.strictEqual(pnNewRes.json.data.clinical_ladder, 'PN0');
+      assert.strictEqual(pnNewRes.json.data.clinical_ladder, 'NEW_PN');
       assert.strictEqual(pnNewRes.json.data.count_in_shift_quota, false);
       const pnSupId = pnNewRes.json.data.staff_id;
 
@@ -4639,42 +4656,39 @@ async function runVerification() {
       assert.ok(afterPreview.tier_overview.ward_capacity.rn_ot_pool_slots >= prevRnPool, 'เมื่อกัน RN ออกเป็นไม่นับกำลัง Pool OT ของ RN ที่เหลือต้องไม่ลดลง (และเพิ่มขึ้นตามเวรขั้นต่ำที่คืนกลับ)');
       assert.strictEqual(afterPreview.tier_overview.ward_capacity.non_headcount_rn_count, 1);
 
-      // ตรวจว่าในโหมด SEPARATE_NO_QUOTA บุคลากรไม่นับกำลังจะไม่รับโบนัส Tier OT และไม่ถูกปักป้าย ot_in_quota=true
-      const nonHcPnProposal = afterPreview.all_staff.find(r => r.staff_id === pnSupId);
-      assert.ok(nonHcPnProposal, 'ต้องพบรายการ non-headcount ในผล Preview');
-      assert.strictEqual(nonHcPnProposal.request_tier.tier_bonus_shifts, 0, 'บุคลากรไม่นับกำลังต้องไม่ได้รับโบนัส Tier OT');
-      assert.strictEqual(nonHcPnProposal.proposed_ot_shifts, 0, 'โหมด SEPARATE_NO_QUOTA ต้องเติมแค่ครบเกณฑ์ขั้นต่ำ ไม่แจก OT อัตโนมัติให้ผู้ไม่นับกำลัง');
-      for (const sh of (nonHcPnProposal.proposed_shifts || [])) {
-        assert.strictEqual(Boolean(sh.ot_in_quota), false, 'กะของบุคลากรไม่นับกำลังต้องไม่ปักป้าย ot_in_quota=true');
-        assert.ok(!String(sh.reason_th || '').includes('ยังขาดคน'), 'เหตุผลเติมกะของบุคลากรไม่นับกำลังต้องไม่ระบุว่าช่วยแก้กะขาดคน');
-      }
-
-      // ตรวจโหมด SKIP ใน Auto-Fill
+      // ตรวจว่าบุคลากรไม่นับกำลังถูกข้ามออกจาก Auto-Fill และ OT Pool เสมอ แม้ส่งค่าเก่า SEPARATE_NO_QUOTA เข้ามา
       saveShiftHeadcountPolicy(storage, {
-        counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
-        auto_fill_non_headcount: 'SKIP'
+        counted_ladders: ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'],
+        auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
       });
       const skipPreview = previewDeficitAndFairnessFill({ storage, unit, monthStr: testMonth, targetMode: 'FAIR_REQUEST_TIERS' });
       const skippedRow = skipPreview.all_staff.find(r => r.staff_id === pnSupId);
-      assert.strictEqual(skippedRow.skipped_by_headcount_policy, true, 'โหมด SKIP ต้องข้ามบุคลากรที่ไม่นับอัตรากำลังออกจาก Auto-Fill');
-      assert.strictEqual(skippedRow.proposed_shifts.length, 0);
-      assert.ok(!skipPreview.deficit_staff.some(r => r.staff_id === pnSupId), 'โหมด SKIP ต้องไม่นับผู้ถูกข้ามรวมใน deficit_staff');
+      assert.ok(skippedRow, 'ต้องพบรายการ non-headcount ใน all_staff');
+      assert.strictEqual(skippedRow.request_tier.tier_bonus_shifts, 0, 'บุคลากรไม่นับกำลังต้องไม่ได้รับโบนัส Tier OT');
+      assert.strictEqual(skippedRow.proposed_ot_shifts, 0, 'บุคลากรไม่นับกำลังต้องไม่ได้รับ OT อัตโนมัติ');
+      assert.strictEqual(skippedRow.skipped_by_headcount_policy, true, 'บุคลากรที่ไม่นับอัตรากำลังต้องถูกข้ามออกจาก Auto-Fill เสมอ');
+      assert.strictEqual(skippedRow.proposed_shifts.length, 0, 'บุคลากรที่ไม่นับอัตรากำลังต้องไม่ถูกเสนอเติมกะ');
+      assert.ok(!skipPreview.deficit_staff.some(r => r.staff_id === pnSupId), 'ผู้ถูกข้ามต้องไม่อยู่ใน deficit_staff');
+      assert.strictEqual(skipPreview.options.shift_headcount_policy.auto_fill_non_headcount, 'SKIP', 'SSOT ต้องบังคับ auto_fill_non_headcount = SKIP เสมอ');
 
       // คืนค่าเดิมให้สะอาด
       storage.upsertStaff({ ...sampleRn, count_in_shift_quota: null });
       saveShiftHeadcountPolicy(storage, {
-        counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
-        auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+        counted_ladders: ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'],
+        auto_fill_non_headcount: 'SKIP'
       });
 
-      // 35E. ตรวจคอลัมน์ Excel Template และ Feature-Presence หน้าเว็บ
+      // 35E. ตรวจคอลัมน์ Excel Template และ Feature-Presence หน้าเว็บ (ต้องเหลือ 5 ระดับมาตรฐานเท่านั้น และลบ dropdown เก่าแล้ว)
       assert.ok(STAFF_COLUMNS.some(c => c.key === 'count_in_shift_quota'), 'Template Excel ต้องมีคอลัมน์ count_in_shift_quota');
       const idxHtml35 = await (await fetch(`${baseUrl}/`)).text();
       assert.ok(idxHtml35.includes('id="card-shift-headcount-policy"'), 'หน้าตั้งค่าต้องมีกล่องนโยบายการนับอัตรากำลัง');
+      assert.ok(idxHtml35.includes('id="headcount-policy-warn"'), 'หน้าตั้งค่าต้องมีแถบแจ้งเตือนเมื่อไม่ได้ติ๊กฝั่ง RN หรือ PN');
+      assert.ok(!idxHtml35.includes('id="set-non-hc-autofill"'), 'ต้องยุบ Dropdown พฤติกรรม Auto-Fill ซ้ำซ้อนออกแล้ว');
       assert.ok(idxHtml35.includes('id="st-count-in-quota"'), 'ฟอร์มเพิ่ม/แก้ไขบุคลากรต้องมีช่องเลือกการนับอัตรากำลัง');
-      assert.ok(idxHtml35.includes('value="PN0"'), 'Dropdown ระดับต้องมีตัวเลือก PN0');
+      assert.ok(idxHtml35.includes('value="SR_RN"') && idxHtml35.includes('value="NEW_RN"') && idxHtml35.includes('value="SR_PN"') && idxHtml35.includes('value="NEW_PN"'), 'Dropdown ระดับต้องใช้ 5 รหัสมาตรฐาน SSOT');
+      assert.ok(!idxHtml35.includes('data-hc-ladder="N4"') && !idxHtml35.includes('data-hc-ladder="PN0"'), 'หน้าตั้งค่าต้องไม่เหลือระดับเดิมที่ยุบรวมแล้ว (N4/N3/N2/N1/PN2/PN1/PN0)');
 
-      console.log('✅ 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (Whitelist Policy, Per-Staff Override, PN0, OT Pool Recovery & SKIP Mode) ผ่าน 100%');
+      console.log('✅ 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (5-Level SSOT Clinical Ladder, Whitelist Policy, Per-Staff Override, OT Pool Recovery & SKIP Mode) ผ่าน 100%');
     }
 
     console.log('\n=========================================================================');

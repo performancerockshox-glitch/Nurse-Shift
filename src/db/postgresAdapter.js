@@ -371,7 +371,7 @@ const TABLE_SPECS = [
           last_name: String(s.last_name || ''),
           nickname: String(s.nickname || ''),
           staff_type: String(s.staff_type || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN',
-          clinical_ladder: String(s.clinical_ladder || 'N1'),
+          clinical_ladder: String(s.clinical_ladder || (String(s.staff_type || 'RN').toUpperCase() === 'PN' ? 'SR_PN' : 'SR_RN')),
           license_no: String(s.license_no || ''),
           license_expiry_date: toDateStr(s.license_expiry_date, null),
           primary_unit_id: String(s.primary_unit_id || ''),
@@ -398,7 +398,7 @@ const TABLE_SPECS = [
         last_name: String(r.last_name || ''),
         nickname: String(r.nickname || ''),
         staff_type: String(r.staff_type || 'RN').toUpperCase(),
-        clinical_ladder: String(r.clinical_ladder || 'N1'),
+        clinical_ladder: String(r.clinical_ladder || (String(r.staff_type || 'RN').toUpperCase() === 'PN' ? 'SR_PN' : 'SR_RN')),
         license_no: String(r.license_no || ''),
         license_expiry_date: toDateStr(r.license_expiry_date, null),
         primary_unit_id: String(r.primary_unit_id || ''),
@@ -1174,6 +1174,12 @@ class PostgresAdapter {
     try {
       await client.query(schemaSql);
       await client.query('ALTER TABLE m_nursing_staff ADD COLUMN IF NOT EXISTS count_in_shift_quota BOOLEAN DEFAULT NULL');
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2', 'PN2', 'PN1', 'SR_PN', 'NEW_PN', 'PN0')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N1', 'RN1', '')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN2', 'PN1', 'HEAD', 'N4', 'N3', 'N2', 'N1', 'SR_RN', 'NEW_RN', '')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN0')");
+      await client.query("UPDATE m_nursing_staff SET prefix = 'น.ส.' WHERE TRIM(COALESCE(prefix, '')) IN ('นางสาว', 'นางสาว.', 'น.ส')");
+      await client.query("UPDATE sys_users_auth SET display_name = 'น.ส.' || SUBSTRING(display_name FROM 7) WHERE display_name LIKE 'นางสาว%'");
     } finally {
       client.release();
     }

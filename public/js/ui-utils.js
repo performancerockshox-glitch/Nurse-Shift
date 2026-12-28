@@ -68,10 +68,18 @@
       allow_ot_above_ward_cap: false
     }),
     DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
-      counted_ladders: Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']),
-      auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+      counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']),
+      auto_fill_non_headcount: 'SKIP'
     }),
-    ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']),
+    ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']),
+    SENIOR_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN']),
+    CLINICAL_LADDER_CATALOG: Object.freeze([
+      Object.freeze({ code: 'HEAD', staffType: 'RN', shortLabel: 'Head Nurse', label: 'Head Nurse — หัวหน้าหอผู้ป่วย/แผนก', rank: 1, isSenior: true }),
+      Object.freeze({ code: 'SR_RN', staffType: 'RN', shortLabel: 'Senior RN', label: 'Senior RN — พยาบาลวิชาชีพอาวุโส', rank: 2, isSenior: true }),
+      Object.freeze({ code: 'NEW_RN', staffType: 'RN', shortLabel: 'New RN', label: 'New RN — พยาบาลวิชาชีพใหม่', rank: 3, isSenior: false }),
+      Object.freeze({ code: 'SR_PN', staffType: 'PN', shortLabel: 'Senior PN', label: 'Senior PN — ผู้ช่วยพยาบาลอาวุโส', rank: 4, isSenior: false }),
+      Object.freeze({ code: 'NEW_PN', staffType: 'PN', shortLabel: 'New PN', label: 'New PN — ผู้ช่วยพยาบาลใหม่', rank: 5, isSenior: false })
+    ]),
     DEFAULT_SHIFT_BADGE_COLORS: Object.freeze({
       D: '#0284c7',
       N: '#4338ca',
@@ -104,6 +112,8 @@
       tiers: POLICY_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
     },
     allClinicalLadders: [...POLICY_DEFAULTS.ALL_CLINICAL_LADDERS],
+    seniorClinicalLadders: [...POLICY_DEFAULTS.SENIOR_CLINICAL_LADDERS],
+    clinicalLadderCatalog: POLICY_DEFAULTS.CLINICAL_LADDER_CATALOG.map(x => ({ ...x })),
     defaultShiftHeadcountPolicy: {
       ...POLICY_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY,
       counted_ladders: [...POLICY_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY.counted_ladders]
@@ -147,6 +157,12 @@
             : runtimePolicy.defaultFairTierPolicy.tiers
         }
         : runtimePolicy.defaultFairTierPolicy,
+      clinicalLadderCatalog: Array.isArray(pol.clinicalLadderCatalog) && pol.clinicalLadderCatalog.length > 0
+        ? pol.clinicalLadderCatalog.map(x => ({ ...x }))
+        : runtimePolicy.clinicalLadderCatalog,
+      seniorClinicalLadders: Array.isArray(pol.seniorClinicalLadders) && pol.seniorClinicalLadders.length > 0
+        ? [...pol.seniorClinicalLadders]
+        : runtimePolicy.seniorClinicalLadders,
       shiftHeadcountPolicy: pol.shiftHeadcountPolicy && typeof pol.shiftHeadcountPolicy === 'object'
         ? {
           ...runtimePolicy.shiftHeadcountPolicy,
@@ -236,6 +252,25 @@
     return `<img src="/assets/star.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
   }
 
+  function crownImg(size = 13, className = 'head-nurse-crown-mark', title = 'Head Nurse — หัวหน้าหอผู้ป่วย/แผนก') {
+    const clsAttr = className ? ` class="${className}"` : '';
+    const titleAttr = title ? ` title="${title}"` : '';
+    return `<img src="/assets/crown.png" alt="Head Nurse" width="${size}" height="${size}"${clsAttr}${titleAttr}>`;
+  }
+
+  function seniorRnRankImg(size = 13, className = 'head-nurse-crown-mark', title = 'Senior RN — พยาบาลวิชาชีพอาวุโส') {
+    const clsAttr = className ? ` class="${className}"` : '';
+    const titleAttr = title ? ` title="${title}"` : '';
+    return `<img src="/assets/senior-rn-star.png" alt="Senior RN" width="${size}" height="${size}"${clsAttr}${titleAttr}>`;
+  }
+
+  function renderClinicalLadderIconHtml(code, size = 13, className = 'head-nurse-crown-mark') {
+    const upper = String(code || '').trim().toUpperCase();
+    if (upper === 'HEAD') return crownImg(size, className, 'Head Nurse — หัวหน้าหอผู้ป่วย/แผนก');
+    if (upper === 'SR_RN') return seniorRnRankImg(size, className, 'Senior RN — พยาบาลวิชาชีพอาวุโส');
+    return '';
+  }
+
   function thunderImg(size = 14, style = 'vertical-align:-0.18em; margin-right:3px;') {
     const styleAttr = style ? ` style="${style}"` : '';
     return `<img src="/assets/thunder.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
@@ -318,6 +353,8 @@
     money3dSvg,
     shiftIconSvg,
     starImg,
+    crownImg,
+    seniorRnRankImg,
     thunderImg,
     thunderSvg,
     otBadgeHtml,
@@ -605,6 +642,37 @@
     };
   }
 
+  function getClinicalLadderCatalog() {
+    return (Array.isArray(runtimePolicy.clinicalLadderCatalog) && runtimePolicy.clinicalLadderCatalog.length > 0)
+      ? runtimePolicy.clinicalLadderCatalog
+      : POLICY_DEFAULTS.CLINICAL_LADDER_CATALOG;
+  }
+
+  function getClinicalLadderShortLabel(code) {
+    const raw = String(code || '').trim().toUpperCase();
+    if (!raw) return '-';
+    const cat = getClinicalLadderCatalog();
+    const hit = cat.find(x => String(x.code || '').toUpperCase() === raw);
+    if (hit) return hit.shortLabel || hit.code;
+    if (['N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2'].includes(raw)) return 'Senior RN';
+    if (raw === 'N1' || raw === 'RN1') return 'New RN';
+    if (['PN2', 'PN1'].includes(raw)) return 'Senior PN';
+    if (raw === 'PN0') return 'New PN';
+    return raw;
+  }
+
+  function isHeadNurseLadder(code) {
+    return String(code || '').trim().toUpperCase() === 'HEAD';
+  }
+
+  function getClinicalLadderFullLabel(code) {
+    const raw = String(code || '').trim().toUpperCase();
+    if (!raw) return '-';
+    const cat = getClinicalLadderCatalog();
+    const hit = cat.find(x => String(x.code || '').toUpperCase() === raw);
+    return hit ? (hit.label || hit.shortLabel || hit.code) : getClinicalLadderShortLabel(raw);
+  }
+
   global.SmartNurseUI = {
     THAI_UTC_OFFSET_MS,
     RBAC_ROLES,
@@ -625,6 +693,11 @@
     ICONS,
     syncRuntimePolicy,
     getRuntimePolicy,
+    getClinicalLadderCatalog,
+    getClinicalLadderShortLabel,
+    getClinicalLadderFullLabel,
+    isHeadNurseLadder,
+    renderClinicalLadderIconHtml,
     getDefaultFairTierPolicy,
     resolveStaffMinHours,
     formatShiftTimeLabel,

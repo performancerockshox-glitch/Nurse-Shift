@@ -1866,12 +1866,15 @@ function renderRosterMatrix() {
     const nTitle = sumCellHint;
     const offTitle = sumCellHint;
 
+    const isHeadNurse = Boolean(window.SmartNurseUI?.isHeadNurseLadder?.(st.clinical_ladder));
+    const ladderIconHtml = window.SmartNurseUI?.renderClinicalLadderIconHtml?.(st.clinical_ladder, 12, 'staff-ladder-corner-mark') || '';
+
     return `
       <tr data-row-staff="${esc(st.staff_id)}" class="${rowSimCount > 0 ? 'has-sim-pending' : ''}">
-        <td class="sticky-col-staff">
+        <td class="sticky-col-staff${isHeadNurse ? ' is-head-nurse-cell' : ''}">${ladderIconHtml}
           <div class="staff-cell-meta">
             <div style="min-width:0;">
-              <div class="staff-name-line" title="${esc(st.full_name)}">${esc(st.full_name)}${stStat.counts_in_shift_quota === false ? ' <span class="non-headcount-badge" title="ไม่ถูกนับรวมเป็นอัตรากำลังในการลงกะ (Supernumerary)">ไม่นับกำลัง</span>' : ''}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
+              <div class="staff-name-line" title="${esc(st.full_name)}${stStat.counts_in_shift_quota === false ? ' (ไม่นับอัตรากำลังในการลงกะ)' : ''}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
             </div>
           </div>
         </td>

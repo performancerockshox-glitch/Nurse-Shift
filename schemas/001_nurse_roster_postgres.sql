@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS m_nursing_staff (
   last_name           VARCHAR(120) NOT NULL DEFAULT '',
   nickname            VARCHAR(60) NOT NULL DEFAULT '',
   staff_type          VARCHAR(8) NOT NULL CHECK (staff_type IN ('RN', 'PN')),
-  clinical_ladder     VARCHAR(20) NOT NULL DEFAULT 'N1',
+  clinical_ladder     VARCHAR(20) NOT NULL DEFAULT 'NEW_RN',
   license_no          VARCHAR(80) NOT NULL DEFAULT '',
   license_expiry_date VARCHAR(16),
   primary_unit_id     VARCHAR(48) NOT NULL DEFAULT '',

@@ -156,7 +156,7 @@
           <div class="wf-kpi-value">${fmtNum(org.actual_total)} <small>คน</small></div>
           <div class="wf-kpi-sub">
             <strong>RN ${org.actual_rn}</strong> • <strong>PN ${org.actual_pn}</strong> • Float Pool ${org.float_pool_count} คน<br/>
-            สัดส่วน RN ${org.actual_rn_ratio_pct}% • พี่เลี้ยง (HEAD/N4/N3) ${org.mentor_ratio_pct}%
+            สัดส่วน RN ${org.actual_rn_ratio_pct}% • พี่เลี้ยง (Head Nurse / Senior RN) ${org.mentor_ratio_pct}%
           </div>
         </div>
         <div class="wf-kpi-card is-teal">
@@ -280,9 +280,15 @@
       const ld = analysis.ladder_distribution || {};
       const ssotLadders = window.SmartNurseUI?.getRuntimePolicy?.()?.allClinicalLadders
         || window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS
-        || ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'];
+        || ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'];
+      const seniorSet = new Set(
+        window.SmartNurseUI?.getRuntimePolicy?.()?.seniorClinicalLadders
+        || window.SmartNurseUI?.POLICY_DEFAULTS?.SENIOR_CLINICAL_LADDERS
+        || ['HEAD', 'SR_RN']
+      );
+      const formatLadder = (code) => window.SmartNurseUI?.getClinicalLadderShortLabel?.(code) || code;
       const ladderPills = ssotLadders
-        .map(k => `<span class="wf-mini-chip ${['HEAD', 'N4', 'N3'].includes(k) ? 'is-senior' : (k.startsWith('PN') ? 'is-pn' : 'is-rn')}">${esc(k)}: <strong>${ld[k] || 0}</strong></span>`)
+        .map(k => `<span class="wf-mini-chip ${seniorSet.has(k) ? 'is-senior' : (k.includes('PN') ? 'is-pn' : 'is-rn')}">${esc(formatLadder(k))}: <strong>${ld[k] || 0}</strong></span>`)
         .join('');
       const topSkillsHtml = (analysis.top_skills || []).slice(0, 14)
         .map(s => `<span class="wf-mini-chip is-skill">${esc(s.skill_name)}: <strong>${s.count}</strong></span>`)

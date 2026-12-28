@@ -16,6 +16,10 @@ const {
   SETTING_KEYS,
   SYSTEM_DEFAULTS,
   RULES,
+  getDefaultLadderForStaffType,
+  normalizeThaiPrefix,
+  normalizeClinicalLadderCode,
+  sanitizeShiftHeadcountPolicy,
   clampMaxConsecutiveOffDays,
   syncShiftCodeSets
 } = require('../config/rosterPolicy');
@@ -203,7 +207,7 @@ class StorageEngine {
         last_name TEXT NOT NULL,
         nickname TEXT DEFAULT '',
         staff_type TEXT NOT NULL,
-        clinical_ladder TEXT NOT NULL DEFAULT 'N1',
+        clinical_ladder TEXT NOT NULL DEFAULT 'NEW_RN',
         license_no TEXT DEFAULT '',
         license_expiry_date TEXT,
         primary_unit_id TEXT NOT NULL,
@@ -557,6 +561,27 @@ class StorageEngine {
       safeAlter('ALTER TABLE m_nursing_staff DROP COLUMN seniority_level');
     }
 
+    // Idempotent Migration: แปลงรหัส clinical_ladder เดิม (N4/N3/N2/N1/PN2/PN1/PN0) เข้าสู่ 5 ระดับมาตรฐาน SSOT (HEAD, SR_RN, NEW_RN, SR_PN, NEW_PN)
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2', 'PN2', 'PN1', 'SR_PN', 'NEW_PN', 'PN0')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N1', 'RN1', '')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN2', 'PN1', 'HEAD', 'N4', 'N3', 'N2', 'N1', 'SR_RN', 'NEW_RN', '')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN0')");
+    // Idempotent Migration: แปลงคำนำหน้า "นางสาว" เป็น "น.ส." ทั้งระบบ (SSOT)
+    safeAlter("UPDATE m_nursing_staff SET prefix = 'น.ส.' WHERE TRIM(COALESCE(prefix, '')) IN ('นางสาว', 'นางสาว.', 'น.ส')");
+    safeAlter("UPDATE sys_users_auth SET display_name = 'น.ส.' || SUBSTR(display_name, 7) WHERE display_name LIKE 'นางสาว%'");
+    try {
+      const hcRow = this.sqliteDb.prepare('SELECT setting_value FROM m_system_settings WHERE setting_key = ?').get(SETTING_KEYS.SHIFT_HEADCOUNT_POLICY);
+      if (hcRow && hcRow.setting_value) {
+        const parsedHc = JSON.parse(hcRow.setting_value);
+        const normHc = sanitizeShiftHeadcountPolicy(parsedHc);
+        const normStr = JSON.stringify(normHc);
+        if (normStr !== hcRow.setting_value) {
+          this.sqliteDb.prepare('UPDATE m_system_settings SET setting_value = ?, updated_at = ? WHERE setting_key = ?')
+            .run(normStr, new Date().toISOString(), SETTING_KEYS.SHIFT_HEADCOUNT_POLICY);
+        }
+      }
+    } catch (e) {}
+
     const assignCount = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM m_unit_staff_assignments').get().c;
     if (assignCount === 0) {
       const legacyStaffRows = this.sqliteDb.prepare(`
@@ -828,14 +853,45 @@ class StorageEngine {
         }
       }
       for (const st of (this.mem.staff || [])) {
+        const normPref = normalizeThaiPrefix(st.prefix);
+        if (normPref !== st.prefix) {
+          st.prefix = normPref;
+          jsonChanged = true;
+        }
+        const normRole = String(st.staff_type || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+        const normLadder = normalizeClinicalLadderCode(st.clinical_ladder, normRole, getDefaultLadderForStaffType(normRole));
+        const targetLadder = normLadder.isValid ? normLadder.code : getDefaultLadderForStaffType(normRole);
+        if (st.clinical_ladder !== targetLadder) {
+          st.clinical_ladder = targetLadder;
+          jsonChanged = true;
+        }
         if (st.is_in_charge === undefined) {
           const hasSkill = Array.isArray(st.skills) && st.skills.includes('In-Charge');
-          st.is_in_charge = st.staff_type === 'RN' && (hasSkill || st.clinical_ladder === 'HEAD' || st.clinical_ladder === 'N4');
+          st.is_in_charge = st.staff_type === 'RN' && (hasSkill || st.clinical_ladder === 'HEAD' || st.clinical_ladder === 'SR_RN');
           jsonChanged = true;
         } else if (st.staff_type !== 'RN' && st.is_in_charge) {
           st.is_in_charge = false;
           jsonChanged = true;
         }
+      }
+    // Also auto-normalize leading นางสาว -> น.ส. in JSON/memory mode
+    if (Array.isArray(this.mem.usersAuth)) {
+      for (const u of this.mem.usersAuth) {
+        if (typeof u.display_name === 'string' && u.display_name.startsWith('นางสาว')) {
+          u.display_name = 'น.ส.' + u.display_name.slice(6);
+          jsonChanged = true;
+        }
+      }
+    }
+    if (this.mem.settings && this.mem.settings[SETTING_KEYS.SHIFT_HEADCOUNT_POLICY]?.value) {
+        try {
+          const rawHc = this.mem.settings[SETTING_KEYS.SHIFT_HEADCOUNT_POLICY].value;
+          const normStr = JSON.stringify(sanitizeShiftHeadcountPolicy(JSON.parse(rawHc)));
+          if (normStr !== rawHc) {
+            this.mem.settings[SETTING_KEYS.SHIFT_HEADCOUNT_POLICY].value = normStr;
+            jsonChanged = true;
+          }
+        } catch (e) {}
       }
       for (const seedUnit of INITIAL_UNITS) {
         const uIdx = (this.mem.units || []).findIndex(u => u.unit_id === seedUnit.unit_id);
@@ -1707,7 +1763,7 @@ class StorageEngine {
     const assignedUnitsMap = this.getStaffAssignedUnitsMap();
     let list;
     if (this.sqliteDb) {
-      list = this.sqliteDb.prepare("SELECT * FROM m_nursing_staff ORDER BY CASE staff_type WHEN 'RN' THEN 1 ELSE 2 END, CASE clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 WHEN 'N1' THEN 5 WHEN 'PN2' THEN 6 WHEN 'PN1' THEN 7 WHEN 'PN0' THEN 8 ELSE 9 END, staff_id ASC").all().map(s => {
+      list = this.sqliteDb.prepare("SELECT * FROM m_nursing_staff ORDER BY CASE staff_type WHEN 'RN' THEN 1 ELSE 2 END, CASE clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'SR_RN' THEN 2 WHEN 'NEW_RN' THEN 3 WHEN 'SR_PN' THEN 4 WHEN 'NEW_PN' THEN 5 ELSE 6 END, staff_id ASC").all().map(s => {
         const assignedUnits = assignedUnitsMap[s.staff_id] ? [...assignedUnitsMap[s.staff_id]] : [];
         if (s.primary_unit_id && !assignedUnits.includes(s.primary_unit_id)) {
           assignedUnits.unshift(s.primary_unit_id);
@@ -1802,15 +1858,17 @@ class StorageEngine {
       } else if (prevStaff) {
         resolvedInCharge = Boolean(prevStaff.is_in_charge);
       } else {
-        const ladderUpper = String(st.clinical_ladder || 'N1').toUpperCase();
-        resolvedInCharge = parsedSkills.includes('In-Charge') || ladderUpper === 'HEAD';
+        const ladderNormIc = normalizeClinicalLadderCode(st.clinical_ladder, staffType, getDefaultLadderForStaffType(staffType));
+        resolvedInCharge = parsedSkills.includes('In-Charge') || ladderNormIc.code === 'HEAD';
       }
     }
 
     const resolvedPinHash = (st.pin !== undefined && String(st.pin).trim() !== '')
       ? hashPin(st.pin)
       : String(st.pin_hash ?? prevStaff?.pin_hash ?? '');
-    const ladderUpper = String(st.clinical_ladder ?? prevStaff?.clinical_ladder ?? (staffType === 'RN' ? 'N1' : 'PN1')).toUpperCase();
+    const rawLadderInput = st.clinical_ladder ?? prevStaff?.clinical_ladder ?? getDefaultLadderForStaffType(staffType);
+    const ladderNorm = normalizeClinicalLadderCode(rawLadderInput, staffType, getDefaultLadderForStaffType(staffType));
+    const ladderUpper = ladderNorm.isValid ? ladderNorm.code : getDefaultLadderForStaffType(staffType);
     const defaultStaffRole = staffType === 'PN' ? 'PN' : 'RN';
     const resolvedRole = String(
       st.rbac_role ?? st.system_role ?? prevStaff?.system_role ?? (ladderUpper === 'HEAD' ? 'HEAD_NURSE' : defaultStaffRole)
@@ -1839,7 +1897,7 @@ class StorageEngine {
       staff_id: staffId,
       employee_code: String(st.employee_code ?? prevStaff?.employee_code ?? `EMP-${staffId}`).trim(),
       sap_id: String(st.sap_id ?? prevStaff?.sap_id ?? '').trim(),
-      prefix: String(st.prefix ?? prevStaff?.prefix ?? (staffType === 'RN' ? 'พว.' : 'ผช.')).trim(),
+      prefix: normalizeThaiPrefix(st.prefix ?? prevStaff?.prefix ?? (staffType === 'RN' ? 'พว.' : 'ผช.')),
       first_name: String(st.first_name ?? prevStaff?.first_name ?? '').trim(),
       last_name: String(st.last_name ?? prevStaff?.last_name ?? '').trim(),
       nickname: String(st.nickname ?? prevStaff?.nickname ?? '').trim(),
@@ -2178,7 +2236,7 @@ class StorageEngine {
           FROM nurse_roster_schedules r
           LEFT JOIN m_nursing_staff s ON s.staff_id = r.staff_id
           WHERE r.unit_id = ? AND r.work_date = ? AND r.shift_code = ? AND r.duty_role = 'IN_CHARGE'
-          ORDER BY CASE s.clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 ELSE 5 END, r.staff_id ASC
+          ORDER BY CASE s.clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'SR_RN' THEN 2 WHEN 'NEW_RN' THEN 3 ELSE 4 END, r.staff_id ASC
           LIMIT 1
         `).get(g.unit_id, g.work_date, g.shift_code);
         if (keeper) {
@@ -3348,7 +3406,7 @@ class StorageEngine {
       first_name: firstName,
       last_name: lastName,
       staff_type: staffType,
-      clinical_ladder: existingStaff?.clinical_ladder || (staffType === 'PN' ? 'PN1' : 'N2'),
+      clinical_ladder: existingStaff?.clinical_ladder || getDefaultLadderForStaffType(staffType),
       primary_unit_id: targetUnitId,
       pin_hash: authRec.pin_hash || existingStaff?.pin_hash || '',
       system_role: role,

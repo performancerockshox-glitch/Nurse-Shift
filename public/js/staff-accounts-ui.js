@@ -214,6 +214,7 @@
         staffItem.nickname,
         staffItem.staff_type,
         staffItem.clinical_ladder,
+        window.SmartNurseUI?.getClinicalLadderShortLabel?.(staffItem.clinical_ladder),
         staffItem.license_no,
         staffItem.phone,
         wardNames,
@@ -282,16 +283,14 @@
         const inactiveBadgeHtml = String(staffItem.status || '').toUpperCase() === 'INACTIVE'
           ? '<span class="staff-inactive-badge">Inactive</span>'
           : '';
-        const nonHcBadgeHtml = stat.counts_in_shift_quota === false
-          ? '<span class="non-headcount-badge" title="ไม่ถูกนับรวมเป็นอัตรากำลังในการลงกะ (Supernumerary)">ไม่นับกำลัง</span>'
-          : '';
+        const ladderIconInlineHtml = window.SmartNurseUI?.renderClinicalLadderIconHtml?.(staffItem.clinical_ladder, 13, 'head-nurse-crown-mark') || '';
         const sapIdText = String(staffItem.employee_code || staffItem.sap_id || '-').trim() || '-';
         return `
         <tr>
           <td title="รหัสอ้างอิงระบบ: ${esc(staffItem.staff_id)}"><strong>${esc(sapIdText)}</strong></td>
           <td class="text-center" style="color:${staffItem.staff_type === 'RN' ? '#3730a3' : '#047857'}; font-weight:700; text-align:center;">${esc(staffItem.staff_type)}</td>
-          <td><strong>${esc(staffItem.full_name)}</strong>${staffItem.nickname ? ` <span style="color:#64748b; font-size:11.5px;">(${esc(staffItem.nickname)})</span>` : ''}${inactiveBadgeHtml}${nonHcBadgeHtml}${wardBadgeHtml}</td>
-          <td>${esc(staffItem.clinical_ladder)}</td>
+          <td><strong>${esc(staffItem.full_name)}</strong>${ladderIconInlineHtml}${staffItem.nickname ? ` <span style="color:#64748b; font-size:11.5px;">(${esc(staffItem.nickname)})</span>` : ''}${inactiveBadgeHtml}${wardBadgeHtml}</td>
+          <td>${esc(window.SmartNurseUI?.getClinicalLadderShortLabel?.(staffItem.clinical_ladder) || staffItem.clinical_ladder)}</td>
           <td>${licText}</td>
           <td class="text-center">${stat.count_d}</td>
           <td class="text-center">${stat.count_n}</td>
@@ -587,11 +586,11 @@
     const roleEl = document.getElementById('st-rbac-role');
     if (type === 'PN') {
       if (prefixEl && prefixEl.value === 'พว.') prefixEl.value = 'ผช.';
-      if (ladderEl && !['PN1', 'PN2'].includes(ladderEl.value)) ladderEl.value = 'PN1';
+      if (ladderEl && !['SR_PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'SR_PN';
       if (roleEl && roleEl.value === 'RN') roleEl.value = 'PN';
     } else {
       if (prefixEl && prefixEl.value === 'ผช.') prefixEl.value = 'พว.';
-      if (ladderEl && ['PN1', 'PN2'].includes(ladderEl.value)) ladderEl.value = 'N2';
+      if (ladderEl && ['SR_PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'SR_RN';
       if (roleEl && roleEl.value === 'PN') roleEl.value = 'RN';
     }
     renderSkillsMultiSelect();
@@ -624,7 +623,7 @@
     if (fromRoleChange && typeEl) {
       if (role === 'PN') {
         typeEl.value = 'PN';
-        if (ladderEl && !['PN1', 'PN2'].includes(ladderEl.value)) ladderEl.value = 'PN1';
+        if (ladderEl && !['SR_PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'SR_PN';
         if (prefixEl && (prefixEl.value === 'พว.' || !prefixEl.value)) prefixEl.value = 'ผช.';
       } else if (role === 'HEAD_NURSE') {
         typeEl.value = 'RN';
@@ -632,7 +631,7 @@
         if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
       } else {
         typeEl.value = 'RN';
-        if (ladderEl && ['PN1', 'PN2', 'HEAD'].includes(ladderEl.value)) ladderEl.value = 'N2';
+        if (ladderEl && ['SR_PN', 'NEW_PN', 'HEAD'].includes(ladderEl.value)) ladderEl.value = 'SR_RN';
         if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
       }
     }
@@ -772,7 +771,7 @@
 
     if (staff) {
       document.getElementById('st-type').value = staff.staff_type || (normalizedRole === 'PN' ? 'PN' : 'RN');
-      document.getElementById('st-ladder').value = staff.clinical_ladder || (normalizedRole === 'PN' ? 'PN1' : 'N2');
+      document.getElementById('st-ladder').value = staff.clinical_ladder || (normalizedRole === 'PN' ? 'SR_PN' : 'SR_RN');
       document.getElementById('st-prefix').value = staff.prefix ?? '';
       document.getElementById('st-fname').value = staff.first_name || '';
       document.getElementById('st-lname').value = staff.last_name || '';
@@ -787,7 +786,7 @@
       const isAdminOnly = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
       const parts = splitDisplayNameParts(authUser.display_name || authUser.username, isAdminOnly ? '' : (normalizedRole === 'PN' ? 'ผช.' : 'พว.'));
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN1' : 'N2');
+      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'SR_PN' : 'SR_RN');
       document.getElementById('st-prefix').value = parts.prefix;
       document.getElementById('st-fname').value = parts.first_name;
       document.getElementById('st-lname').value = parts.last_name;
@@ -800,7 +799,7 @@
       setStaffModalSkills([]);
     } else {
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN1' : 'N2');
+      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'SR_PN' : 'SR_RN');
       document.getElementById('st-prefix').value = normalizedRole === 'PN' ? 'ผช.' : (normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN' ? '' : 'พว.');
       document.getElementById('st-fname').value = '';
       document.getElementById('st-lname').value = '';
@@ -902,7 +901,7 @@
           <span class="role-tag ${staffItem.staff_type === 'RN' ? 'rn' : 'pn'}">${esc(staffItem.staff_type)}</span>
           <span class="assign-staff-meta">
             <strong>${esc(staffItem.full_name)}</strong>
-            <small>${esc(staffItem.employee_code || staffItem.staff_id)} • ${esc(staffItem.clinical_ladder)}</small>
+            <small>${esc(staffItem.employee_code || staffItem.staff_id)} • ${esc(window.SmartNurseUI?.getClinicalLadderShortLabel?.(staffItem.clinical_ladder) || staffItem.clinical_ladder)}</small>
           </span>
           ${otherBadge}
         </label>
@@ -1011,7 +1010,6 @@
     const countedLadders = Array.from(document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]:checked'))
       .map(el => el.getAttribute('data-hc-ladder'))
       .filter(Boolean);
-    const nonHcAutofillMode = document.getElementById('set-non-hc-autofill')?.value === 'SKIP' ? 'SKIP' : 'SEPARATE_NO_QUOTA';
 
     await deps.api('/api/settings', {
       method: 'PUT',
@@ -1022,7 +1020,7 @@
         booking_open_hour: openHour,
         shift_headcount_policy: {
           counted_ladders: countedLadders,
-          auto_fill_non_headcount: nonHcAutofillMode
+          auto_fill_non_headcount: 'SKIP'
         }
       })
     });
@@ -1097,12 +1095,30 @@
         cb.checked = allowedSet.has(String(cb.getAttribute('data-hc-ladder') || '').toUpperCase());
       });
     }
-    const nonHcSel = document.getElementById('set-non-hc-autofill');
-    if (nonHcSel && headcountPol?.auto_fill_non_headcount) {
-      nonHcSel.value = headcountPol.auto_fill_non_headcount === 'SKIP' ? 'SKIP' : 'SEPARATE_NO_QUOTA';
-    }
+    updateHeadcountPolicyWarning();
 
     updateHorizonSettingsPreview();
+  }
+
+  function updateHeadcountPolicyWarning() {
+    const warnEl = document.getElementById('headcount-policy-warn');
+    if (!warnEl) return;
+    const checked = new Set(
+      Array.from(document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]:checked'))
+        .map(el => String(el.getAttribute('data-hc-ladder') || '').toUpperCase())
+    );
+    const hasRn = checked.has('HEAD') || checked.has('SR_RN') || checked.has('NEW_RN');
+    const hasPn = checked.has('SR_PN') || checked.has('NEW_PN');
+    const msgs = [];
+    if (!hasRn) msgs.push('ยังไม่ได้ติ๊กระดับฝั่ง RN เลย (ยอดกะ RN จะเป็น 0 และข้าม RN ทุกคนออกจาก Auto-Fill)');
+    if (!hasPn) msgs.push('ยังไม่ได้ติ๊กระดับฝั่ง PN เลย (ยอดกะ PN จะเป็น 0 และข้าม PN ทุกคนออกจาก Auto-Fill)');
+    if (msgs.length > 0) {
+      warnEl.textContent = `⚠️ ${msgs.join(' • ')}`;
+      warnEl.style.display = 'block';
+    } else {
+      warnEl.textContent = '';
+      warnEl.style.display = 'none';
+    }
   }
 
   async function openAdminAccountsModal() {
@@ -1842,6 +1858,8 @@
       const evtName = id === 'set-horizon-enabled' || id === 'set-open-hour' ? 'change' : 'input';
       document.getElementById(id)?.addEventListener(evtName, updateHorizonSettingsPreview);
     }
+
+    document.getElementById('headcount-ladder-checkboxes')?.addEventListener('change', updateHeadcountPolicyWarning);
 
     document.getElementById('form-horizon-policy')?.addEventListener('submit', (e) => {
       e.preventDefault();

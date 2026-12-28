@@ -523,11 +523,10 @@
             <td>
               <div class="deficit-staff-name">
                 <span class="deficit-role-tag ${roleCls}">${esc(row.staff_type)}</span>
-                <strong>${esc(row.full_name)}</strong>
-                ${row.counts_in_shift_quota === false ? '<span class="non-headcount-badge" title="ไม่ถูกนับรวมเป็นอัตรากำลังในโควตา Min/Max วอร์ด">ไม่นับกำลัง</span>' : ''}
+                <strong>${esc(row.full_name)}</strong>${window.SmartNurseUI?.renderClinicalLadderIconHtml?.(row.clinical_ladder, 13, 'head-nurse-crown-mark') || ''}
               </div>
               <div class="deficit-staff-sub">
-                <span>${esc(row.clinical_ladder || '')}${rt ? ` • D:${rt.request_count_d} N:${rt.request_count_n} OFF:${rt.request_count_off}` : ''}${row.pending_hours_counted > 0 ? ` • ค้างอนุมัติ +${row.pending_hours_counted} ชม.` : ''}</span>
+                <span>${esc(window.SmartNurseUI?.getClinicalLadderShortLabel?.(row.clinical_ladder) || row.clinical_ladder || '')}${rt ? ` • D:${rt.request_count_d} N:${rt.request_count_n} OFF:${rt.request_count_off}` : ''}${row.pending_hours_counted > 0 ? ` • ค้างอนุมัติ +${row.pending_hours_counted} ชม.` : ''}</span>
                 ${tierPillHtml}
               </div>
               ${leaveSubHtml}

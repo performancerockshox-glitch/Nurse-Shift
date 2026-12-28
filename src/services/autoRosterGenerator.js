@@ -10,17 +10,9 @@
  */
 
 const { getMonthDays, addDaysIso, getEffectiveDailyShiftQuota } = require('./rosterValidator');
-const { OFF_CODES, DUTY_ROLE_LABELS, RULES, clampMaxConsecutiveOffDays, countsTowardDailyQuota } = require('../config/rosterPolicy');
+const { OFF_CODES, DUTY_ROLE_LABELS, RULES, CLINICAL_LADDER_CATALOG, clampMaxConsecutiveOffDays, countsTowardDailyQuota } = require('../config/rosterPolicy');
 
-const LADDER_RANK = {
-  HEAD: 1,
-  N4: 2,
-  N3: 3,
-  N2: 4,
-  N1: 5,
-  PN2: 6,
-  PN1: 7
-};
+const LADDER_RANK = Object.fromEntries(CLINICAL_LADDER_CATALOG.map(x => [x.code, x.rank]));
 
 const PRESERVED_LEAVE_CODES = new Set(['V', 'SICK', 'TRN']);
 const PRESERVED_OFF_CODES = OFF_CODES;
@@ -472,8 +464,8 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
 
       // หมุนเวียนหัวหน้าเวร (In-Charge ⭐) รายวันอย่างยุติธรรม: หากกะนี้ยังไม่มี In-Charge ที่ถูกล็อกไว้ ให้เลือกผู้เหมาะสม 1 คน
       chosenRns.sort((a, b) => {
-        const aSenior = (LADDER_RANK[a.clinical_ladder] || 9) <= 3 ? 1 : 0;
-        const bSenior = (LADDER_RANK[b.clinical_ladder] || 9) <= 3 ? 1 : 0;
+        const aSenior = (LADDER_RANK[a.clinical_ladder] || 9) <= 2 ? 1 : 0;
+        const bSenior = (LADDER_RANK[b.clinical_ladder] || 9) <= 2 ? 1 : 0;
         if (aSenior !== bSenior) return bSenior - aSenior;
         const aIcCount = counters[a.staff_id]?.inCharge || 0;
         const bIcCount = counters[b.staff_id]?.inCharge || 0;
@@ -507,8 +499,8 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
       // กรณีช่องกะเต็มจากรายการที่ล็อกไว้ทั้งหมดแต่ยังไม่มี In-Charge ให้แต่งตั้งอาวุโสสุดในกลุ่มที่ล็อกไว้ 1 คน
       if (!inChargeGranted && existingLockedRns.length > 0) {
         const sortedLocked = [...existingLockedRns].sort((a, b) => {
-          const aSenior = (LADDER_RANK[a.clinical_ladder] || 9) <= 3 ? 1 : 0;
-          const bSenior = (LADDER_RANK[b.clinical_ladder] || 9) <= 3 ? 1 : 0;
+          const aSenior = (LADDER_RANK[a.clinical_ladder] || 9) <= 2 ? 1 : 0;
+          const bSenior = (LADDER_RANK[b.clinical_ladder] || 9) <= 2 ? 1 : 0;
           if (aSenior !== bSenior) return bSenior - aSenior;
           return (LADDER_RANK[a.clinical_ladder] || 9) - (LADDER_RANK[b.clinical_ladder] || 9);
         });

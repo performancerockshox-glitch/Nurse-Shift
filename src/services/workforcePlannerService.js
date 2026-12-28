@@ -13,7 +13,7 @@
  */
 
 const { getMonthDays, evaluateUnitMonthRoster } = require('./rosterValidator');
-const { SETTING_KEYS, ALL_CLINICAL_LADDERS, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
+const { SETTING_KEYS, ALL_CLINICAL_LADDERS, SENIOR_CLINICAL_LADDERS, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { round1, round2, clampNum } = require('../utils/numberUtils');
 
@@ -46,7 +46,7 @@ const DEFAULT_PUBLIC_HOSPITAL_PROFILE = Object.freeze({
   unit_type_standards: DEFAULT_UNIT_TYPE_STANDARDS
 });
 
-const SENIOR_LADDERS = new Set(['HEAD', 'N4', 'N3']);
+const SENIOR_LADDERS = new Set(SENIOR_CLINICAL_LADDERS);
 
 function normalizeWorkforceProfile(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};

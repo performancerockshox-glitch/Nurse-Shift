@@ -560,7 +560,8 @@ function previewDeficitAndFairnessFill({
         : 0;
     }
     const countsInShiftQuota = isStaffCountedInShiftQuota(st, shiftHeadcountPolicy);
-    const skipNonHeadcount = !countsInShiftQuota && shiftHeadcountPolicy.auto_fill_non_headcount === 'SKIP';
+    // ระดับที่ไม่ได้ติ๊กในนโยบาย (หรือตั้งไม่นับกำลังรายบุคคล) จะไม่นับเป็นอัตรากำลังและข้ามออกจากระบบ Auto-Fill เสมอ
+    const skipNonHeadcount = !countsInShiftQuota;
     const shiftsNeeded = fullShiftsNeeded + (remainderHoursNeeded > 0 ? 1 : 0);
     const eligibleForFill = !skipNonHeadcount && (!selectedSet || selectedSet.has(st.staff_id)) && shiftsNeeded > 0;
     const personalMinShifts = tInfo

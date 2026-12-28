@@ -229,41 +229,29 @@
       || 8
     );
     const targetHours = Number(evaluation.standardMonthlyHours ?? (workdays * stdHoursPerDay));
-    const defaultTierPol = window.SmartNurseUI?.getDefaultFairTierPolicy?.() || {};
-    const deductLeave = rosterData?.fairTierPolicy?.deduct_leave_from_min_hours !== undefined
-      ? Boolean(rosterData.fairTierPolicy.deduct_leave_from_min_hours)
-      : Boolean(defaultTierPol.deduct_leave_from_min_hours ?? true);
-    const leaveRuleHtml = deductLeave
-      ? `<strong>วันลาตามสิทธิ์ (V/TRN/EDU/SICK):</strong> หักลดเกณฑ์ขั้นต่ำรายบุคคลวันละ <strong>${stdHoursPerDay} ชม.</strong>`
-      : `<strong>วันลาตามสิทธิ์ (V/TRN/EDU/SICK):</strong> <span style="color:#64748b;">ปิดการหักลดเกณฑ์ชั่วโมงขั้นต่ำรายบุคคล</span>`;
-
     const hcPol = rosterData?.shiftHeadcountPolicy
       || rtPol.shiftHeadcountPolicy
       || window.SmartNurseUI?.POLICY_DEFAULTS?.DEFAULT_SHIFT_HEADCOUNT_POLICY
-      || { counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'], auto_fill_non_headcount: 'SEPARATE_NO_QUOTA' };
+      || { counted_ladders: ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'], auto_fill_non_headcount: 'SKIP' };
     const allLadders = Array.isArray(rtPol.allClinicalLadders) && rtPol.allClinicalLadders.length > 0
       ? rtPol.allClinicalLadders
-      : (window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS || ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']);
+      : (window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS || ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']);
+    const formatLadder = (code) => window.SmartNurseUI?.getClinicalLadderShortLabel?.(code) || code;
     const countedSet = new Set((hcPol.counted_ladders || []).map(x => String(x || '').toUpperCase()));
-    const countedList = allLadders.filter(k => countedSet.has(k));
-    const excludedList = allLadders.filter(k => !countedSet.has(k));
+    const countedList = allLadders.filter(k => countedSet.has(k)).map(formatLadder);
+    const excludedList = allLadders.filter(k => !countedSet.has(k)).map(formatLadder);
     const unitNonHcCount = Array.isArray(evaluation.staffStats)
       ? evaluation.staffStats.filter(s => s.counts_in_shift_quota === false).length
       : 0;
-    const autoFillNonHcTxt = hcPol.auto_fill_non_headcount === 'SKIP'
-      ? 'ข้ามออกจาก Auto-Fill (จัดมือเอง)'
-      : 'เติมครบชั่วโมง (ไม่กินโควตา/OT)';
     const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role);
     const settingsLinkHtml = isAdmin
       ? ` <button type="button" data-jump-headcount-settings="1" style="margin-left:6px; border:none; background:transparent; color:#1d4ed8; font-size:11px; font-weight:700; cursor:pointer; padding:0; text-decoration:underline;">ตั้งค่า ↗</button>`
       : '';
     const hcSummaryParts = [
-      `นับระดับ <code>${esc(countedList.length > 0 ? countedList.join(', ') : 'ไม่มี')}</code>`
+      `นับ & เข้า Auto-Fill: <code>${esc(countedList.length > 0 ? countedList.join(', ') : 'ไม่มี')}</code>`
     ];
     if (excludedList.length > 0) {
-      hcSummaryParts.push(`ไม่นับ <code>${esc(excludedList.join(', '))}</code>`);
-    } else {
-      hcSummaryParts.push('นอกเหนือจากนี้ไม่นับ');
+      hcSummaryParts.push(`ข้าม: <code>${esc(excludedList.join(', '))}</code>`);
     }
     if (unitNonHcCount > 0) {
       hcSummaryParts.push(`วอร์ดนี้ไม่นับกำลัง <strong>${unitNonHcCount}</strong> คน`);
@@ -274,15 +262,8 @@
         <span><strong>เกณฑ์ชั่วโมงทำงานเดือน <span style="color:#1d4ed8;">${esc(monthLabel)}</span>:</strong></span>
         <span>จำนวนวัน <strong>${totalDays}</strong> วัน − ส-อา/วันหยุด <strong>${offHolidays}</strong> วัน = วันทำการ <strong>${workdays}</strong> วัน × ${stdHoursPerDay} ชม. = <span class="rules-pop-hours-target">${targetHours} ชม.</span></span>
       </div>
-      <div class="rules-pop-hours-sub">
-        <span>${leaveRuleHtml}</span>
-        <span class="rules-pop-sub-sep" aria-hidden="true">•</span>
-        <span><strong>สมดุลเวร D : N:</strong> ผลต่าง <code>|D − N| ≤ ${idealDn}</code> เวร (สมดุลดี) และไม่เกิน <code>±${hardDn}</code> เวรสำหรับ Auto-Fill / Auto-Approve</span>
-      </div>
       <div class="rules-pop-hours-sub" id="rules-pop-headcount-sub">
-        <span><strong>นับอัตรากำลังลงกะ (SSOT):</strong> ${hcSummaryParts.join(' • ')}</span>
-        <span class="rules-pop-sub-sep" aria-hidden="true">•</span>
-        <span><strong>Auto-Fill ไม่นับกำลัง:</strong> ${esc(autoFillNonHcTxt)}${settingsLinkHtml}</span>
+        <span><strong>นับอัตรากำลังลงกะ (SSOT):</strong> ${hcSummaryParts.join(' • ')}${settingsLinkHtml}</span>
       </div>
     `;
   }
