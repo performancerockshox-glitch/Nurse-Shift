@@ -720,11 +720,15 @@ function previewDeficitAndFairnessFill({
               }
             }
 
-            // 2) คะแนนความต้องการอัตรากำลังของหอผู้ป่วยในวันนั้น
+            // 2) คะแนนความต้องการอัตรากำลังของหอผู้ป่วยในวันนั้น (เฉพาะกลุ่มที่นับอัตรากำลังจริง)
             const curRole = sc === 'D' ? (isRn ? dc.D.rn : dc.D.pn) : (isRn ? dc.N.rn : dc.N.pn);
             const minRole = sc === 'D' ? (isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD) : (isRn ? dq.effectiveMinRnN : dq.effectiveMinPnN);
             const maxRole = sc === 'D' ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD) : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
-            if (curRole < minRole) {
+            if (!stState.countsInShiftQuota) {
+              // กลุ่มไม่นับอัตรากำลัง: ไม่นับเข้ายอดขาดคนของวอร์ด กระจายวันทำงานให้สมดุลโดยไม่กินโควตา
+              score += 10;
+              reasons.push('เติมกะครบชั่วโมง (ไม่นับอัตรากำลังวอร์ด)');
+            } else if (curRole < minRole) {
               score += 68 + (minRole - curRole) * 6;
               reasons.push(`กะ ${sc} ยังขาดคน (${curRole}/${minRole})`);
             } else if (!safe.exceedsWardQuota) {
@@ -828,9 +832,11 @@ function previewDeficitAndFairnessFill({
   }
 
   // มาร์กป้าย OT ในกรอบอัตรากำลังวอร์ด (is_overtime=true, ot_in_quota=true) อัตโนมัติสำหรับกะส่วนที่เกินเกณฑ์เวรขั้นต่ำสุทธิ
+  // หมายเหตุ: กลุ่มไม่นับอัตรากำลัง (countsInShiftQuota=false) จะไม่ถูกมาร์ก OT ในกรอบวอร์ดอัตโนมัติ
   if (resolvedTargetMode === 'FAIR_REQUEST_TIERS' && tierAnalysis.policy.auto_mark_ot_above_min) {
     for (const stState of Object.values(staffStates)) {
       if (stState.addedShifts.length === 0) continue;
+      if (!stState.countsInShiftQuota) continue;
       stState.addedShifts.sort((a, b) => a.work_date.localeCompare(b.work_date));
       const regularNeededToReachMin = Math.max(0, stState.personalMinShifts - stState.beforeWorkShifts);
       stState.addedShifts.forEach((sh, idx) => {
@@ -1027,7 +1033,7 @@ function previewDeficitAndFairnessFill({
     };
   });
 
-  const deficitStaffList = staffProposals.filter(p => p.shifts_needed > 0);
+  const deficitStaffList = staffProposals.filter(p => p.shifts_needed > 0 && !p.skipped_by_headcount_policy);
   const totalProposedShifts = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.length, 0);
   const totalProposedHours = Math.round(
     deficitStaffList.reduce(

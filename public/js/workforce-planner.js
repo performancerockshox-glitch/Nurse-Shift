@@ -278,7 +278,10 @@
     const skillStrip = document.getElementById('wf-skill-ladder-strip');
     if (skillStrip) {
       const ld = analysis.ladder_distribution || {};
-      const ladderPills = ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1']
+      const ssotLadders = window.SmartNurseUI?.getRuntimePolicy?.()?.allClinicalLadders
+        || window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS
+        || ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'];
+      const ladderPills = ssotLadders
         .map(k => `<span class="wf-mini-chip ${['HEAD', 'N4', 'N3'].includes(k) ? 'is-senior' : (k.startsWith('PN') ? 'is-pn' : 'is-rn')}">${esc(k)}: <strong>${ld[k] || 0}</strong></span>`)
         .join('');
       const topSkillsHtml = (analysis.top_skills || []).slice(0, 14)

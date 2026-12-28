@@ -301,27 +301,31 @@ function analyzeStaffRequestsAndTierTargets({
 
     for (const st of staffList) {
       const b = basePerStaff[st.staff_id];
+      const countsInQuota = isStaffCountedInShiftQuota(st, shiftHeadcountPolicy);
       const matched = matchRequestTier(b.request_count_total, candidateTiers);
-      tierStaffCounts[matched.tier_id] = (tierStaffCounts[matched.tier_id] || 0) + 1;
+      if (countsInQuota) {
+        tierStaffCounts[matched.tier_id] = (tierStaffCounts[matched.tier_id] || 0) + 1;
+      }
 
-      const tierBonusShifts = Math.max(0, matched.target_shifts - baseMinShifts);
+      // บุคลากรที่ไม่นับเป็นอัตรากำลัง (Supernumerary) จะไม่รับโบนัส Tier OT เพื่อไม่ให้ได้ OT ฟรีเกินกรอบวอร์ด
+      const tierBonusShifts = countsInQuota ? Math.max(0, matched.target_shifts - baseMinShifts) : 0;
       const rawTargetShifts = b.personal_min_shifts + tierBonusShifts;
       const targetShifts = Math.min(b.max_possible_work_shifts, Math.max(b.personal_min_shifts, rawTargetShifts));
-      const expectedOtShifts = Math.max(0, targetShifts - b.personal_min_shifts);
+      const expectedOtShifts = countsInQuota ? Math.max(0, targetShifts - b.personal_min_shifts) : 0;
 
       map[st.staff_id] = {
         ...b,
-        counts_in_shift_quota: isStaffCountedInShiftQuota(st, shiftHeadcountPolicy),
+        counts_in_shift_quota: countsInQuota,
         tier_id: matched.tier_id,
         tier_index: matched.tier_index,
         tier_label_th: matched.label_th,
-        tier_base_target_shifts: matched.target_shifts,
+        tier_base_target_shifts: countsInQuota ? matched.target_shifts : b.personal_min_shifts,
         tier_bonus_shifts: tierBonusShifts,
         target_shifts: targetShifts,
         target_hours: targetShifts * 12,
         expected_ot_shifts: expectedOtShifts
       };
-      if (isStaffCountedInShiftQuota(st, shiftHeadcountPolicy)) {
+      if (countsInQuota) {
         if (st.staff_type === 'RN') sumRn += targetShifts;
         else sumPn += targetShifts;
       }

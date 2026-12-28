@@ -1905,6 +1905,7 @@ function renderRosterMatrix() {
     let rn = 0;
     let pn = 0;
     for (const st of d.staff) {
+      if (statsMap[st.staff_id]?.counts_in_shift_quota === false) continue;
       const c = lookbackCellMap[st.staff_id]?.[iso];
       if (!c) continue;
       const sc = c.shift_code;
@@ -3947,7 +3948,8 @@ function bindAuthGateEvents() {
 window.addEventListener('DOMContentLoaded', () => {
   window.RosterPopoversModule?.init({
     getState: () => state,
-    isCellCtxOpen: () => Boolean(cellCtxState.staffId)
+    isCellCtxOpen: () => Boolean(cellCtxState.staffId),
+    switchMainTab
   });
   window.UnitsShiftsMasterUiModule?.init({
     api,

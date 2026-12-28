@@ -16,7 +16,7 @@ const {
   checkShiftTotalQuotaRule,
   evaluateUnitMonthRoster
 } = require('./rosterValidator');
-const { SYSTEM_NOTES } = require('../config/rosterPolicy');
+const { SYSTEM_NOTES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 
 /**
@@ -335,7 +335,8 @@ function buildMonthEval(storage, unit, monthStr) {
     holidayMap,
     mealGroupMap,
     compensationPolicy,
-    fairTierPolicy
+    fairTierPolicy,
+    shiftHeadcountPolicy: loadShiftHeadcountPolicy(storage)
   });
 }
 

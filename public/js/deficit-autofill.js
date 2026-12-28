@@ -204,7 +204,9 @@
         const st = chipStateMap[key];
         if (!st || !st.enabled) continue;
         const isOt = Boolean(st.is_overtime);
-        const otInQuota = isOt ? Boolean(st.ot_in_quota !== undefined ? st.ot_in_quota : true) : false;
+        const otInQuota = (isOt && row.counts_in_shift_quota !== false)
+          ? Boolean(st.ot_in_quota !== undefined ? st.ot_in_quota : true)
+          : false;
         out.push({
           staff_id: row.staff_id,
           work_date: sh.work_date,
@@ -303,11 +305,16 @@
       } else if (wc.pn_staff_count > 0) {
         roleNotes.push(`PN มีสล็อต OT ในกรอบวอร์ดสูงสุด ${wc.pn_ot_pool_slots} กะ`);
       }
+      const nonHcRn = Number(wc.non_headcount_rn_count || 0);
+      const nonHcPn = Number(wc.non_headcount_pn_count || 0);
+      const nonHcNote = (nonHcRn + nonHcPn) > 0
+        ? ` • <span style="color:#475569; font-weight:700;">ไม่นับกำลัง: RN ${nonHcRn}, PN ${nonHcPn} คน</span>`
+        : '';
       const existingAuto = Number(p.summary?.existing_autofill_cells_count || 0);
       const staleAutoWarn = (existingAuto > 0)
         ? ` • <span style="color:#dc2626; font-weight:800;">มีเวร ${esc(SYSTEM_NOTES.AUTO_FILL_PREFIX)} รอบเก่าค้างอยู่ ${existingAuto} ช่อง แนะนำกดปุ่ม "ยกเลิกเวรที่เติมอัตโนมัติ (Undo)" ด้านล่างก่อนคำนวณจัดใหม่</span>`
         : '';
-      capNoteEl.innerHTML = `เกณฑ์ขั้นต่ำเดือนนี้ <strong>${baseMinShifts} เวร</strong> • เป้าหมาย Tier: <strong>RN ${wc.projected_rn_shifts}/${wc.ward_max_rn_slots} กะ</strong>, <strong>PN ${wc.projected_pn_shifts}/${wc.ward_max_pn_slots} กะ</strong> • <span style="color:${statusCls}; font-weight:700;">${esc(roleNotes.join(' | ') || wc.fit_label_th)}</span>${staleAutoWarn}`;
+      capNoteEl.innerHTML = `เกณฑ์ขั้นต่ำเดือนนี้ <strong>${baseMinShifts} เวร</strong> • เป้าหมาย Tier: <strong>RN ${wc.projected_rn_shifts}/${wc.ward_max_rn_slots} กะ</strong>, <strong>PN ${wc.projected_pn_shifts}/${wc.ward_max_pn_slots} กะ</strong>${nonHcNote} • <span style="color:${statusCls}; font-weight:700;">${esc(roleNotes.join(' | ') || wc.fit_label_th)}</span>${staleAutoWarn}`;
     }
 
     if (safetyNoteEl) {

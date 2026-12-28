@@ -1997,7 +1997,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   for (const sw of relevantSwaps) {
     if (sw.status !== 'APPROVED' || sw.request_type !== 'PRE_OFF_REQUEST') continue;
     const st = staffMap[sw.requester_staff_id];
-    if (!st) continue;
+    if (!st || !isStaffCountedInShiftQuota(st, headcountPolicyQueue)) continue;
     const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
     for (const d of dates) {
       const key = `${d}|${st.staff_type}`;
@@ -2026,7 +2026,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
 
   const ensureDailySummary = (d) => {
     if (!dailySummary[d]) {
-      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff: staffList, dailyOverrideMap: effectiveOverrideMap, workDate: d });
+      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff: staffList, dailyOverrideMap: effectiveOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicyQueue });
       const rnApproved = approvedOffByKey[`${d}|RN`]?.size || 0;
       const pnApproved = approvedOffByKey[`${d}|PN`]?.size || 0;
       dailySummary[d] = {
@@ -2051,6 +2051,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
     const st = staffMap[sw.requester_staff_id];
     if (!st) continue;
     const role = st.staff_type === 'PN' ? 'PN' : 'RN';
+    const isCountedStaff = isStaffCountedInShiftQuota(st, headcountPolicyQueue);
 
     if (sw.request_type === 'PRE_OFF_REQUEST') {
       const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
@@ -2061,10 +2062,10 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
         const key = `${d}|${role}`;
         if (!pendingOffCounter[key]) pendingOffCounter[key] = new Set();
         const baseCount = approvedOffByKey[key]?.size || 0;
-        if (!approvedOffByKey[key]?.has(st.staff_id)) {
+        if (isCountedStaff && !approvedOffByKey[key]?.has(st.staff_id)) {
           pendingOffCounter[key].add(st.staff_id);
         }
-        const rank = baseCount + pendingOffCounter[key].size;
+        const rank = isCountedStaff ? (baseCount + pendingOffCounter[key].size) : 0;
         if (role === 'RN') sum.rnOffPending = pendingOffCounter[key].size;
         else sum.pnOffPending = pendingOffCounter[key].size;
 
@@ -2073,7 +2074,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
           dayNameThai: sum.dayNameThai,
           rank,
           cap,
-          status: rank <= cap ? 'IN_QUOTA' : 'WAITLIST'
+          status: !isCountedStaff || rank <= cap ? 'IN_QUOTA' : 'WAITLIST'
         });
       }
 
@@ -2087,11 +2088,13 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
         queue_rank: worst ? worst.rank : 1,
         queue_cap: worst ? worst.cap : (role === 'RN' ? 3 : 5),
         day_of_week_thai: worst ? worst.dayNameThai : '',
-        queue_label: worst
-          ? (overallStatus === 'IN_QUOTA'
-            ? `คิวที่ ${worst.rank}/${worst.cap} (อยู่ในโควตา ${role})`
-            : `คิวที่ ${worst.rank}/${worst.cap} (สำรอง Waitlist • เกินโควตา ${role} วัน${worst.dayNameThai})`)
-          : '',
+        queue_label: !isCountedStaff
+          ? `ไม่นับกำลัง (ไม่ตัดโควตาหยุด ${role})`
+          : (worst
+            ? (overallStatus === 'IN_QUOTA'
+              ? `คิวที่ ${worst.rank}/${worst.cap} (อยู่ในโควตา ${role})`
+              : `คิวที่ ${worst.rank}/${worst.cap} (สำรอง Waitlist • เกินโควตา ${role} วัน${worst.dayNameThai})`)
+            : ''),
         dates: dateEntries
       };
     } else if (sw.request_type === 'SHIFT_BOOKING') {
@@ -2104,19 +2107,21 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
       const key = `${d}|${role}|${shiftCode}`;
       if (!pendingShiftCounter[key]) pendingShiftCounter[key] = new Set();
       const baseCount = committedShiftByKey[key]?.size || 0;
-      if (!committedShiftByKey[key]?.has(st.staff_id)) {
+      if (isCountedStaff && !committedShiftByKey[key]?.has(st.staff_id)) {
         pendingShiftCounter[key].add(st.staff_id);
       }
-      const rank = baseCount + pendingShiftCounter[key].size;
-      const overallStatus = rank <= cap ? 'IN_QUOTA' : 'WAITLIST';
+      const rank = isCountedStaff ? (baseCount + pendingShiftCounter[key].size) : 0;
+      const overallStatus = !isCountedStaff || rank <= cap ? 'IN_QUOTA' : 'WAITLIST';
       bySwapId[sw.swap_id] = {
         queue_status: overallStatus,
         queue_rank: rank,
         queue_cap: cap,
         day_of_week_thai: sum.dayNameThai,
-        queue_label: overallStatus === 'IN_QUOTA'
-          ? `คิวที่ ${rank}/${cap} (อยู่ในโควตา ${role} กะ ${shiftCode})`
-          : `คิวที่ ${rank}/${cap} (สำรอง Waitlist • เกินโควตา ${role} กะ ${shiftCode})`,
+        queue_label: !isCountedStaff
+          ? `ไม่นับกำลัง (ไม่กินโควตา ${role} กะ ${shiftCode})`
+          : (overallStatus === 'IN_QUOTA'
+            ? `คิวที่ ${rank}/${cap} (อยู่ในโควตา ${role} กะ ${shiftCode})`
+            : `คิวที่ ${rank}/${cap} (สำรอง Waitlist • เกินโควตา ${role} กะ ${shiftCode})`),
         dates: [{ work_date: d, dayNameThai: sum.dayNameThai, rank, cap, status: overallStatus }]
       };
     }
@@ -2131,6 +2136,10 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
  * - PN: ทุกวัน <= 5 คน
  */
 function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, excludeSwapId = null }) {
+  const headcountPolicy = loadShiftHeadcountPolicy(storage);
+  if (!isStaffCountedInShiftQuota(staff, headcountPolicy)) {
+    return { valid: true, skippedNonHeadcount: true };
+  }
   const requestedDates = enumerateDateRange(startDate, endDate || startDate);
   const activeStaff = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
   const staffMap = {};
@@ -2147,7 +2156,7 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
     : [];
 
   for (const d of requestedDates) {
-    const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d });
+    const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicy });
     const cap = role === 'RN' ? dq.rnRequestOffCap : dq.pnRequestOffCap;
 
     const approvedRoleOffIds = new Set();
@@ -2155,7 +2164,7 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
       if (sw.status !== 'APPROVED' || sw.request_type !== 'PRE_OFF_REQUEST') continue;
       if (sw.swap_id === excludeSwapId || sw.requester_staff_id === staff.staff_id) continue;
       const st = staffMap[sw.requester_staff_id];
-      if (!st || st.staff_type !== role) continue;
+      if (!st || st.staff_type !== role || !isStaffCountedInShiftQuota(st, headcountPolicy)) continue;
       const sDate = sw.requester_date;
       const eDate = sw.requester_end_date || sw.requester_date;
       if (d >= sDate && d <= eDate) approvedRoleOffIds.add(sw.requester_staff_id);
@@ -2164,7 +2173,7 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
       if (r.work_date !== d || r.staff_id === staff.staff_id) continue;
       if (!EXPLICIT_LEAVE_CODES.has(r.shift_code)) continue;
       const st = staffMap[r.staff_id];
-      if (st && st.staff_type === role) approvedRoleOffIds.add(r.staff_id);
+      if (st && st.staff_type === role && isStaffCountedInShiftQuota(st, headcountPolicy)) approvedRoleOffIds.add(r.staff_id);
     }
 
     if (approvedRoleOffIds.size + 1 > cap) {

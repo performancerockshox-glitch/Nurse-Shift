@@ -4639,6 +4639,16 @@ async function runVerification() {
       assert.ok(afterPreview.tier_overview.ward_capacity.rn_ot_pool_slots >= prevRnPool, 'เมื่อกัน RN ออกเป็นไม่นับกำลัง Pool OT ของ RN ที่เหลือต้องไม่ลดลง (และเพิ่มขึ้นตามเวรขั้นต่ำที่คืนกลับ)');
       assert.strictEqual(afterPreview.tier_overview.ward_capacity.non_headcount_rn_count, 1);
 
+      // ตรวจว่าในโหมด SEPARATE_NO_QUOTA บุคลากรไม่นับกำลังจะไม่รับโบนัส Tier OT และไม่ถูกปักป้าย ot_in_quota=true
+      const nonHcPnProposal = afterPreview.all_staff.find(r => r.staff_id === pnSupId);
+      assert.ok(nonHcPnProposal, 'ต้องพบรายการ non-headcount ในผล Preview');
+      assert.strictEqual(nonHcPnProposal.request_tier.tier_bonus_shifts, 0, 'บุคลากรไม่นับกำลังต้องไม่ได้รับโบนัส Tier OT');
+      assert.strictEqual(nonHcPnProposal.proposed_ot_shifts, 0, 'โหมด SEPARATE_NO_QUOTA ต้องเติมแค่ครบเกณฑ์ขั้นต่ำ ไม่แจก OT อัตโนมัติให้ผู้ไม่นับกำลัง');
+      for (const sh of (nonHcPnProposal.proposed_shifts || [])) {
+        assert.strictEqual(Boolean(sh.ot_in_quota), false, 'กะของบุคลากรไม่นับกำลังต้องไม่ปักป้าย ot_in_quota=true');
+        assert.ok(!String(sh.reason_th || '').includes('ยังขาดคน'), 'เหตุผลเติมกะของบุคลากรไม่นับกำลังต้องไม่ระบุว่าช่วยแก้กะขาดคน');
+      }
+
       // ตรวจโหมด SKIP ใน Auto-Fill
       saveShiftHeadcountPolicy(storage, {
         counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
@@ -4648,6 +4658,7 @@ async function runVerification() {
       const skippedRow = skipPreview.all_staff.find(r => r.staff_id === pnSupId);
       assert.strictEqual(skippedRow.skipped_by_headcount_policy, true, 'โหมด SKIP ต้องข้ามบุคลากรที่ไม่นับอัตรากำลังออกจาก Auto-Fill');
       assert.strictEqual(skippedRow.proposed_shifts.length, 0);
+      assert.ok(!skipPreview.deficit_staff.some(r => r.staff_id === pnSupId), 'โหมด SKIP ต้องไม่นับผู้ถูกข้ามรวมใน deficit_staff');
 
       // คืนค่าเดิมให้สะอาด
       storage.upsertStaff({ ...sampleRn, count_in_shift_quota: null });

@@ -13,7 +13,7 @@
  */
 
 const { getMonthDays, evaluateUnitMonthRoster } = require('./rosterValidator');
-const { SETTING_KEYS } = require('../config/rosterPolicy');
+const { SETTING_KEYS, ALL_CLINICAL_LADDERS, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { round1, round2, clampNum } = require('../utils/numberUtils');
 
@@ -178,7 +178,7 @@ function computeOrganizationWorkforceAnalysis({ storage, monthStr, profileOverri
 
   const unitReports = [];
   const orgSkillCounter = {};
-  const orgLadderCounter = { HEAD: 0, N4: 0, N3: 0, N2: 0, N1: 0, PN2: 0, PN1: 0, OTHER: 0 };
+  const orgLadderCounter = Object.fromEntries([...ALL_CLINICAL_LADDERS.map(k => [k, 0]), ['OTHER', 0]]);
 
   for (const st of allActiveStaff) {
     const ladder = String(st.clinical_ladder || 'OTHER').toUpperCase();
@@ -222,7 +222,8 @@ function computeOrganizationWorkforceAnalysis({ storage, monthStr, profileOverri
       holidayMap,
       mealGroupMap,
       compensationPolicy,
-      fairTierPolicy
+      fairTierPolicy,
+      shiftHeadcountPolicy: loadShiftHeadcountPolicy(storage)
     });
 
     // 1) วิธี A: Shift-Coverage + Relief Factor (เวร 12 ชม.)

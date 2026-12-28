@@ -11,6 +11,7 @@ const {
   getCurrentThaiDate
 } = require('./rosterValidator');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
+const { loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { reconcileUnitAttendance } = require('./attendanceService');
 const { round1 } = require('../utils/numberUtils');
 
@@ -168,7 +169,8 @@ function buildCommandDashboard(storage, options = {}) {
       holidayMap,
       mealGroupMap,
       compensationPolicy,
-      fairTierPolicy
+      fairTierPolicy,
+      shiftHeadcountPolicy: loadShiftHeadcountPolicy(storage)
     });
 
     const uCrit = Number(evalRes.summary?.criticalCount || 0);
