@@ -15,6 +15,7 @@ const {
   SETTING_KEYS,
   SYSTEM_DEFAULTS,
   isAutoFillNote,
+  isStaffCountedInShiftQuota,
   computeMinShiftsFromHours,
   computePersonalMinimumMetrics
 } = require('../config/rosterPolicy');
@@ -149,12 +150,16 @@ function analyzeStaffRequestsAndTierTargets({
   dailyQuotaByDate = {},
   respectPendingRequests = true,
   tierPolicy = null,
-  autoFitWardQuota = false
+  autoFitWardQuota = false,
+  shiftHeadcountPolicy = null
 }) {
   const pol = sanitizeFairTierPolicy(tierPolicy || {});
   const monthStart = days[0] || '';
   const monthEnd = days[days.length - 1] || '';
   const validDaySet = new Set(days);
+  const countedStaffList = staffList.filter(s => isStaffCountedInShiftQuota(s, shiftHeadcountPolicy));
+  const nonHeadcountRnCount = staffList.filter(s => s.staff_type === 'RN' && !isStaffCountedInShiftQuota(s, shiftHeadcountPolicy)).length;
+  const nonHeadcountPnCount = staffList.filter(s => s.staff_type === 'PN' && !isStaffCountedInShiftQuota(s, shiftHeadcountPolicy)).length;
 
   const isLeaveCode = (code) => {
     const up = String(code || '').trim().toUpperCase();
@@ -306,6 +311,7 @@ function analyzeStaffRequestsAndTierTargets({
 
       map[st.staff_id] = {
         ...b,
+        counts_in_shift_quota: isStaffCountedInShiftQuota(st, shiftHeadcountPolicy),
         tier_id: matched.tier_id,
         tier_index: matched.tier_index,
         tier_label_th: matched.label_th,
@@ -315,8 +321,10 @@ function analyzeStaffRequestsAndTierTargets({
         target_hours: targetShifts * 12,
         expected_ot_shifts: expectedOtShifts
       };
-      if (st.staff_type === 'RN') sumRn += targetShifts;
-      else sumPn += targetShifts;
+      if (isStaffCountedInShiftQuota(st, shiftHeadcountPolicy)) {
+        if (st.staff_type === 'RN') sumRn += targetShifts;
+        else sumPn += targetShifts;
+      }
     }
 
     return {
@@ -373,8 +381,8 @@ function analyzeStaffRequestsAndTierTargets({
     fitLabelTh = `เพดานรวมสูงกว่ากรอบวอร์ด ${projected.projectedTotalShifts - wardMaxTotalSlots} กะ (ระบบจะตัดจบไม่ให้จัดล้นกรอบรายวัน)`;
   }
 
-  const rnStaffCount = staffList.filter(s => s.staff_type === 'RN').length;
-  const pnStaffCount = staffList.length - rnStaffCount;
+  const rnStaffCount = countedStaffList.filter(s => s.staff_type === 'RN').length;
+  const pnStaffCount = countedStaffList.length - rnStaffCount;
   const rnAvgMaxShifts = rnStaffCount > 0 ? Math.round((wardMaxRnSlots / rnStaffCount) * 10) / 10 : 0;
   const pnAvgMaxShifts = pnStaffCount > 0 ? Math.round((wardMaxPnSlots / pnStaffCount) * 10) / 10 : 0;
 
@@ -389,6 +397,8 @@ function analyzeStaffRequestsAndTierTargets({
     ward_capacity: {
       rn_staff_count: rnStaffCount,
       pn_staff_count: pnStaffCount,
+      non_headcount_rn_count: nonHeadcountRnCount,
+      non_headcount_pn_count: nonHeadcountPnCount,
       rn_avg_max_shifts: rnAvgMaxShifts,
       pn_avg_max_shifts: pnAvgMaxShifts,
       rn_ot_pool_slots: Math.max(0, wardMaxRnSlots - (rnStaffCount * baseMinShifts)),

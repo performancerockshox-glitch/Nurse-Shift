@@ -5,7 +5,7 @@
  * - ปลอดภัย PDPA/Security: ไฟล์ Export ไม่ส่งออกรหัสผ่านหรือ PIN Hash และบังคับตรวจสิทธิ์ RBAC/In-Charge ตอน Import
  */
 
-const { DUTY_ROLE_LABELS, RBAC_ROLES, RULES } = require('../config/rosterPolicy');
+const { DUTY_ROLE_LABELS, RBAC_ROLES, RULES, normalizeCountInShiftQuotaFlag } = require('../config/rosterPolicy');
 const { buildZipBuffer, xmlEsc } = require('./docxReportGenerator');
 const { parseXlsxRows, parseCsvLine } = require('./attendanceService');
 
@@ -18,7 +18,7 @@ const STAFF_COLUMNS = Object.freeze([
   { key: 'last_name', header: 'last_name (นามสกุล)*', width: 24, required: true, note: 'จำเป็นต้องระบุ' },
   { key: 'nickname', header: 'nickname (ชื่อเล่น)', width: 21, required: false, note: 'ชื่อเล่นสำหรับแสดงย่อบนตารางเวร' },
   { key: 'staff_type', header: 'staff_type (RN/PN)*', width: 23, required: true, note: 'ระบุ RN (พยาบาลวิชาชีพ) หรือ PN (ผู้ช่วยพยาบาล)' },
-  { key: 'clinical_ladder', header: 'clinical_ladder (ระดับ)', width: 36, required: false, note: 'ใส่รหัสย่อ (HEAD, N4, N3, N2, N1, PN2, PN1) หรือข้อความเต็ม เช่น "HEAD — หัวหน้าหอผู้ป่วย/แผนก" หรือคำเรียกภาษาไทย (ดูชีตคู่มือ)' },
+  { key: 'clinical_ladder', header: 'clinical_ladder (ระดับ)', width: 36, required: false, note: 'ใส่รหัสย่อ (HEAD, N4, N3, N2, N1, PN2, PN1, PN0) หรือข้อความเต็ม เช่น "HEAD — หัวหน้าหอผู้ป่วย/แผนก" หรือคำเรียกภาษาไทย (ดูชีตคู่มือ)' },
   { key: 'license_no', header: 'license_no (เลขใบประกอบ RN)', width: 30, required: false, note: 'เลขใบอนุญาตประกอบวิชาชีพสภาการพยาบาล (เฉพาะ RN)' },
   { key: 'license_expiry_date', header: 'license_expiry_date (หมดอายุ)', width: 30, required: false, note: 'รูปแบบ YYYY-MM-DD (เช่น 2029-12-31)' },
   { key: 'primary_unit_code', header: 'primary_unit_code (รหัส/ชื่อแผนก)', width: 34, required: false, note: 'ใส่รหัสแผนก (unit_code), unit_id หรือชื่อแผนกตามชีต "คู่มือและรหัสแผนก"' },
@@ -26,6 +26,7 @@ const STAFF_COLUMNS = Object.freeze([
   { key: 'skills', header: 'skills (ทักษะ คั่นด้วย ,)', width: 32, required: false, note: 'เช่น In-Charge, ACLS, Bedside RN (คั่นด้วยเครื่องหมายจุลภาค)' },
   { key: 'is_in_charge', header: 'is_in_charge (หัวหน้าเวร 1/0)', width: 29, required: false, note: 'ระบุ 1 หรือ ใช่ ได้เฉพาะ RN เท่านั้น (PN ต้องเป็น 0)' },
   { key: 'is_float_pool', header: 'is_float_pool (พูลกลาง 1/0)', width: 28, required: false, note: 'ระบุ 1 หากเป็นบุคลากรพูลกลางช่วยได้หลายวอร์ด' },
+  { key: 'count_in_shift_quota', header: 'count_in_shift_quota (นับอัตรากำลัง AUTO/1/0)', width: 42, required: false, note: 'AUTO หรือเว้นว่าง = ตามนโยบายระดับในระบบ, 1/ใช่ = นับเป็นอัตรากำลัง, 0/ไม่ใช่ = ไม่นับ (Supernumerary)' },
   { key: 'base_off_quota', header: 'base_off_quota (โควตาหยุด)', width: 28, required: false, note: 'ตัวเลข 0–31 (เว้นว่างเพื่อใช้ค่ามาตรฐานแผนก)' },
   { key: 'username', header: 'username (ชื่อผู้ใช้)', width: 23, required: false, note: 'ชื่อล็อกอินเข้าระบบ (เว้นว่างจะใช้รหัสพนักงานอัตโนมัติ)' },
   { key: 'rbac_role', header: 'rbac_role (สิทธิ์ระบบ)', width: 24, required: false, note: 'RN, PN, HEAD_NURSE หรือ ADMIN (ขึ้นอยู่กับสิทธิ์ผู้นำเข้า)' },
@@ -78,6 +79,12 @@ const CLINICAL_LADDER_OPTIONS = Object.freeze([
     staffType: 'PN',
     label: 'PN1 — ผู้ช่วยพยาบาลปฏิบัติการ',
     aliases: ['PN1', 'ผู้ช่วยพยาบาลปฏิบัติการ', 'ผู้ช่วยปฏิบัติการ', 'ผู้ช่วยพยาบาล', 'ผู้ช่วย']
+  },
+  {
+    code: 'PN0',
+    staffType: 'PN',
+    label: 'PN0 — ผู้ช่วยพยาบาลใหม่ (New PN)',
+    aliases: ['PN0', 'NEW PN', 'NEW_PN', 'ผู้ช่วยพยาบาลใหม่', 'ผู้ช่วยใหม่', 'ผู้ช่วยจบใหม่']
   }
 ]);
 
@@ -104,14 +111,14 @@ function normalizeClinicalLadder(rawVal, staffType = 'RN', fallbackLadder = '') 
 
   let resolvedCode = '';
 
-  // 1) ตรงกับรหัสมาตรฐาน (HEAD, N1-N5, PN1-PN3)
-  if (/^(HEAD|N[1-5]|PN[1-3])$/.test(upper)) {
+  // 1) ตรงกับรหัสมาตรฐาน (HEAD, N1-N5, PN0-PN3)
+  if (/^(HEAD|N[1-5]|PN[0-3])$/.test(upper)) {
     resolvedCode = upper;
   }
 
   // 2) รูปแบบข้อความเต็มที่ขึ้นต้นด้วยรหัส เช่น "HEAD — หัวหน้าหอผู้ป่วย/แผนก", "N2 - พยาบาลปฏิบัติการ"
   if (!resolvedCode) {
-    const prefixMatch = collapsed.match(/^(HEAD|N[1-5]|PN[1-3])(?:\s*[\u2014\u2013\-:|/(].*|\s+.*)$/i);
+    const prefixMatch = collapsed.match(/^(HEAD|N[1-5]|PN[0-3])(?:\s*[\u2014\u2013\-:|/(].*|\s+.*)$/i);
     if (prefixMatch) {
       resolvedCode = prefixMatch[1].toUpperCase();
     }
@@ -134,6 +141,8 @@ function normalizeClinicalLadder(rawVal, staffType = 'RN', fallbackLadder = '') 
       resolvedCode = 'N4';
     } else if (lower.includes('ผู้ช่วย') && (lower.includes('อาวุโส') || lower.includes('ชำนาญ'))) {
       resolvedCode = 'PN2';
+    } else if (lower.includes('ผู้ช่วย') && (lower.includes('ใหม่') || lower.includes('จบใหม่'))) {
+      resolvedCode = 'PN0';
     } else if (lower.includes('ผู้ช่วย')) {
       resolvedCode = 'PN1';
     } else if (lower.includes('อาวุโส') || lower.includes('ชำนาญการ')) {
@@ -141,7 +150,7 @@ function normalizeClinicalLadder(rawVal, staffType = 'RN', fallbackLadder = '') 
     } else if (lower.includes('ปฏิบัติการ')) {
       resolvedCode = 'N2';
     } else if (lower.includes('ใหม่') || lower.includes('จบใหม่')) {
-      resolvedCode = 'N1';
+      resolvedCode = staffType === 'PN' ? 'PN0' : 'N1';
     }
   }
 
@@ -151,11 +160,11 @@ function normalizeClinicalLadder(rawVal, staffType = 'RN', fallbackLadder = '') 
       isValid: false,
       normalizedFromAlias: false,
       rawInput: rawStr,
-      error: `ระดับ clinical_ladder ไม่ถูกต้อง ("${rawStr}") — รองรับ HEAD, N4, N3, N2, N1, PN2, PN1 หรือชื่อระดับภาษาไทย`
+      error: `ระดับ clinical_ladder ไม่ถูกต้อง ("${rawStr}") — รองรับ HEAD, N4, N3, N2, N1, PN2, PN1, PN0 หรือชื่อระดับภาษาไทย`
     };
   }
 
-  const isPnCode = /^PN[1-3]$/.test(resolvedCode);
+  const isPnCode = /^PN[0-3]$/.test(resolvedCode);
   const isRnCode = resolvedCode === 'HEAD' || /^N[1-5]$/.test(resolvedCode);
   if (staffType === 'PN' && isRnCode) {
     return {
@@ -163,7 +172,7 @@ function normalizeClinicalLadder(rawVal, staffType = 'RN', fallbackLadder = '') 
       isValid: false,
       normalizedFromAlias: resolvedCode !== upper,
       rawInput: rawStr,
-      error: `ผู้ช่วยพยาบาล (PN) ไม่สามารถใช้ระดับ "${resolvedCode}" ได้ (ต้องเป็น PN1 หรือ PN2)`
+      error: `ผู้ช่วยพยาบาล (PN) ไม่สามารถใช้ระดับ "${resolvedCode}" ได้ (ต้องเป็น PN0, PN1 หรือ PN2)`
     };
   }
   if (staffType === 'RN' && isPnCode) {
@@ -424,6 +433,7 @@ function staffRecordToRow(st, unitMap) {
     skillsStr,
     st.is_in_charge ? '1' : '0',
     st.is_float_pool ? '1' : '0',
+    st.count_in_shift_quota === null || st.count_in_shift_quota === undefined ? 'AUTO' : (st.count_in_shift_quota ? '1' : '0'),
     st.base_off_quota !== null && st.base_off_quota !== undefined ? String(st.base_off_quota) : '',
     st.username || '',
     st.rbac_role || st.system_role || (st.staff_type === 'PN' ? 'PN' : 'RN'),
@@ -440,19 +450,19 @@ function generateStaffTemplate({ storage, format = 'xlsx' }) {
     [
       '', 'EMP-NEW-001', '10090001', 'พว.', 'สมใจ', 'นำทีม', 'ใจ',
       'RN', 'HEAD — หัวหน้าหอผู้ป่วย/แผนก', 'ว.44-1-99000', '2030-12-31', firstUnitCode,
-      '081-111-2222', 'In-Charge, ACLS, Management', '1', '0', '',
+      '081-111-2222', 'In-Charge, ACLS, Management', '1', '0', 'AUTO', '',
       'rn.somjai', 'HEAD_NURSE', '1234', 'ACTIVE'
     ],
     [
       '', 'EMP-NEW-002', '10090002', 'พว.', 'สมหญิง', 'ใจดี', 'หญิง',
       'RN', 'N2 — พยาบาลวิชาชีพปฏิบัติการ', 'ว.44-1-99001', '2029-12-31', firstUnitCode,
-      '081-234-5678', 'In-Charge, ACLS, Bedside RN', '1', '0', '',
+      '081-234-5678', 'In-Charge, ACLS, Bedside RN', '1', '0', 'AUTO', '',
       'rn.somying', 'RN', '1234', 'ACTIVE'
     ],
     [
       '', 'EMP-NEW-003', '10090003', 'ผช.', 'มานี', 'รักงาน', 'นี',
       'PN', 'PN1 — ผู้ช่วยพยาบาลปฏิบัติการ', '', '', firstUnitCode,
-      '089-876-5432', 'Vital Signs, Bedside Support', '0', '0', '',
+      '089-876-5432', 'Vital Signs, Bedside Support', '0', '0', 'AUTO', '',
       'pn.manee', 'PN', '1234', 'ACTIVE'
     ]
   ];
@@ -557,6 +567,7 @@ function normalizeHeaderKey(rawHeader) {
   if (s.includes('ทักษะ') || s.includes('skill')) return 'skills';
   if (s.includes('หัวหน้าเวร') || s.includes('incharge')) return 'is_in_charge';
   if (s.includes('พูล') || s.includes('float')) return 'is_float_pool';
+  if (s.includes('นับอัตรากำลัง') || s.includes('นับกำลัง') || s.includes('supernumerary')) return 'count_in_shift_quota';
   if (s.includes('โควตาหยุด') || s.includes('off_quota')) return 'base_off_quota';
   if (s.includes('ชื่อผู้ใช้') || s === 'user') return 'username';
   if (s.includes('สิทธิ์') || s === 'role') return 'rbac_role';
@@ -794,6 +805,9 @@ function previewStaffImport({
       skills: raw.skills ? raw.skills.split(',').map(x => x.trim()).filter(Boolean) : (matchedExisting?.skills || []),
       is_in_charge: staffType === 'RN' ? isInCharge : false,
       is_float_pool: parseBoolCell(raw.is_float_pool, matchedExisting ? Boolean(matchedExisting.is_float_pool) : false),
+      count_in_shift_quota: raw.count_in_shift_quota !== ''
+        ? normalizeCountInShiftQuotaFlag(raw.count_in_shift_quota)
+        : (matchedExisting ? (matchedExisting.count_in_shift_quota ?? null) : null),
       base_off_quota: baseOffQuota,
       username: usernameNorm || undefined,
       rbac_role: requestedRole,

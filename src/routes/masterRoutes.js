@@ -17,6 +17,8 @@ const {
   normalizeBookingOpenHour,
   formatBookingOpenTime,
   resolveHorizonSettings,
+  loadShiftHeadcountPolicy,
+  saveShiftHeadcountPolicy,
   resolveHospitalName,
   getPublicPolicySummary
 } = require('../config/rosterPolicy');
@@ -38,6 +40,7 @@ async function handleMasterRoutes(req, res, ctx) {
       if (!requireAuth(MANAGER_ROLES)) return true;
       const dbSettings = storage.getSettingsMap();
       const horizonPol = resolveHorizonSettings(storage);
+      const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
       sendJson(res, 200, {
         success: true,
         data: {
@@ -47,9 +50,10 @@ async function handleMasterRoutes(req, res, ctx) {
           booking_open_day: horizonPol.openDay,
           booking_open_hour: horizonPol.openHour,
           has_master_password: Boolean(dbSettings.clear_roster_password_hash),
-          auto_approve_policy: loadAutoApprovePolicy(storage)
+          auto_approve_policy: loadAutoApprovePolicy(storage),
+          shift_headcount_policy: shiftHeadcountPolicy
         },
-        policy: getPublicPolicySummary(horizonPol)
+        policy: getPublicPolicySummary(horizonPol, shiftHeadcountPolicy)
       });
       return true;
     }
@@ -83,11 +87,15 @@ async function handleMasterRoutes(req, res, ctx) {
       if (body.clear_roster_password !== undefined && String(body.clear_roster_password).trim()) {
         storage.setSetting('clear_roster_password_hash', hashPin(body.clear_roster_password), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)');
       }
+      if (body.shift_headcount_policy && typeof body.shift_headcount_policy === 'object') {
+        saveShiftHeadcountPolicy(storage, body.shift_headcount_policy);
+      }
       const horizonPol = resolveHorizonSettings(storage);
+      const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
       logAudit({
         action: 'UPDATE_SETTINGS',
         unit_id: null,
-        detail: `อัปเดตค่าตั้งค่าระบบกลาง (จำกัดจองล่วงหน้า: ${horizonPol.enabled ? `เปิด สูงสุด ${horizonPol.maxMonths} เดือน • เปิดรอบวันที่ ${horizonPol.openDay} เวลา ${formatBookingOpenTime(horizonPol.openHour)} น.` : 'ปิดจำกัดล่วงหน้า'})`
+        detail: `อัปเดตค่าตั้งค่าระบบกลาง (จำกัดจองล่วงหน้า: ${horizonPol.enabled ? `เปิด สูงสุด ${horizonPol.maxMonths} เดือน • เปิดรอบวันที่ ${horizonPol.openDay} เวลา ${formatBookingOpenTime(horizonPol.openHour)} น.` : 'ปิดจำกัดล่วงหน้า'} • ระดับที่นับอัตรากำลัง: [${shiftHeadcountPolicy.counted_ladders.join(', ') || 'ไม่มี'}])`
       });
       const updated = storage.getSettingsMap();
       sendJson(res, 200, {
@@ -99,9 +107,10 @@ async function handleMasterRoutes(req, res, ctx) {
           booking_open_day: horizonPol.openDay,
           booking_open_hour: horizonPol.openHour,
           has_master_password: Boolean(updated.clear_roster_password_hash),
-          auto_approve_policy: loadAutoApprovePolicy(storage)
+          auto_approve_policy: loadAutoApprovePolicy(storage),
+          shift_headcount_policy: shiftHeadcountPolicy
         },
-        policy: getPublicPolicySummary(horizonPol)
+        policy: getPublicPolicySummary(horizonPol, shiftHeadcountPolicy)
       });
       return true;
     }

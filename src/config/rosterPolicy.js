@@ -85,9 +85,12 @@ const DUTY_ROLE_LABELS = Object.freeze({
   IN_CHARGE_ZONE: 'หัวหน้าเวรรวม'
 });
 
+const ALL_CLINICAL_LADDERS = Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']);
+
 const SETTING_KEYS = Object.freeze({
   AUTO_APPROVE_POLICY: 'auto_approve_policy_json',
   FAIR_TIER_POLICY: 'fair_request_tier_policy_json',
+  SHIFT_HEADCOUNT_POLICY: 'shift_headcount_policy_json',
   DEFICIT_DAY_ONLY_STAFF: 'deficit_autofill_day_only_staff',
   WORKFORCE_STRATEGY_PROFILE: 'workforce_strategy_profile',
   ADVANCE_BOOKING_LIMIT_ENABLED: 'advance_booking_limit_enabled',
@@ -142,6 +145,12 @@ const SYSTEM_DEFAULTS = Object.freeze({
     deduct_leave_from_min_hours: true,
     auto_mark_ot_above_min: true,
     allow_ot_above_ward_cap: false
+  }),
+  DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
+    // ตัวเลือก A (Whitelist): ระดับที่อยู่ในรายการนี้นับเป็นอัตรากำลังลงกะ นอกเหนือจากนี้ไม่นับ (Supernumerary)
+    counted_ladders: Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']),
+    // พฤติกรรม Auto-Fill สำหรับผู้ที่ไม่นับเป็นอัตรากำลัง: 'SEPARATE_NO_QUOTA' | 'SKIP'
+    auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
   })
 });
 
@@ -264,13 +273,82 @@ function isAutoApproveRecord(swap) {
     String(swap.reviewed_by || '').includes(SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH);
 }
 
+function normalizeCountInShiftQuotaFlag(val) {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val === 0 ? false : (val === 1 ? true : null);
+  const s = String(val).trim().toLowerCase();
+  if (!s || ['auto', 'default', 'null', 'ตามนโยบาย', 'อัตโนมัติ'].includes(s)) return null;
+  if (['1', 'true', 'yes', 'y', 'on', 'ใช่', 'นับ', 'นับกำลัง', 'เปิด'].includes(s)) return true;
+  if (['0', 'false', 'no', 'n', 'off', 'ไม่ใช่', 'ไม่นับ', 'ไม่นับกำลัง', 'ปิด', 'supernumerary'].includes(s)) return false;
+  return null;
+}
+
+function sanitizeShiftHeadcountPolicy(raw = {}) {
+  const def = SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY;
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawList = Array.isArray(src.counted_ladders) ? src.counted_ladders : def.counted_ladders;
+  const cleanLadders = Array.from(
+    new Set(rawList.map(x => String(x || '').trim().toUpperCase()).filter(Boolean))
+  );
+  const modeRaw = String(src.auto_fill_non_headcount || def.auto_fill_non_headcount).trim().toUpperCase();
+  const autoFillMode = modeRaw === 'SKIP' ? 'SKIP' : 'SEPARATE_NO_QUOTA';
+  return {
+    counted_ladders: cleanLadders,
+    auto_fill_non_headcount: autoFillMode
+  };
+}
+
+function loadShiftHeadcountPolicy(storage = null) {
+  try {
+    if (!storage || typeof storage.getSettingsMap !== 'function') {
+      return sanitizeShiftHeadcountPolicy({});
+    }
+    const map = storage.getSettingsMap() || {};
+    const raw = map[SETTING_KEYS.SHIFT_HEADCOUNT_POLICY];
+    if (!raw) return sanitizeShiftHeadcountPolicy({});
+    return sanitizeShiftHeadcountPolicy(JSON.parse(raw));
+  } catch {
+    return sanitizeShiftHeadcountPolicy({});
+  }
+}
+
+function saveShiftHeadcountPolicy(storage, patch = {}) {
+  const current = loadShiftHeadcountPolicy(storage);
+  const merged = sanitizeShiftHeadcountPolicy({
+    ...current,
+    ...(patch && typeof patch === 'object' ? patch : {})
+  });
+  if (storage && typeof storage.setSetting === 'function') {
+    storage.setSetting(
+      SETTING_KEYS.SHIFT_HEADCOUNT_POLICY,
+      JSON.stringify(merged),
+      'นโยบายการนับอัตรากำลังในการลงกะตามระดับ Clinical Ladder (Shift Headcount Eligibility)'
+    );
+  }
+  return merged;
+}
+
+function isStaffCountedInShiftQuota(staff, headcountPolicy = null) {
+  if (!staff) return false;
+  const override = normalizeCountInShiftQuotaFlag(staff.count_in_shift_quota);
+  if (override === true) return true;
+  if (override === false) return false;
+  const pol = headcountPolicy ? sanitizeShiftHeadcountPolicy(headcountPolicy) : SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY;
+  const ladder = String(staff.clinical_ladder || '').trim().toUpperCase();
+  if (!ladder) return false;
+  return pol.counted_ladders.includes(ladder);
+}
+
 /**
  * ตรวจว่าช่องเวรทำงานนี้นับรวมในกรอบโควตาอัตรากำลังรายวันของหอผู้ป่วยหรือไม่ (SSOT)
+ * - หากบุคลากรถูกตั้งค่าไม่นับเป็นอัตรากำลัง (Supernumerary หรืออยู่นอก Whitelist) -> คืนค่า false ทันที
  * - เวรปกติ (!is_overtime) และ เวร OT ในกรอบวอร์ด (is_overtime && ot_in_quota) -> นับรวมในกรอบวอร์ด 100% (ป้องกันจัดคนล้นวอร์ด)
  * - เวรเสริมพิเศษนอกกรอบ (is_overtime && !ot_in_quota) -> ไม่กินโควตาปกติ (เฉพาะหัวหน้า Override เอง)
  */
-function countsTowardDailyQuota(cell) {
+function countsTowardDailyQuota(cell, staff = null, headcountPolicy = null) {
   if (!cell) return false;
+  if (staff && !isStaffCountedInShiftQuota(staff, headcountPolicy)) return false;
   return !cell.is_overtime || Boolean(cell.ot_in_quota);
 }
 
@@ -337,7 +415,7 @@ function resolveHospitalName(storage = null, config = null) {
 /**
  * ส่งออกสรุปกติการะบบ (SSOT) สำหรับให้ Frontend แสดงผลโดยไม่ต้อง Hardcode
  */
-function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI) {
+function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI, headcountPolicy = null) {
   const isObj = horizonOrHour && typeof horizonOrHour === 'object';
   const limitEnabled = isObj ? (horizonOrHour.enabled !== false) : true;
   const maxMonths = isObj
@@ -347,6 +425,9 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
     ? clampBookingOpenDay(horizonOrHour.openDay)
     : SYSTEM_DEFAULTS.BOOKING_OPEN_DAY;
   const openHour = normalizeBookingOpenHour(isObj ? horizonOrHour.openHour : horizonOrHour);
+  const resolvedHeadcount = headcountPolicy
+    ? sanitizeShiftHeadcountPolicy(headcountPolicy)
+    : sanitizeShiftHeadcountPolicy({});
   return {
     defaultHospitalName: SYSTEM_DEFAULTS.HOSPITAL_NAME,
     stdHoursPerDay: SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
@@ -368,6 +449,12 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
       ...SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY,
       tiers: SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
     },
+    allClinicalLadders: [...ALL_CLINICAL_LADDERS],
+    defaultShiftHeadcountPolicy: {
+      ...SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY,
+      counted_ladders: [...SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY.counted_ladders]
+    },
+    shiftHeadcountPolicy: resolvedHeadcount,
     settingKeys: { ...SETTING_KEYS },
     dutyRoleLabels: { ...DUTY_ROLE_LABELS },
     fairness: {
@@ -419,6 +506,7 @@ module.exports = {
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
   LOCKED_SHIFT_CODES,
+  ALL_CLINICAL_LADDERS,
   ROLE_GROUPS,
   DUTY_ROLE_LABELS,
   SETTING_KEYS,
@@ -436,6 +524,11 @@ module.exports = {
   isAutoFillNote,
   stripAutoFillPrefix,
   isAutoApproveRecord,
+  normalizeCountInShiftQuotaFlag,
+  sanitizeShiftHeadcountPolicy,
+  loadShiftHeadcountPolicy,
+  saveShiftHeadcountPolicy,
+  isStaffCountedInShiftQuota,
   countsTowardDailyQuota,
   computeMinShiftsFromHours,
   computePersonalMinimumMetrics,

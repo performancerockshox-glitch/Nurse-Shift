@@ -25,6 +25,7 @@ const {
   ROSTER_STATUS,
   REQUEST_TYPES,
   resolveHorizonSettings,
+  loadShiftHeadcountPolicy,
   getPublicPolicySummary
 } = require('../config/rosterPolicy');
 const {
@@ -259,6 +260,7 @@ function createApiHandler(storage, config = {}) {
     const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
     const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
     const fairTierPolicy = loadFairTierPolicy(storage);
+    const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
     const horizon = checkHorizon(monthStr);
 
     const evaluation = evaluateUnitMonthRoster({
@@ -272,7 +274,8 @@ function createApiHandler(storage, config = {}) {
       holidayMap,
       mealGroupMap,
       compensationPolicy,
-      fairTierPolicy
+      fairTierPolicy,
+      shiftHeadcountPolicy
     });
     const allPoolStats = evaluateUnitMonthRoster({
       unit,
@@ -285,7 +288,8 @@ function createApiHandler(storage, config = {}) {
       holidayMap,
       mealGroupMap,
       compensationPolicy,
-      fairTierPolicy
+      fairTierPolicy,
+      shiftHeadcountPolicy
     }).staffStats;
 
     const monthEntries = rosterEntries.filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1]);
@@ -434,6 +438,7 @@ function createApiHandler(storage, config = {}) {
       pendingSimulation,
       compensationPolicy,
       fairTierPolicy,
+      shiftHeadcountPolicy,
       rosterEntries: monthEntries,
       evaluation
     };
@@ -594,7 +599,7 @@ function createApiHandler(storage, config = {}) {
       if (req.method === 'GET' && pathname === '/api/policy') {
         return sendJson(res, 200, {
           success: true,
-          policy: getPublicPolicySummary(getHorizonPolicy())
+          policy: getPublicPolicySummary(getHorizonPolicy(), loadShiftHeadcountPolicy(storage))
         });
       }
 

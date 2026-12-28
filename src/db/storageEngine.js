@@ -211,6 +211,7 @@ class StorageEngine {
         skills_json TEXT NOT NULL DEFAULT '[]',
         is_in_charge INTEGER NOT NULL DEFAULT 0,
         is_float_pool INTEGER NOT NULL DEFAULT 0,
+        count_in_shift_quota INTEGER DEFAULT NULL,
         base_off_quota INTEGER,
         meal_group_id TEXT DEFAULT NULL,
         pin_hash TEXT DEFAULT '',
@@ -544,6 +545,7 @@ class StorageEngine {
     safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN rn_meal_rate REAL NOT NULL DEFAULT 0');
     safeAlter('ALTER TABLE nurse_shift_definitions ADD COLUMN pn_meal_rate REAL NOT NULL DEFAULT 0');
     safeAlter('ALTER TABLE m_nursing_staff ADD COLUMN meal_group_id TEXT DEFAULT NULL');
+    safeAlter('ALTER TABLE m_nursing_staff ADD COLUMN count_in_shift_quota INTEGER DEFAULT NULL');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_rn_off_override INTEGER');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_pn_off_override INTEGER');
     safeAlter("ALTER TABLE nurse_roster_schedules ADD COLUMN badge_color TEXT DEFAULT ''");
@@ -1705,7 +1707,7 @@ class StorageEngine {
     const assignedUnitsMap = this.getStaffAssignedUnitsMap();
     let list;
     if (this.sqliteDb) {
-      list = this.sqliteDb.prepare("SELECT * FROM m_nursing_staff ORDER BY CASE staff_type WHEN 'RN' THEN 1 ELSE 2 END, CASE clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 WHEN 'N1' THEN 5 WHEN 'PN2' THEN 6 ELSE 7 END, staff_id ASC").all().map(s => {
+      list = this.sqliteDb.prepare("SELECT * FROM m_nursing_staff ORDER BY CASE staff_type WHEN 'RN' THEN 1 ELSE 2 END, CASE clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 WHEN 'N1' THEN 5 WHEN 'PN2' THEN 6 WHEN 'PN1' THEN 7 WHEN 'PN0' THEN 8 ELSE 9 END, staff_id ASC").all().map(s => {
         const assignedUnits = assignedUnitsMap[s.staff_id] ? [...assignedUnitsMap[s.staff_id]] : [];
         if (s.primary_unit_id && !assignedUnits.includes(s.primary_unit_id)) {
           assignedUnits.unshift(s.primary_unit_id);
@@ -1715,6 +1717,7 @@ class StorageEngine {
           sap_id: String(s.sap_id || '').trim(),
           nickname: String(s.nickname || '').trim(),
           base_off_quota: s.base_off_quota !== null && s.base_off_quota !== undefined ? Number(s.base_off_quota) : null,
+          count_in_shift_quota: s.count_in_shift_quota === null || s.count_in_shift_quota === undefined ? null : Boolean(Number(s.count_in_shift_quota)),
           meal_group_id: s.meal_group_id ? String(s.meal_group_id).trim() : null,
           skills: JSON.parse(s.skills_json || '[]'),
           is_in_charge: s.staff_type === 'RN' ? Boolean(s.is_in_charge) : false,
@@ -1734,6 +1737,7 @@ class StorageEngine {
           sap_id: String(s.sap_id || '').trim(),
           nickname: String(s.nickname || '').trim(),
           base_off_quota: s.base_off_quota !== null && s.base_off_quota !== undefined ? Number(s.base_off_quota) : null,
+          count_in_shift_quota: s.count_in_shift_quota === null || s.count_in_shift_quota === undefined ? null : Boolean(s.count_in_shift_quota),
           meal_group_id: s.meal_group_id ? String(s.meal_group_id).trim() : null,
           skills: Array.isArray(s.skills) ? s.skills : [],
           is_in_charge: s.staff_type === 'RN' ? Boolean(s.is_in_charge) : false,
@@ -1850,6 +1854,11 @@ class StorageEngine {
       skills: parsedSkills,
       is_in_charge: resolvedInCharge,
       is_float_pool: st.is_float_pool !== undefined ? Boolean(st.is_float_pool) : Boolean(prevStaff?.is_float_pool),
+      count_in_shift_quota: st.count_in_shift_quota !== undefined
+        ? (st.count_in_shift_quota === null || st.count_in_shift_quota === '' || String(st.count_in_shift_quota).toLowerCase() === 'auto'
+          ? null
+          : Boolean(st.count_in_shift_quota && st.count_in_shift_quota !== '0' && String(st.count_in_shift_quota).toLowerCase() !== 'false'))
+        : (prevStaff?.count_in_shift_quota === undefined ? null : prevStaff.count_in_shift_quota),
       base_off_quota: baseOffQuota,
       meal_group_id: resolvedMealGroupId,
       pin_hash: resolvedPinHash,
@@ -1866,8 +1875,8 @@ class StorageEngine {
         INSERT INTO m_nursing_staff (
           staff_id, employee_code, sap_id, prefix, first_name, last_name, nickname, staff_type,
           clinical_ladder, license_no, license_expiry_date, primary_unit_id,
-          phone, skills_json, is_in_charge, is_float_pool, base_off_quota, meal_group_id, pin_hash, system_role, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          phone, skills_json, is_in_charge, is_float_pool, count_in_shift_quota, base_off_quota, meal_group_id, pin_hash, system_role, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(staff_id) DO UPDATE SET
           employee_code = excluded.employee_code,
           sap_id = excluded.sap_id,
@@ -1884,6 +1893,7 @@ class StorageEngine {
           skills_json = excluded.skills_json,
           is_in_charge = excluded.is_in_charge,
           is_float_pool = excluded.is_float_pool,
+          count_in_shift_quota = excluded.count_in_shift_quota,
           base_off_quota = excluded.base_off_quota,
           meal_group_id = excluded.meal_group_id,
           pin_hash = excluded.pin_hash,
@@ -1893,7 +1903,9 @@ class StorageEngine {
         record.staff_id, record.employee_code, record.sap_id, record.prefix, record.first_name, record.last_name, record.nickname,
         record.staff_type, record.clinical_ladder, record.license_no, record.license_expiry_date,
         record.primary_unit_id, record.phone, JSON.stringify(record.skills),
-        record.is_in_charge ? 1 : 0, record.is_float_pool ? 1 : 0, record.base_off_quota, record.meal_group_id,
+        record.is_in_charge ? 1 : 0, record.is_float_pool ? 1 : 0,
+        record.count_in_shift_quota === null ? null : (record.count_in_shift_quota ? 1 : 0),
+        record.base_off_quota, record.meal_group_id,
         record.pin_hash, record.system_role, record.status
       );
       if (record.primary_unit_id) {

@@ -353,7 +353,7 @@ const TABLE_SPECS = [
     columns: [
       'staff_id', 'employee_code', 'sap_id', 'prefix', 'first_name', 'last_name', 'nickname',
       'staff_type', 'clinical_ladder', 'license_no', 'license_expiry_date', 'primary_unit_id',
-      'phone', 'skills_json', 'is_in_charge', 'is_float_pool', 'base_off_quota',
+      'phone', 'skills_json', 'is_in_charge', 'is_float_pool', 'count_in_shift_quota', 'base_off_quota',
       'meal_group_id', 'pin_hash', 'system_role', 'status'
     ],
     jsonbCols: new Set(['skills_json']),
@@ -379,6 +379,7 @@ const TABLE_SPECS = [
           skills_json: JSON.stringify(skillsArr),
           is_in_charge: Boolean(s.is_in_charge),
           is_float_pool: Boolean(s.is_float_pool),
+          count_in_shift_quota: s.count_in_shift_quota === null || s.count_in_shift_quota === undefined ? null : Boolean(s.count_in_shift_quota),
           base_off_quota: numOrNull(s.base_off_quota),
           meal_group_id: (rawMg && validMealGroups.has(rawMg)) ? rawMg : null,
           pin_hash: String(s.pin_hash || ''),
@@ -405,6 +406,7 @@ const TABLE_SPECS = [
         skills: parseJsonSafe(r.skills_json, []),
         is_in_charge: Boolean(r.is_in_charge),
         is_float_pool: Boolean(r.is_float_pool),
+        count_in_shift_quota: r.count_in_shift_quota === null || r.count_in_shift_quota === undefined ? null : Boolean(r.count_in_shift_quota),
         base_off_quota: numOrNull(r.base_off_quota),
         meal_group_id: r.meal_group_id ? String(r.meal_group_id) : null,
         pin_hash: String(r.pin_hash || ''),
@@ -1171,6 +1173,7 @@ class PostgresAdapter {
     const client = await pool.connect();
     try {
       await client.query(schemaSql);
+      await client.query('ALTER TABLE m_nursing_staff ADD COLUMN IF NOT EXISTS count_in_shift_quota BOOLEAN DEFAULT NULL');
     } finally {
       client.release();
     }

@@ -498,9 +498,11 @@
               </span>
             `;
           }).join('')
-          : (row.shifts_needed > 0
-            ? `<span class="deficit-empty-note">${esc(row.unfilled_reason || 'ไม่พบวันว่างที่ผ่านกฎความปลอดภัยและโควตาแผนก')}</span>`
-            : '<span class="deficit-ok-note">ครบตามโควตาเป้าหมายแล้ว</span>');
+          : (row.skipped_by_headcount_policy
+            ? '<span class="deficit-ok-note">ข้ามตามนโยบายไม่นับอัตรากำลัง (จัดมือเอง)</span>'
+            : (row.shifts_needed > 0
+              ? `<span class="deficit-empty-note">${esc(row.unfilled_reason || 'ไม่พบวันว่างที่ผ่านกฎความปลอดภัยและโควตาแผนก')}</span>`
+              : '<span class="deficit-ok-note">ครบตามโควตาเป้าหมายแล้ว</span>'));
 
         const unfilledNote = (row.unfilled_shifts_count > 0 && hasChips)
           ? `<div class="deficit-unfilled-warn">เติมได้ไม่ถึงเพดานอีก ${row.unfilled_shifts_count} กะ (${esc(row.unfilled_reason)})</div>`
@@ -515,6 +517,7 @@
               <div class="deficit-staff-name">
                 <span class="deficit-role-tag ${roleCls}">${esc(row.staff_type)}</span>
                 <strong>${esc(row.full_name)}</strong>
+                ${row.counts_in_shift_quota === false ? '<span class="non-headcount-badge" title="ไม่ถูกนับรวมเป็นอัตรากำลังในโควตา Min/Max วอร์ด">ไม่นับกำลัง</span>' : ''}
               </div>
               <div class="deficit-staff-sub">
                 <span>${esc(row.clinical_ladder || '')}${rt ? ` • D:${rt.request_count_d} N:${rt.request_count_n} OFF:${rt.request_count_off}` : ''}${row.pending_hours_counted > 0 ? ` • ค้างอนุมัติ +${row.pending_hours_counted} ชม.` : ''}</span>

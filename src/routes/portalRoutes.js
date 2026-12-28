@@ -13,6 +13,7 @@ const {
   RULES,
   SYSTEM_DEFAULTS,
   getDayOfWeekOffCap,
+  loadShiftHeadcountPolicy,
   resolveHospitalName,
   getPublicPolicySummary
 } = require('../config/rosterPolicy');
@@ -76,7 +77,7 @@ async function handlePortalRoutes(req, res, ctx) {
       hospitalName: resolveHospitalName(storage, config),
       currentMonth: getCurrentThaiMonth(),
       todayDate: getCurrentThaiDate(),
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
       units,
       staff: staffList
     });
@@ -414,7 +415,7 @@ async function handlePortalRoutes(req, res, ctx) {
       isBeyondAdvanceLimit: full.isBeyondAdvanceLimit,
       advanceLimitMessage: full.advanceLimitMessage,
       isPublished: full.isPublished,
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
       autoApprovePolicy,
       fairTierPolicy: full.fairTierPolicy,
       standardMonthlyHours: full.evaluation.standardMonthlyHours || 0,
@@ -504,7 +505,7 @@ async function handlePortalRoutes(req, res, ctx) {
       currentMonth: getCurrentThaiMonth(),
       todayDate: getCurrentThaiDate(),
       masterPinDemoHint: config.seedDemoData ? String(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN).trim() : '',
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
       units: units.map(u => ({ ...u, pending_count: pendingByUnit[u.unit_id] || 0 })),
       headNurses
     });
@@ -778,7 +779,7 @@ async function handlePortalRoutes(req, res, ctx) {
 
     sendJson(res, 200, {
       success: true,
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
       unit: { ...unit, pending_count: pendingByUnit[unit.unit_id] || 0 },
       units: units.map(u => ({
         unit_id: u.unit_id,

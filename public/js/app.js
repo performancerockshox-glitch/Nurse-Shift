@@ -1871,7 +1871,7 @@ function renderRosterMatrix() {
         <td class="sticky-col-staff">
           <div class="staff-cell-meta">
             <div style="min-width:0;">
-              <div class="staff-name-line" title="${esc(st.full_name)}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
+              <div class="staff-name-line" title="${esc(st.full_name)}">${esc(st.full_name)}${stStat.counts_in_shift_quota === false ? ' <span class="non-headcount-badge" title="ไม่ถูกนับรวมเป็นอัตรากำลังในการลงกะ (Supernumerary)">ไม่นับกำลัง</span>' : ''}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
             </div>
           </div>
         </td>
@@ -1945,6 +1945,12 @@ function renderRosterMatrix() {
     const rnDeltaHtml = (simActive && delta.rn !== 0) ? `<span class="sim-hm-delta">→${simRn}</span>` : '';
     const pnDeltaHtml = (simActive && delta.pn !== 0) ? `<span class="sim-hm-delta">→${simPn}</span>` : '';
 
+    const nonHcRn = Number(b.nonHeadcountRn || 0);
+    const nonHcPn = Number(b.nonHeadcountPn || 0);
+    const nonHcTipAll = (nonHcRn + nonHcPn) > 0 ? ` (+${nonHcRn + nonHcPn} ไม่นับกำลัง: R:${nonHcRn}, P:${nonHcPn})` : '';
+    const nonHcTipRn = nonHcRn > 0 ? ` (+${nonHcRn} ไม่นับกำลัง)` : '';
+    const nonHcTipPn = nonHcPn > 0 ? ` (+${nonHcPn} ไม่นับกำลัง)` : '';
+
     let cellStatus = b.status;
     let tip = '';
     let cellHtml = '';
@@ -1954,24 +1960,24 @@ function renderRosterMatrix() {
         : '';
       tip = (b.issues.length > 0
         ? `${formatDisplayTextDates(b.issues.join(' | '))} (คลิกเพื่อปรับโควตากะ RN/PN เฉพาะวันนี้)`
-        : `${formatDMY(iso)} เวร ${shiftCode}: RN ${b.regularRn}/${b.rnLabel} คน, PN ${b.regularPn}/${b.pnLabel} คน (รวม ${b.regularTotal}/${b.totalLabel}${b.ot ? ` +${b.ot} OT` : ''}) — คลิกเพื่อปรับโควตาเฉพาะวันนี้`) + simTipSuffix;
-      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>
-      <div style="font-weight:500; font-size:8px;">P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${b.ot ? `+${b.ot}` : ''}</div>`;
+        : `${formatDMY(iso)} เวร ${shiftCode}: RN ${b.regularRn}/${b.rnLabel} คน, PN ${b.regularPn}/${b.pnLabel} คน (รวม ${b.regularTotal}/${b.totalLabel}${b.ot ? ` +${b.ot} OT` : ''}${nonHcTipAll}) — คลิกเพื่อปรับโควตาเฉพาะวันนี้`) + simTipSuffix;
+      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${nonHcRn > 0 ? `<span class="hm-nonhc-tag">+${nonHcRn}</span>` : ''}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>
+      <div style="font-weight:500; font-size:8px;">P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${nonHcPn > 0 ? `<span class="hm-nonhc-tag">+${nonHcPn}</span>` : ''}${b.ot ? `+${b.ot}` : ''}</div>`;
     } else if (showRn) {
       if (b.rn === 0 && b.minRn > 0) cellStatus = 'EMPTY';
       else if (b.rn < b.minRn) cellStatus = 'CRITICAL';
       else if (b.regularRn > b.maxRn || (b.rn > 0 && b.inCharge === 0)) cellStatus = 'WARNING';
       else cellStatus = 'OK';
       const simTipSuffix = (simActive && delta.rn !== 0) ? ` | จำลองหลังอนุมัติคำขอในโควตา: RN=${simRn}` : '';
-      tip = `${formatDMY(iso)} เวร ${shiftCode} (RN): ${b.regularRn}/${b.rnLabel} คน${b.rn > 0 && b.inCharge === 0 ? ' • ยังไม่ตั้งหัวหน้าเวร' : ''} — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
-      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
+      tip = `${formatDMY(iso)} เวร ${shiftCode} (RN): ${b.regularRn}/${b.rnLabel} คน${nonHcTipRn}${b.rn > 0 && b.inCharge === 0 ? ' • ยังไม่ตั้งหัวหน้าเวร' : ''} — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
+      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${nonHcRn > 0 ? `<span class="hm-nonhc-tag">+${nonHcRn}</span>` : ''}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
     } else {
       if (b.pn === 0 && b.minPn > 0) cellStatus = 'EMPTY';
       else if (b.pn < b.minPn || b.regularPn > b.maxPn) cellStatus = 'WARNING';
       else cellStatus = 'OK';
       const simTipSuffix = (simActive && delta.pn !== 0) ? ` | จำลองหลังอนุมัติคำขอในโควตา: PN=${simPn}` : '';
-      tip = `${formatDMY(iso)} เวร ${shiftCode} (PN): ${b.regularPn}/${b.pnLabel} คน — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
-      cellHtml = `<div>P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
+      tip = `${formatDMY(iso)} เวร ${shiftCode} (PN): ${b.regularPn}/${b.pnLabel} คน${nonHcTipPn} — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
+      cellHtml = `<div>P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${nonHcPn > 0 ? `<span class="hm-nonhc-tag">+${nonHcPn}</span>` : ''}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
     }
 
     return `<td class="hm-cell clickable hm-${cellStatus} ${singleRoleClass}" data-hm-date="${esc(iso)}" data-hm-shift="${esc(shiftCode)}" onclick="window.openDailyQuotaModal('${esc(iso)}')" title="${esc(tip)}">${cellHtml}</td>`;

@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS m_nursing_staff (
   skills_json         JSONB NOT NULL DEFAULT '[]'::jsonb,
   is_in_charge        BOOLEAN NOT NULL DEFAULT FALSE,
   is_float_pool       BOOLEAN NOT NULL DEFAULT FALSE,
+  count_in_shift_quota BOOLEAN DEFAULT NULL,
   base_off_quota      INTEGER,
   meal_group_id       VARCHAR(48) REFERENCES m_meal_allowance_groups(group_id) ON DELETE SET NULL ON UPDATE CASCADE,
   pin_hash            TEXT NOT NULL DEFAULT '',

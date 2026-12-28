@@ -282,12 +282,15 @@
         const inactiveBadgeHtml = String(staffItem.status || '').toUpperCase() === 'INACTIVE'
           ? '<span class="staff-inactive-badge">Inactive</span>'
           : '';
+        const nonHcBadgeHtml = stat.counts_in_shift_quota === false
+          ? '<span class="non-headcount-badge" title="ไม่ถูกนับรวมเป็นอัตรากำลังในการลงกะ (Supernumerary)">ไม่นับกำลัง</span>'
+          : '';
         const sapIdText = String(staffItem.employee_code || staffItem.sap_id || '-').trim() || '-';
         return `
         <tr>
           <td title="รหัสอ้างอิงระบบ: ${esc(staffItem.staff_id)}"><strong>${esc(sapIdText)}</strong></td>
           <td class="text-center" style="color:${staffItem.staff_type === 'RN' ? '#3730a3' : '#047857'}; font-weight:700; text-align:center;">${esc(staffItem.staff_type)}</td>
-          <td><strong>${esc(staffItem.full_name)}</strong>${staffItem.nickname ? ` <span style="color:#64748b; font-size:11.5px;">(${esc(staffItem.nickname)})</span>` : ''}${inactiveBadgeHtml}${wardBadgeHtml}</td>
+          <td><strong>${esc(staffItem.full_name)}</strong>${staffItem.nickname ? ` <span style="color:#64748b; font-size:11.5px;">(${esc(staffItem.nickname)})</span>` : ''}${inactiveBadgeHtml}${nonHcBadgeHtml}${wardBadgeHtml}</td>
           <td>${esc(staffItem.clinical_ladder)}</td>
           <td>${licText}</td>
           <td class="text-center">${stat.count_d}</td>
@@ -764,6 +767,9 @@
       : (Array.isArray(staff?.abac_unit_scope) ? staff.abac_unit_scope : []);
     renderAbacUnitScopeCheckboxes(scope);
 
+    const countInQuotaEl = document.getElementById('st-count-in-quota');
+    const toCountInQuotaSelectVal = (v) => (v === true || v === 1 ? '1' : (v === false || v === 0 ? '0' : 'AUTO'));
+
     if (staff) {
       document.getElementById('st-type').value = staff.staff_type || (normalizedRole === 'PN' ? 'PN' : 'RN');
       document.getElementById('st-ladder').value = staff.clinical_ladder || (normalizedRole === 'PN' ? 'PN1' : 'N2');
@@ -775,6 +781,7 @@
       document.getElementById('st-empcode').value = staff.employee_code || '';
       document.getElementById('st-phone').value = staff.phone || '';
       document.getElementById('st-float').checked = Boolean(staff.is_float_pool);
+      if (countInQuotaEl) countInQuotaEl.value = toCountInQuotaSelectVal(staff.count_in_shift_quota);
       setStaffModalSkills(staff.skills || []);
     } else if (authUser) {
       const isAdminOnly = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
@@ -789,6 +796,7 @@
       document.getElementById('st-empcode').value = String(authUser.username || '').toUpperCase();
       document.getElementById('st-phone').value = '';
       document.getElementById('st-float').checked = false;
+      if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
       setStaffModalSkills([]);
     } else {
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
@@ -801,6 +809,7 @@
       document.getElementById('st-empcode').value = '';
       document.getElementById('st-phone').value = '';
       document.getElementById('st-float').checked = false;
+      if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
       setStaffModalSkills([]);
     }
 
@@ -999,13 +1008,22 @@
     const openDay = Math.max(1, Math.min(28, Number(document.getElementById('set-open-day')?.value || 1)));
     const openHour = Math.max(0, Math.min(23, Number(document.getElementById('set-open-hour')?.value ?? 8)));
 
+    const countedLadders = Array.from(document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]:checked'))
+      .map(el => el.getAttribute('data-hc-ladder'))
+      .filter(Boolean);
+    const nonHcAutofillMode = document.getElementById('set-non-hc-autofill')?.value === 'SKIP' ? 'SKIP' : 'SEPARATE_NO_QUOTA';
+
     await deps.api('/api/settings', {
       method: 'PUT',
       body: JSON.stringify({
         advance_booking_limit_enabled: limitEnabled,
         advance_booking_max_months: maxMonths,
         booking_open_day: openDay,
-        booking_open_hour: openHour
+        booking_open_hour: openHour,
+        shift_headcount_policy: {
+          counted_ladders: countedLadders,
+          auto_fill_non_headcount: nonHcAutofillMode
+        }
       })
     });
 
@@ -1037,6 +1055,7 @@
     let openHour = Number(String(state.bookingOpenTime || '08:00').split(':')[0]);
     if (!Number.isFinite(openHour)) openHour = 8;
 
+    let headcountPol = null;
     try {
       if (isAdmin) {
         const settingsRes = await deps.api('/api/settings');
@@ -1047,6 +1066,7 @@
         if (cfg.booking_open_hour !== undefined && cfg.booking_open_hour !== null) {
           openHour = Number(cfg.booking_open_hour);
         }
+        headcountPol = cfg.shift_headcount_policy || settingsRes?.policy?.shiftHeadcountPolicy || null;
       } else {
         const polRes = await deps.api('/api/policy');
         const pol = polRes?.policy || {};
@@ -1056,6 +1076,7 @@
         if (pol.bookingOpenHour !== undefined && pol.bookingOpenHour !== null) {
           openHour = Number(pol.bookingOpenHour);
         }
+        headcountPol = pol.shiftHeadcountPolicy || null;
       }
     } catch (err) {
       // fallback to current runtime state
@@ -1069,6 +1090,17 @@
     if (maxMonthsEl) maxMonthsEl.value = String(maxMonths);
     if (openDayEl) openDayEl.value = String(openDay);
     if (openHourEl) openHourEl.value = String(openHour);
+
+    if (headcountPol && Array.isArray(headcountPol.counted_ladders)) {
+      const allowedSet = new Set(headcountPol.counted_ladders.map(x => String(x || '').toUpperCase()));
+      document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]').forEach(cb => {
+        cb.checked = allowedSet.has(String(cb.getAttribute('data-hc-ladder') || '').toUpperCase());
+      });
+    }
+    const nonHcSel = document.getElementById('set-non-hc-autofill');
+    if (nonHcSel && headcountPol?.auto_fill_non_headcount) {
+      nonHcSel.value = headcountPol.auto_fill_non_headcount === 'SKIP' ? 'SKIP' : 'SEPARATE_NO_QUOTA';
+    }
 
     updateHorizonSettingsPreview();
   }
@@ -1704,6 +1736,10 @@
             phone: document.getElementById('st-phone').value.trim(),
             skills: Array.isArray(state.selectedStaffSkills) ? [...state.selectedStaffSkills] : [],
             is_float_pool: document.getElementById('st-float').checked,
+            count_in_shift_quota: (() => {
+              const v = document.getElementById('st-count-in-quota')?.value || 'AUTO';
+              return v === '1' ? true : (v === '0' ? false : null);
+            })(),
             is_active: isActiveVal,
             status: isActiveVal ? 'ACTIVE' : 'INACTIVE'
           };

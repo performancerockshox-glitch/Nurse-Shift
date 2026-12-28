@@ -4125,6 +4125,9 @@ async function runVerification() {
             state.ddlExecutedCount++;
             return { rows: [], rowCount: 0 };
           }
+          if (/^ALTER\s+TABLE\s+/i.test(trimmed)) {
+            return { rows: [], rowCount: 0 };
+          }
           if (/^SELECT\s+1\s+AS\s+ok$/i.test(trimmed)) {
             return { rows: [{ ok: 1 }], rowCount: 1 };
           }
@@ -4448,13 +4451,13 @@ async function runVerification() {
         [
           '', 'EMP-IMP-901', '9009001', 'พว.', 'ทดสอบนำเข้า', 'พยาบาลหนึ่ง', 'หนึ่ง',
           'RN', 'HEAD — หัวหน้าหอผู้ป่วย/แผนก', 'ว.99-1-90001', '2030-12-31', firstUnit.unit_code,
-          '081-999-0001', 'In-Charge, ACLS', '1', '0', '14',
+          '081-999-0001', 'In-Charge, ACLS', '1', '0', 'AUTO', '14',
           'rn.import901', '', '4321', 'ACTIVE'
         ],
         [
           '', 'EMP-IMP-902', '9009002', 'ผช.', 'ทดสอบผู้ช่วย', 'อาวุโส', 'ช่วย',
           'PN', 'ผู้ช่วยพยาบาลอาวุโส', '', '', firstUnit.unit_code,
-          '081-999-0009', 'Vital Signs', '0', '0', '',
+          '081-999-0009', 'Vital Signs', '0', '0', 'AUTO', '',
           'pn.import902', '', '1234', 'ACTIVE'
         ],
         [
@@ -4462,13 +4465,13 @@ async function runVerification() {
           existingStaffSample.prefix || 'พว.', existingStaffSample.first_name, existingStaffSample.last_name, 'อัปเดตแล้ว',
           existingStaffSample.staff_type, existingStaffSample.staff_type === 'PN' ? 'PN1 — ผู้ช่วยพยาบาลปฏิบัติการ' : 'พยาบาลวิชาชีพชำนาญการพิเศษ',
           existingStaffSample.license_no || '', existingStaffSample.license_expiry_date || '', firstUnit.unit_code,
-          '081-999-0002', (existingStaffSample.skills || []).join(', '), existingStaffSample.is_in_charge ? '1' : '0', '0', '',
+          '081-999-0002', (existingStaffSample.skills || []).join(', '), existingStaffSample.is_in_charge ? '1' : '0', '0', 'AUTO', '',
           '', existingStaffSample.system_role || existingStaffSample.staff_type, '', 'ACTIVE'
         ],
         [
           '', 'EMP-IMP-BADPN', '', 'ผช.', 'ทดสอบบล็อก', 'พีเอ็นอินชาร์จ', 'บล็อก',
           'PN', 'PN1', '', '', firstUnit.unit_code,
-          '', '', '1', '0', '',
+          '', '', '1', '0', 'AUTO', '',
           'pn.badic', 'PN', '1234', 'ACTIVE'
         ]
       ]);
@@ -4529,8 +4532,142 @@ async function runVerification() {
       console.log('✅ 34. ระบบนำเข้า / ส่งออกข้อมูลบุคลากร (Template .xlsx/.csv, Export ปลอดรหัสผ่าน, Preview/Commit Upsert & RBAC/In-Charge Guard) ผ่าน 100%');
     }
 
+    // 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (Shift Headcount Eligibility / Supernumerary Whitelist & Per-Staff Override)
+    {
+      const {
+        isStaffCountedInShiftQuota,
+        countsTowardDailyQuota,
+        saveShiftHeadcountPolicy
+      } = require('../src/config/rosterPolicy');
+      const {
+        previewDeficitAndFairnessFill
+      } = require('../src/services/deficitFairnessFillService');
+      const { normalizeClinicalLadder, STAFF_COLUMNS } = require('../src/services/staffImportExportService');
+
+      const unit = storage.getUnits()[0];
+      const testMonth = require('../src/services/rosterValidator').getCurrentThaiMonth();
+      const testDay = `${testMonth}-15`;
+
+      // 35A. ตรวจรองรับระดับใหม่ PN0 (ผู้ช่วยพยาบาลใหม่ / New PN) และ alias ภาษาไทย
+      assert.strictEqual(normalizeClinicalLadder('PN0', 'PN').code, 'PN0');
+      assert.strictEqual(normalizeClinicalLadder('PN0 — ผู้ช่วยพยาบาลใหม่ (New PN)', 'PN').code, 'PN0');
+      assert.strictEqual(normalizeClinicalLadder('ผู้ช่วยพยาบาลใหม่', 'PN').code, 'PN0');
+      assert.strictEqual(normalizeClinicalLadder('New PN', 'PN').code, 'PN0');
+
+      // 35B. ตรวจ Whitelist Policy (ตัวเลือก A): เฉพาะ HEAD, N3, N1, PN2, PN0 นับอัตรากำลัง -> N2, N4, PN1 ไม่นับอัตโนมัติ
+      const customPol = {
+        counted_ladders: ['HEAD', 'N3', 'N1', 'PN2', 'PN0'],
+        auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+      };
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'HEAD', count_in_shift_quota: null }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N3', count_in_shift_quota: null }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N2', count_in_shift_quota: null }, customPol), false);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'PN1', count_in_shift_quota: null }, customPol), false);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'PN0', count_in_shift_quota: null }, customPol), true);
+      // Per-Staff Override ชนะ Policy
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N2', count_in_shift_quota: true }, customPol), true);
+      assert.strictEqual(isStaffCountedInShiftQuota({ clinical_ladder: 'N3', count_in_shift_quota: false }, customPol), false);
+      assert.strictEqual(countsTowardDailyQuota({ is_overtime: false }, { clinical_ladder: 'N2', count_in_shift_quota: null }, customPol), false);
+      assert.strictEqual(countsTowardDailyQuota({ is_overtime: false }, { clinical_ladder: 'N2', count_in_shift_quota: true }, customPol), true);
+
+      // 35C. สร้าง PN0 ที่บังคับไม่นับอัตรากำลัง (count_in_shift_quota = false) และตรวจ API /api/settings + /api/roster
+      const savePolRes = await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          shift_headcount_policy: {
+            counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
+            auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+          }
+        })
+      });
+      assert.strictEqual(savePolRes.status, 200);
+      assert.ok(savePolRes.json.policy.shiftHeadcountPolicy.counted_ladders.includes('PN0'));
+
+      const pnNewRes = await requestJson(baseUrl, '/api/staff', {
+        method: 'POST',
+        body: JSON.stringify({
+          employee_code: 'EMP-PN0-SUP',
+          prefix: 'ผช.',
+          first_name: 'ทดลอง',
+          last_name: 'ไม่นับกำลัง',
+          staff_type: 'PN',
+          clinical_ladder: 'PN0',
+          primary_unit_id: unit.unit_id,
+          count_in_shift_quota: false,
+          status: 'ACTIVE'
+        })
+      });
+      assert.strictEqual(pnNewRes.status, 200);
+      assert.strictEqual(pnNewRes.json.data.clinical_ladder, 'PN0');
+      assert.strictEqual(pnNewRes.json.data.count_in_shift_quota, false);
+      const pnSupId = pnNewRes.json.data.staff_id;
+
+      const beforeRoster = (await requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(unit.unit_id)}&month=${testMonth}`)).json;
+      const beforePnDay = beforeRoster.evaluation.dailyHeatmap[testDay].D.pn;
+      const beforeNonHcPnDay = beforeRoster.evaluation.dailyHeatmap[testDay].D.nonHeadcountPn || 0;
+
+      // ลงกะ D ให้ PN ที่ไม่นับอัตรากำลัง -> ต้องลงได้และไม่บวกเข้ายอด PN ปกติ แต่บวกเข้า nonHeadcountPn และยังคิดชั่วโมงทำงานปกติ
+      const cellSupRes = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: unit.unit_id,
+          staff_id: pnSupId,
+          work_date: testDay,
+          shift_code: 'D'
+        })
+      });
+      assert.strictEqual(cellSupRes.status, 200);
+
+      const afterRoster = (await requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(unit.unit_id)}&month=${testMonth}`)).json;
+      const afterPnDay = afterRoster.evaluation.dailyHeatmap[testDay].D.pn;
+      const afterNonHcPnDay = afterRoster.evaluation.dailyHeatmap[testDay].D.nonHeadcountPn || 0;
+      assert.strictEqual(afterPnDay, beforePnDay, 'บุคลากรที่ไม่นับอัตรากำลังต้องไม่บวกเข้ายอดกะ PN รายวัน');
+      assert.strictEqual(afterNonHcPnDay, beforeNonHcPnDay + 1, 'ต้องบันทึกยอดแยก nonHeadcountPn +1 เพื่อความโปร่งใสบนตาราง');
+      const supStat = afterRoster.evaluation.staffStats.find(s => s.staff_id === pnSupId);
+      assert.ok(supStat && supStat.counts_in_shift_quota === false, 'staffStats ต้องแนบ counts_in_shift_quota = false');
+      assert.strictEqual(supStat.total_hours, 12, 'บุคลากรที่ไม่นับอัตรากำลังยังต้องคิดชั่วโมงทำงาน (12 ชม.) ตามปกติ');
+
+      // 35D. ตรวจผลต่อ OT Pool (rn_ot_pool_slots) ในระบบ Auto-Fill เมื่อกัน RN ออกเป็นไม่นับอัตรากำลัง
+      const prevPreview = previewDeficitAndFairnessFill({ storage, unit, monthStr: testMonth, targetMode: 'FAIR_REQUEST_TIERS' });
+      const prevRnPool = prevPreview.tier_overview.ward_capacity.rn_ot_pool_slots;
+      const prevRnCount = prevPreview.tier_overview.ward_capacity.rn_staff_count;
+
+      const sampleRn = storage.getStaff({ unitId: unit.unit_id, activeOnly: true }).find(s => s.staff_type === 'RN');
+      storage.upsertStaff({ ...sampleRn, count_in_shift_quota: false });
+      const afterPreview = previewDeficitAndFairnessFill({ storage, unit, monthStr: testMonth, targetMode: 'FAIR_REQUEST_TIERS' });
+      assert.strictEqual(afterPreview.tier_overview.ward_capacity.rn_staff_count, prevRnCount - 1, 'rn_staff_count ต้องลดลง 1 คนเมื่อตั้ง RN เป็นไม่นับอัตรากำลัง');
+      assert.ok(afterPreview.tier_overview.ward_capacity.rn_ot_pool_slots >= prevRnPool, 'เมื่อกัน RN ออกเป็นไม่นับกำลัง Pool OT ของ RN ที่เหลือต้องไม่ลดลง (และเพิ่มขึ้นตามเวรขั้นต่ำที่คืนกลับ)');
+      assert.strictEqual(afterPreview.tier_overview.ward_capacity.non_headcount_rn_count, 1);
+
+      // ตรวจโหมด SKIP ใน Auto-Fill
+      saveShiftHeadcountPolicy(storage, {
+        counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
+        auto_fill_non_headcount: 'SKIP'
+      });
+      const skipPreview = previewDeficitAndFairnessFill({ storage, unit, monthStr: testMonth, targetMode: 'FAIR_REQUEST_TIERS' });
+      const skippedRow = skipPreview.all_staff.find(r => r.staff_id === pnSupId);
+      assert.strictEqual(skippedRow.skipped_by_headcount_policy, true, 'โหมด SKIP ต้องข้ามบุคลากรที่ไม่นับอัตรากำลังออกจาก Auto-Fill');
+      assert.strictEqual(skippedRow.proposed_shifts.length, 0);
+
+      // คืนค่าเดิมให้สะอาด
+      storage.upsertStaff({ ...sampleRn, count_in_shift_quota: null });
+      saveShiftHeadcountPolicy(storage, {
+        counted_ladders: ['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0'],
+        auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+      });
+
+      // 35E. ตรวจคอลัมน์ Excel Template และ Feature-Presence หน้าเว็บ
+      assert.ok(STAFF_COLUMNS.some(c => c.key === 'count_in_shift_quota'), 'Template Excel ต้องมีคอลัมน์ count_in_shift_quota');
+      const idxHtml35 = await (await fetch(`${baseUrl}/`)).text();
+      assert.ok(idxHtml35.includes('id="card-shift-headcount-policy"'), 'หน้าตั้งค่าต้องมีกล่องนโยบายการนับอัตรากำลัง');
+      assert.ok(idxHtml35.includes('id="st-count-in-quota"'), 'ฟอร์มเพิ่ม/แก้ไขบุคลากรต้องมีช่องเลือกการนับอัตรากำลัง');
+      assert.ok(idxHtml35.includes('value="PN0"'), 'Dropdown ระดับต้องมีตัวเลือก PN0');
+
+      console.log('✅ 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (Whitelist Policy, Per-Staff Override, PN0, OT Pool Recovery & SKIP Mode) ผ่าน 100%');
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 34 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 35 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

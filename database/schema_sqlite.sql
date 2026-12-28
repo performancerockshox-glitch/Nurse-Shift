@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS m_nursing_staff (
   skills_json TEXT NOT NULL DEFAULT '[]',
   is_in_charge INTEGER NOT NULL DEFAULT 0,
   is_float_pool INTEGER NOT NULL DEFAULT 0,
+  count_in_shift_quota INTEGER DEFAULT NULL,
   base_off_quota INTEGER,
   pin_hash TEXT DEFAULT '',
   system_role TEXT NOT NULL DEFAULT 'RN' CHECK (system_role IN ('ADMIN', 'HEAD_NURSE', 'RN', 'PN', 'NURSE')),

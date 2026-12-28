@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/css/app.css?v=20261228docked" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261226cleanarch" />
   <link rel="stylesheet" href="/css/web-analytics.css?v=20261226otgold" />
-  <link rel="stylesheet" href="/css/roster-modals.css?v=20261228staffio2" />
+  <link rel="stylesheet" href="/css/roster-modals.css?v=20261228headcount" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
   <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261225dtfloat" />
@@ -2025,6 +2025,35 @@
               </form>
             </div>
 
+            <!-- Section 1B: Shift Headcount Eligibility Master Policy (Whitelist) -->
+            <div class="att-master-section" id="card-shift-headcount-policy">
+              <div class="att-master-sec-head">
+                <div>
+                  <h3>Master กติกาการนับอัตรากำลังในการลงกะตามระดับ (Shift Headcount Eligibility — SSOT)</h3>
+                  <p>ติ๊กเลือกระดับ (Clinical Ladder) ที่ให้นับรวมเป็นอัตรากำลังกะ Min/Max • นอกเหนือจากระดับที่ติ๊กไว้จะ<strong>ไม่ถูกนับรวมในอัตรากำลังลงกะ</strong> (ยังคิดเงินเดือน ชั่วโมงทำงาน และสแกนนิ้วตามปกติ) • ปรับยกเว้นรายบุคคลได้ในหน้าแก้ไขบุคลากรและไฟล์ Excel</p>
+                </div>
+              </div>
+              <div class="att-master-sec-body form-stack">
+                <div class="headcount-ladder-grid" id="headcount-ladder-checkboxes">
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="HEAD" checked /><span><strong>HEAD</strong> — หัวหน้าหอผู้ป่วย/แผนก</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="N4" checked /><span><strong>N4</strong> — พยาบาลวิชาชีพชำนาญการพิเศษ</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="N3" checked /><span><strong>N3</strong> — พยาบาลวิชาชีพอาวุโส</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="N2" checked /><span><strong>N2</strong> — พยาบาลวิชาชีพปฏิบัติการ</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="N1" checked /><span><strong>N1</strong> — พยาบาลวิชาชีพใหม่ (New RN)</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="PN2" checked /><span><strong>PN2</strong> — ผู้ช่วยพยาบาลอาวุโส</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="PN1" checked /><span><strong>PN1</strong> — ผู้ช่วยพยาบาลปฏิบัติการ</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="PN0" checked /><span><strong>PN0</strong> — ผู้ช่วยพยาบาลใหม่ (New PN)</span></label>
+                </div>
+                <div class="form-row" style="max-width:460px;">
+                  <label for="set-non-hc-autofill">พฤติกรรมระบบ Auto-Fill สำหรับผู้ที่ไม่นับเป็นอัตรากำลัง</label>
+                  <select id="set-non-hc-autofill">
+                    <option value="SEPARATE_NO_QUOTA" selected>เติมกะให้ครบชั่วโมงได้ แต่ไม่นับรวมโควตา Min/Max วอร์ดและไม่แย่ง OT</option>
+                    <option value="SKIP">ข้ามออกจากระบบ Auto-Fill ทั้งหมด (ให้หัวหน้าจัดมือเอง)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
             <!-- Section 2: Presets & Shortcut Header -->
             <div class="att-master-section">
               <div class="att-master-sec-head">
@@ -2375,6 +2404,7 @@
                 <option value="N1">N1 — พยาบาลวิชาชีพใหม่</option>
                 <option value="PN2">PN2 — ผู้ช่วยพยาบาลอาวุโส</option>
                 <option value="PN1">PN1 — ผู้ช่วยพยาบาลปฏิบัติการ</option>
+                <option value="PN0">PN0 — ผู้ช่วยพยาบาลใหม่ (New PN)</option>
               </select>
             </div>
           </div>
@@ -2394,10 +2424,20 @@
             style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #3385ff; padding-bottom:6px; margin-top:6px;">
             การหมุนเวียนและทักษะเฉพาะทาง
           </div>
-          <div class="form-row checkbox-inline"
-            style="min-height:36px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; padding:6px 10px;">
-            <input type="checkbox" id="st-float" />
-            <label for="st-float" style="margin:0; cursor:pointer;">หมุนเวียนช่วยงานข้ามแผนกได้ (Float Pool)</label>
+          <div class="form-grid-2">
+            <div class="form-row checkbox-inline"
+              style="min-height:36px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; padding:6px 10px;">
+              <input type="checkbox" id="st-float" />
+              <label for="st-float" style="margin:0; cursor:pointer;">หมุนเวียนช่วยงานข้ามแผนกได้ (Float Pool)</label>
+            </div>
+            <div class="form-row">
+              <label for="st-count-in-quota">การนับอัตรากำลังลงกะ (Shift Headcount)</label>
+              <select id="st-count-in-quota">
+                <option value="AUTO" selected>ตามนโยบายระดับในระบบ (อัตโนมัติ)</option>
+                <option value="1">นับเป็นอัตรากำลังลงกะ (บังคับนับ)</option>
+                <option value="0">ไม่นับเป็นอัตรากำลัง (Supernumerary)</option>
+              </select>
+            </div>
           </div>
 
           <div class="form-row">
@@ -3555,7 +3595,7 @@
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
-  <script src="/js/ui-utils.js?v=20261228ssot"></script>
+  <script src="/js/ui-utils.js?v=20261228headcount"></script>
   <script src="/js/auth-session.js?v=20261222ssot"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
   <script src="/js/workforce-planner.js?v=20261222ssot"></script>
@@ -3563,12 +3603,12 @@
   <script src="/js/dashboard-overview.js?v=20261226otgold"></script>
   <script src="/js/compensation-ui.js?v=20261226otgold"></script>
   <script src="/js/holidays-audits.js?v=20261222ssot"></script>
-  <script src="/js/deficit-autofill.js?v=20261225noundocancel"></script>
+  <script src="/js/deficit-autofill.js?v=20261228headcount"></script>
   <script src="/js/roster-popovers.js?v=20261226cleanarch"></script>
   <script src="/js/swap-queue-ui.js?v=20261228ssot"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261226cleanarch"></script>
-  <script src="/js/staff-accounts-ui.js?v=20261228staffio2"></script>
-  <script src="/js/app.js?v=20261228docked"></script>
+  <script src="/js/staff-accounts-ui.js?v=20261228headcount"></script>
+  <script src="/js/app.js?v=20261228headcount"></script>
 </body>
 
 </html>

@@ -28,6 +28,8 @@ const {
   SYSTEM_DEFAULTS,
   RULES,
   isAutoFillNote,
+  loadShiftHeadcountPolicy,
+  isStaffCountedInShiftQuota,
   countsTowardDailyQuota,
   computeMinShiftsFromHours
 } = require('../config/rosterPolicy');
@@ -212,17 +214,19 @@ function canSafelyPlaceSimulatedShift({
   getSimShift,
   simDayCounts,
   dailyQuotaByDate,
-  allowExceedQuota = false
+  allowExceedQuota = false,
+  countsInShiftQuota = true
 }) {
   if (staff.staff_type === 'RN' && staff.license_expiry_date && staff.license_expiry_date < dStr) {
     return { ok: false, reason: 'ใบประกอบวิชาชีพหมดอายุ' };
   }
 
   // 1. ตรวจเพดานโควตากะสูงสุดของวันนั้นแยกสายวิชาชีพ (RN / PN) และโควตารวมของกะ
+  // (บุคลากรที่ไม่นับเป็นอัตรากำลังจะไม่ถูกจำกัดโดยเพดาน Max รายวันของวอร์ด)
   let exceedsWardQuota = false;
   const dq = dailyQuotaByDate[dStr];
   const dayCount = simDayCounts[dStr];
-  if (dq && dayCount) {
+  if (countsInShiftQuota && dq && dayCount) {
     const isRn = staff.staff_type === 'RN';
     const curRoleCount = shiftCode === 'D'
       ? (isRn ? dayCount.D.rn : dayCount.D.pn)
@@ -361,6 +365,7 @@ function previewDeficitAndFairnessFill({
   const effectiveInputTierPolicy = tierPolicy && typeof tierPolicy === 'object'
     ? { ...storedTierPolicy, ...tierPolicy }
     : storedTierPolicy;
+  const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
 
   const allRangeRows = storage.getRosterRange({ startDate: lookbackStartIso, endDate: next3End });
   const unitRosterEntries = allRangeRows.filter(r => r.unit_id === unit.unit_id && r.work_date <= monthEnd);
@@ -376,7 +381,8 @@ function previewDeficitAndFairnessFill({
     holidayMap,
     mealGroupMap,
     compensationPolicy,
-    fairTierPolicy: effectiveInputTierPolicy
+    fairTierPolicy: effectiveInputTierPolicy,
+    shiftHeadcountPolicy
   });
 
   const standardMonthlyHours = Number(evalRes.standardMonthlyHours || 0);
@@ -458,17 +464,19 @@ function previewDeficitAndFairnessFill({
       unit,
       activeStaff: staffList,
       dailyOverrideMap: dailyShiftQuotaMap,
-      workDate: dStr
+      workDate: dStr,
+      shiftHeadcountPolicy
     });
     simDayCounts[dStr] = {
       D: { rn: 0, pn: 0 },
       N: { rn: 0, pn: 0 }
     };
     for (const st of staffList) {
+      if (!isStaffCountedInShiftQuota(st, shiftHeadcountPolicy)) continue;
       const sc = simGrid[st.staff_id][dStr];
       if (sc === 'D' || sc === 'N') {
         const cellObj = evalRes.cellMap?.[st.staff_id]?.[dStr];
-        if (cellObj && !countsTowardDailyQuota(cellObj)) continue;
+        if (cellObj && !countsTowardDailyQuota(cellObj, st, shiftHeadcountPolicy)) continue;
         if (st.staff_type === 'RN') simDayCounts[dStr][sc].rn++;
         else simDayCounts[dStr][sc].pn++;
       }
@@ -493,7 +501,8 @@ function previewDeficitAndFairnessFill({
     dailyQuotaByDate,
     respectPendingRequests,
     tierPolicy: effectiveInputTierPolicy,
-    autoFitWardQuota: Boolean(autoFitWardQuota)
+    autoFitWardQuota: Boolean(autoFitWardQuota),
+    shiftHeadcountPolicy
   });
 
   const staffStatMap = Array.isArray(evalRes.staffStats)
@@ -550,8 +559,10 @@ function previewDeficitAndFairnessFill({
         ? Math.round((rawShortfall - (fullShiftsNeeded * 12)) * 100) / 100
         : 0;
     }
+    const countsInShiftQuota = isStaffCountedInShiftQuota(st, shiftHeadcountPolicy);
+    const skipNonHeadcount = !countsInShiftQuota && shiftHeadcountPolicy.auto_fill_non_headcount === 'SKIP';
     const shiftsNeeded = fullShiftsNeeded + (remainderHoursNeeded > 0 ? 1 : 0);
-    const eligibleForFill = (!selectedSet || selectedSet.has(st.staff_id)) && shiftsNeeded > 0;
+    const eligibleForFill = !skipNonHeadcount && (!selectedSet || selectedSet.has(st.staff_id)) && shiftsNeeded > 0;
     const personalMinShifts = tInfo
       ? tInfo.personal_min_shifts
       : computeMinShiftsFromHours(standardMonthlyHours, tierAnalysis.policy.min_threshold_mode);
@@ -561,6 +572,8 @@ function previewDeficitAndFairnessFill({
       staff: st,
       hist: histProfiles[st.staff_id],
       tierInfo: tInfo,
+      countsInShiftQuota,
+      skippedByHeadcountPolicy: skipNonHeadcount,
       isDayOnly,
       isExplicitDayOnly,
       targetHours,
@@ -677,7 +690,8 @@ function previewDeficitAndFairnessFill({
               getSimShift,
               simDayCounts,
               dailyQuotaByDate,
-              allowExceedQuota
+              allowExceedQuota,
+              countsInShiftQuota: stState.countsInShiftQuota
             });
             if (!safe.ok) continue;
 
@@ -775,7 +789,7 @@ function previewDeficitAndFairnessFill({
 
       if (chosen) {
         simGrid[sid][chosen.date] = chosen.shift_code;
-        if (!chosen.exceedsWardQuota) {
+        if (stState.countsInShiftQuota && !chosen.exceedsWardQuota) {
           if (staff.staff_type === 'RN') simDayCounts[chosen.date][chosen.shift_code].rn++;
           else simDayCounts[chosen.date][chosen.shift_code].pn++;
         }
@@ -870,7 +884,8 @@ function previewDeficitAndFairnessFill({
           shiftCode: 'D',
           getSimShift,
           simDayCounts,
-          dailyQuotaByDate
+          dailyQuotaByDate,
+          countsInShiftQuota: stState.countsInShiftQuota
         });
         if (!safe.ok) continue;
 
@@ -905,8 +920,10 @@ function previewDeficitAndFairnessFill({
 
     if (chosenShort) {
       simGrid[sid][chosenShort.date] = 'D';
-      if (isRn) simDayCounts[chosenShort.date].D.rn++;
-      else simDayCounts[chosenShort.date].D.pn++;
+      if (stState.countsInShiftQuota) {
+        if (isRn) simDayCounts[chosenShort.date].D.rn++;
+        else simDayCounts[chosenShort.date].D.pn++;
+      }
 
       stState.simD += 1;
       stState.simHours = Math.round((stState.simHours + shortWin.hours) * 100) / 100;
@@ -955,6 +972,8 @@ function previewDeficitAndFairnessFill({
       full_name: st.full_name,
       staff_type: st.staff_type,
       clinical_ladder: st.clinical_ladder || '',
+      counts_in_shift_quota: s.countsInShiftQuota,
+      skipped_by_headcount_policy: Boolean(s.skippedByHeadcountPolicy),
       is_day_only: s.isDayOnly,
       is_explicit_day_only: s.isExplicitDayOnly,
       request_tier: ti ? {
@@ -1044,6 +1063,7 @@ function previewDeficitAndFairnessFill({
       respect_pending_requests: Boolean(respectPendingRequests),
       day_only_staff_ids: Array.from(effectiveDayOnlySet),
       tier_policy: tierAnalysis.policy,
+      shift_headcount_policy: shiftHeadcountPolicy,
       auto_fit_ward_quota: Boolean(autoFitWardQuota)
     },
     tier_overview: {

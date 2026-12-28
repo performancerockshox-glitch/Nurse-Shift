@@ -30,6 +30,8 @@ const {
   normalizeBookingOpenHour,
   formatBookingOpenTime,
   resolveHorizonSettings,
+  loadShiftHeadcountPolicy,
+  isStaffCountedInShiftQuota,
   countsTowardDailyQuota,
   computePersonalMinimumMetrics
 } = require('../config/rosterPolicy');
@@ -297,9 +299,12 @@ function formatQuotaRangeLabel(minVal, maxVal) {
  * คำนวณเกณฑ์โควตากะแยกสายวิชาชีพแบบช่วง Min-Max (เช่น RN Day 7-8, RN Night 6 | PN Day 4, PN Night 4)
  * เชื่อมโยงกับโควตาคนหยุดพร้อมกันสูงสุดรายวันแยกสาย RN และ PN อัตโนมัติ (ดึงกติกาจาก SSOT rosterPolicy.js)
  */
-function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap = {}, workDate }) {
-  const totalActiveStaff = activeStaff.length;
-  const totalActiveRn = activeStaff.filter(s => s.staff_type === 'RN').length;
+function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap = {}, workDate, shiftHeadcountPolicy = null }) {
+  const countedStaff = shiftHeadcountPolicy
+    ? activeStaff.filter(s => isStaffCountedInShiftQuota(s, shiftHeadcountPolicy))
+    : activeStaff;
+  const totalActiveStaff = countedStaff.length;
+  const totalActiveRn = countedStaff.filter(s => s.staff_type === 'RN').length;
   const totalActivePn = totalActiveStaff - totalActiveRn;
 
   const qDef = RULES.DEFAULT_UNIT_QUOTAS;
@@ -469,12 +474,22 @@ function checkShiftTotalQuotaRule({
     return { valid: true, bypassedByOt: true };
   }
 
+  const headcountPolicy = loadShiftHeadcountPolicy(storage);
+  // หากบุคลากรนี้ถูกตั้งค่าไม่นับเป็นอัตรากำลังลงกะ (Supernumerary / อยู่นอก Whitelist) -> ไม่กินโควตากะ Min/Max
+  if (!isStaffCountedInShiftQuota(staff, headcountPolicy)) {
+    return { valid: true, skippedNonHeadcount: true };
+  }
+
   const activeStaff = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
+  const staffMapById = {};
   const staffTypeMap = {};
-  for (const s of activeStaff) staffTypeMap[s.staff_id] = s.staff_type;
+  for (const s of activeStaff) {
+    staffMapById[s.staff_id] = s;
+    staffTypeMap[s.staff_id] = s.staff_type;
+  }
 
   const dailyOverrideMap = storage.getDailyShiftQuotasMap(unit.unit_id, workDate, workDate);
-  const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate });
+  const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate, shiftHeadcountPolicy: headcountPolicy });
 
   const shiftQuota = upperCode === 'D' ? dq.quotaD : dq.quotaN;
   const effectiveMinRn = upperCode === 'D' ? dq.effectiveMinRnD : dq.effectiveMinRnN;
@@ -485,7 +500,8 @@ function checkShiftTotalQuotaRule({
   const dayRows = storage.getRosterRange({ unitId: unit.unit_id, startDate: workDate, endDate: workDate });
   const effectiveShiftByStaff = {};
   for (const r of dayRows) {
-    if (!countsTowardDailyQuota(r)) continue;
+    const rowStaff = staffMapById[r.staff_id] || storage.getStaffById(r.staff_id);
+    if (!countsTowardDailyQuota(r, rowStaff, headcountPolicy)) continue;
     effectiveShiftByStaff[r.staff_id] = r.shift_code;
   }
   if (includePendingBookings && typeof storage.getSwaps === 'function') {
@@ -497,6 +513,8 @@ function checkShiftTotalQuotaRule({
         s.swap_id !== excludeSwapId
     );
     for (const pb of pendingShiftBookings) {
+      const pbStaff = staffMapById[pb.requester_staff_id] || storage.getStaffById(pb.requester_staff_id);
+      if (pbStaff && !isStaffCountedInShiftQuota(pbStaff, headcountPolicy)) continue;
       effectiveShiftByStaff[pb.requester_staff_id] = String(pb.requester_shift_code || '').toUpperCase();
     }
   }
@@ -754,7 +772,9 @@ function checkOffDaysRules({
   }
 
   // 4. ตรวจโควตาการหยุดรายวันแยกสาย RN / PN และโควตารวม เชื่อมโยงกับเกณฑ์โควตากะ (เช่น RN D:7-8, N:6 | PN D:4, N:4)
-  if (checkDailyShiftCoverage && unit) {
+  // บุคลากรที่ไม่นับเป็นอัตรากำลังลงกะ (Supernumerary) จะไม่ตัดโควตาขอหยุดรายวันของกลุ่มอัตรากำลังจริง
+  const headcountPolicyForOff = loadShiftHeadcountPolicy(storage);
+  if (checkDailyShiftCoverage && unit && isStaffCountedInShiftQuota(staff, headcountPolicyForOff)) {
     const activeStaff = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
     const activeStaffMap = {};
     for (const s of activeStaff) activeStaffMap[s.staff_id] = s;
@@ -782,16 +802,18 @@ function checkOffDaysRules({
     }
 
     for (const d of requestedDates) {
-      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d });
+      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicyForOff });
       const offStaffIdsToday = new Set();
       for (const r of unitRangeRows) {
         if (r.work_date !== d || r.staff_id === staff.staff_id) continue;
         if (!OFF_CODES.has(r.shift_code)) continue;
-        if (activeStaffMap[r.staff_id]) offStaffIdsToday.add(r.staff_id);
+        const offSt = activeStaffMap[r.staff_id];
+        if (offSt && isStaffCountedInShiftQuota(offSt, headcountPolicyForOff)) offStaffIdsToday.add(r.staff_id);
       }
       if (pendingUnitOffByDate[d]) {
         for (const sid of pendingUnitOffByDate[d]) {
-          if (sid !== staff.staff_id && activeStaffMap[sid]) offStaffIdsToday.add(sid);
+          const offSt = activeStaffMap[sid];
+          if (sid !== staff.staff_id && offSt && isStaffCountedInShiftQuota(offSt, headcountPolicyForOff)) offStaffIdsToday.add(sid);
         }
       }
 
@@ -1011,7 +1033,8 @@ function evaluateUnitMonthRoster({
   holidayMap = {},
   mealGroupMap = {},
   compensationPolicy = {},
-  fairTierPolicy = null
+  fairTierPolicy = null,
+  shiftHeadcountPolicy = null
 }) {
   const { days, lookbackStartIso } = getMonthDays(monthStr);
   const lookbackDates = enumerateDateRange(lookbackStartIso, addDaysIso(days[0], -1));
@@ -1192,7 +1215,8 @@ function evaluateUnitMonthRoster({
       unit,
       activeStaff: staffList,
       dailyOverrideMap: dailyShiftQuotaMap,
-      workDate: dStr
+      workDate: dStr,
+      shiftHeadcountPolicy
     });
     requiredMinMonthD += dq.minTotalD;
     requiredMaxMonthD += dq.maxTotalD;
@@ -1207,6 +1231,8 @@ function evaluateUnitMonthRoster({
         pn: 0,
         regularRn: 0,
         regularPn: 0,
+        nonHeadcountRn: 0,
+        nonHeadcountPn: 0,
         total: 0,
         regularTotal: 0,
         inCharge: 0,
@@ -1230,6 +1256,8 @@ function evaluateUnitMonthRoster({
         pn: 0,
         regularRn: 0,
         regularPn: 0,
+        nonHeadcountRn: 0,
+        nonHeadcountPn: 0,
         total: 0,
         regularTotal: 0,
         inCharge: 0,
@@ -1252,6 +1280,8 @@ function evaluateUnitMonthRoster({
         total: 0,
         rn: 0,
         pn: 0,
+        nonHeadcountRn: 0,
+        nonHeadcountPn: 0,
         maxOffToday: dq.maxOffToday,
         autoMaxOffToday: dq.autoMaxOffToday,
         maxRnOffToday: dq.maxRnOffToday,
@@ -1270,10 +1300,11 @@ function evaluateUnitMonthRoster({
     for (const st of staffList) {
       const cell = cellMap[st.staff_id]?.[dStr];
       if (!cell) continue;
+      const countedHeadcount = isStaffCountedInShiftQuota(st, shiftHeadcountPolicy);
       if (cell.shift_code === 'D' || cell.shift_code === 'N') {
         const b = dayBucket[cell.shift_code];
-        const inQuota = countsTowardDailyQuota(cell);
-        b.total++;
+        const inQuota = countsTowardDailyQuota(cell, st, shiftHeadcountPolicy);
+        if (countedHeadcount) b.total++;
         if (cell.is_overtime) {
           b.ot++;
           if (cell.ot_in_quota) b.inQuotaOt = (b.inQuotaOt || 0) + 1;
@@ -1282,17 +1313,24 @@ function evaluateUnitMonthRoster({
         if (inQuota) b.regularTotal++;
 
         if (st.staff_type === 'RN') {
-          b.rn++;
+          if (countedHeadcount) b.rn++;
+          else b.nonHeadcountRn++;
           if (inQuota) b.regularRn++;
           if (cell.duty_role === 'IN_CHARGE') b.inCharge++;
         } else {
-          b.pn++;
+          if (countedHeadcount) b.pn++;
+          else b.nonHeadcountPn++;
           if (inQuota) b.regularPn++;
         }
       } else if (OFF_CODES.has(cell.shift_code)) {
-        dayBucket.OFF.total++;
-        if (st.staff_type === 'RN') dayBucket.OFF.rn++;
-        else dayBucket.OFF.pn++;
+        if (countedHeadcount) {
+          dayBucket.OFF.total++;
+          if (st.staff_type === 'RN') dayBucket.OFF.rn++;
+          else dayBucket.OFF.pn++;
+        } else {
+          if (st.staff_type === 'RN') dayBucket.OFF.nonHeadcountRn++;
+          else dayBucket.OFF.nonHeadcountPn++;
+        }
       }
     }
 
@@ -1560,6 +1598,8 @@ function evaluateUnitMonthRoster({
       full_name: st.full_name,
       staff_type: st.staff_type,
       clinical_ladder: st.clinical_ladder,
+      count_in_shift_quota: st.count_in_shift_quota === undefined ? null : st.count_in_shift_quota,
+      counts_in_shift_quota: isStaffCountedInShiftQuota(st, shiftHeadcountPolicy),
       count_d: countD,
       count_n: countN,
       count_work_total: countD + countN,
@@ -1594,10 +1634,11 @@ function evaluateUnitMonthRoster({
     };
   });
 
-  // 4. Monthly Coupled Capacity Balance (แยกสาย RN / PN และรวมทั้งแผนก)
-  const rnStaffCount = staffList.filter(s => s.staff_type === 'RN').length;
-  const pnStaffCount = staffList.length - rnStaffCount;
-  const totalStaffDays = staffList.length * days.length;
+  // 4. Monthly Coupled Capacity Balance (แยกสาย RN / PN และรวมทั้งแผนก — เฉพาะกลุ่มที่นับเป็นอัตรากำลังจริง)
+  const countedStaffList = staffList.filter(s => isStaffCountedInShiftQuota(s, shiftHeadcountPolicy));
+  const rnStaffCount = countedStaffList.filter(s => s.staff_type === 'RN').length;
+  const pnStaffCount = countedStaffList.length - rnStaffCount;
+  const totalStaffDays = countedStaffList.length * days.length;
   const totalRnDays = rnStaffCount * days.length;
   const totalPnDays = pnStaffCount * days.length;
 
@@ -1612,11 +1653,11 @@ function evaluateUnitMonthRoster({
 
   const recommendedRnOffQuota = rnStaffCount > 0 ? Math.max(0, Math.ceil(rnMaxOffPool / rnStaffCount)) : 0;
   const recommendedPnOffQuota = pnStaffCount > 0 ? Math.max(0, Math.ceil(pnMaxOffPool / pnStaffCount)) : 0;
-  const recommendedOffQuotaPerStaff = staffList.length > 0
-    ? Math.max(0, Math.floor(unitMaxOffPool / staffList.length))
+  const recommendedOffQuotaPerStaff = countedStaffList.length > 0
+    ? Math.max(0, Math.floor(unitMaxOffPool / countedStaffList.length))
     : 0;
-  const avgOffPerStaff = staffList.length > 0
-    ? Number((Math.max(0, unitMaxOffPool) / staffList.length).toFixed(1))
+  const avgOffPerStaff = countedStaffList.length > 0
+    ? Number((Math.max(0, unitMaxOffPool) / countedStaffList.length).toFixed(1))
     : 0;
   const sumPersonalOffQuotas = staffStats.reduce((acc, s) => acc + s.off_quota, 0);
   const totalUsedOffDays = staffStats.reduce((acc, s) => acc + s.used_off_total, 0);
@@ -1935,16 +1976,17 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   const committedShiftByKey = {}; // `${workDate}|${staffType}|${shiftCode}` -> Set(staff_id)
   const approvedOffByKey = {};    // `${workDate}|${staffType}` -> Set(staff_id)
 
+  const headcountPolicyQueue = loadShiftHeadcountPolicy(storage);
   if (unit && minDate && maxDate) {
     const rosterRows = storage.getRosterRange({ unitId: unit.unit_id, startDate: minDate, endDate: maxDate });
     for (const r of rosterRows) {
       const st = staffMap[r.staff_id];
       if (!st) continue;
-      if (WORK_SHIFT_CODES.has(r.shift_code) && countsTowardDailyQuota(r)) {
+      if (WORK_SHIFT_CODES.has(r.shift_code) && countsTowardDailyQuota(r, st, headcountPolicyQueue)) {
         const key = `${r.work_date}|${st.staff_type}|${r.shift_code}`;
         if (!committedShiftByKey[key]) committedShiftByKey[key] = new Set();
         committedShiftByKey[key].add(r.staff_id);
-      } else if (EXPLICIT_LEAVE_CODES.has(r.shift_code)) {
+      } else if (EXPLICIT_LEAVE_CODES.has(r.shift_code) && isStaffCountedInShiftQuota(st, headcountPolicyQueue)) {
         const key = `${r.work_date}|${st.staff_type}`;
         if (!approvedOffByKey[key]) approvedOffByKey[key] = new Set();
         approvedOffByKey[key].add(r.staff_id);

@@ -67,6 +67,11 @@
       auto_mark_ot_above_min: true,
       allow_ot_above_ward_cap: false
     }),
+    DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
+      counted_ladders: Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']),
+      auto_fill_non_headcount: 'SEPARATE_NO_QUOTA'
+    }),
+    ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'N4', 'N3', 'N2', 'N1', 'PN2', 'PN1', 'PN0']),
     DEFAULT_SHIFT_BADGE_COLORS: Object.freeze({
       D: '#0284c7',
       N: '#4338ca',
@@ -97,6 +102,15 @@
     defaultFairTierPolicy: {
       ...POLICY_DEFAULTS.DEFAULT_FAIR_TIER_POLICY,
       tiers: POLICY_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
+    },
+    allClinicalLadders: [...POLICY_DEFAULTS.ALL_CLINICAL_LADDERS],
+    defaultShiftHeadcountPolicy: {
+      ...POLICY_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY,
+      counted_ladders: [...POLICY_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY.counted_ladders]
+    },
+    shiftHeadcountPolicy: {
+      ...POLICY_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY,
+      counted_ladders: [...POLICY_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY.counted_ladders]
     },
     fairness: {
       idealMaxDnDiff: POLICY_DEFAULTS.FAIRNESS_IDEAL_MAX_DN_DIFF,
@@ -133,6 +147,15 @@
             : runtimePolicy.defaultFairTierPolicy.tiers
         }
         : runtimePolicy.defaultFairTierPolicy,
+      shiftHeadcountPolicy: pol.shiftHeadcountPolicy && typeof pol.shiftHeadcountPolicy === 'object'
+        ? {
+          ...runtimePolicy.shiftHeadcountPolicy,
+          ...pol.shiftHeadcountPolicy,
+          counted_ladders: Array.isArray(pol.shiftHeadcountPolicy.counted_ladders)
+            ? [...pol.shiftHeadcountPolicy.counted_ladders]
+            : runtimePolicy.shiftHeadcountPolicy.counted_ladders
+        }
+        : runtimePolicy.shiftHeadcountPolicy,
       fairness: {
         ...runtimePolicy.fairness,
         ...(pol.fairness || {})
