@@ -4440,21 +4440,27 @@ async function runVerification() {
         assert.strictEqual(String(expRows[i][pinColIdx] || '').trim(), '', 'ไฟล์ Export ต้องไม่ส่งออก PIN/Password จริง');
       }
 
-      // 34D. ทดสอบ Import Preview + Commit (สร้างใหม่ 1 RN + อัปเดตคนเดิม 1 คน + บล็อก PN ที่ตั้ง is_in_charge=1)
+      // 34D. ทดสอบ Import Preview + Commit (สร้างใหม่ RN ด้วย label เต็ม/alias + PN ด้วย alias ภาษาไทย + อัปเดตคนเดิม + บล็อก PN ที่ตั้ง is_in_charge=1)
       const firstUnit = storage.getUnits()[0];
       const existingStaffSample = storage.getStaff({ activeOnly: true })[0];
       const importCsvBuf = buildCsvUtf8BomBuffer([
         STAFF_COLUMNS.map(c => c.header),
         [
           '', 'EMP-IMP-901', '9009001', 'พว.', 'ทดสอบนำเข้า', 'พยาบาลหนึ่ง', 'หนึ่ง',
-          'RN', 'N3', 'ว.99-1-90001', '2030-12-31', firstUnit.unit_code,
+          'RN', 'HEAD — หัวหน้าหอผู้ป่วย/แผนก', 'ว.99-1-90001', '2030-12-31', firstUnit.unit_code,
           '081-999-0001', 'In-Charge, ACLS', '1', '0', '14',
-          'rn.import901', 'RN', '4321', 'ACTIVE'
+          'rn.import901', '', '4321', 'ACTIVE'
+        ],
+        [
+          '', 'EMP-IMP-902', '9009002', 'ผช.', 'ทดสอบผู้ช่วย', 'อาวุโส', 'ช่วย',
+          'PN', 'ผู้ช่วยพยาบาลอาวุโส', '', '', firstUnit.unit_code,
+          '081-999-0009', 'Vital Signs', '0', '0', '',
+          'pn.import902', '', '1234', 'ACTIVE'
         ],
         [
           existingStaffSample.staff_id, existingStaffSample.employee_code, existingStaffSample.sap_id || '',
           existingStaffSample.prefix || 'พว.', existingStaffSample.first_name, existingStaffSample.last_name, 'อัปเดตแล้ว',
-          existingStaffSample.staff_type, existingStaffSample.clinical_ladder || 'N2',
+          existingStaffSample.staff_type, existingStaffSample.staff_type === 'PN' ? 'PN1 — ผู้ช่วยพยาบาลปฏิบัติการ' : 'พยาบาลวิชาชีพชำนาญการพิเศษ',
           existingStaffSample.license_no || '', existingStaffSample.license_expiry_date || '', firstUnit.unit_code,
           '081-999-0002', (existingStaffSample.skills || []).join(', '), existingStaffSample.is_in_charge ? '1' : '0', '0', '',
           '', existingStaffSample.system_role || existingStaffSample.staff_type, '', 'ACTIVE'
@@ -4473,7 +4479,7 @@ async function runVerification() {
         body: JSON.stringify({ filename: 'test_import.csv', fileBase64: importB64, mode: 'UPSERT', fallbackUnitId: firstUnit.unit_id })
       });
       assert.strictEqual(prevRes.status, 200);
-      assert.strictEqual(prevRes.json.preview.summary.create, 1, 'ต้องตรวจพบรายการเพิ่มใหม่ 1 รายการ');
+      assert.strictEqual(prevRes.json.preview.summary.create, 2, 'ต้องตรวจพบรายการเพิ่มใหม่ 2 รายการ');
       assert.strictEqual(prevRes.json.preview.summary.update, 1, 'ต้องตรวจพบรายการอัปเดต 1 รายการ');
       assert.strictEqual(prevRes.json.preview.summary.error, 1, 'ต้องบล็อก PN ที่ตั้ง is_in_charge=1 เป็น ERROR');
 
@@ -4491,16 +4497,25 @@ async function runVerification() {
         body: JSON.stringify({ filename: 'test_import.csv', fileBase64: importB64, mode: 'UPSERT', fallbackUnitId: firstUnit.unit_id })
       });
       assert.strictEqual(commitRes.status, 200);
-      assert.strictEqual(commitRes.json.result.createdCount, 1);
+      assert.strictEqual(commitRes.json.result.createdCount, 2);
       assert.strictEqual(commitRes.json.result.updatedCount, 1);
       assert.strictEqual(commitRes.json.result.failedCount, 1);
 
-      // ตรวจสอบว่าข้อมูลลงฐานข้อมูลจริง
+      // ตรวจสอบว่าข้อมูลลงฐานข้อมูลจริง และแปลง clinical_ladder จาก label/alias เป็นรหัสมาตรฐานถูกต้อง
       const staffAfter = (await requestJson(baseUrl, '/api/staff')).json.data;
       const newRec = staffAfter.find(s => s.employee_code === 'EMP-IMP-901');
       assert.ok(newRec && newRec.first_name === 'ทดสอบนำเข้า' && newRec.is_in_charge === true, 'ต้องพบบุคลากรที่นำเข้าใหม่ใน GET /api/staff');
+      assert.strictEqual(newRec.clinical_ladder, 'HEAD', 'ต้องแปลง "HEAD — หัวหน้าหอผู้ป่วย/แผนก" เป็นรหัส HEAD');
+      assert.strictEqual(newRec.system_role, 'HEAD_NURSE', 'เมื่อ clinical_ladder เป็น HEAD และเว้นว่าง rbac_role ต้องตั้งสิทธิ์ HEAD_NURSE อัตโนมัติ');
+      const newPnRec = staffAfter.find(s => s.employee_code === 'EMP-IMP-902');
+      assert.ok(newPnRec && newPnRec.clinical_ladder === 'PN2', 'ต้องแปลง alias ภาษาไทย "ผู้ช่วยพยาบาลอาวุโส" เป็นรหัส PN2');
       const updRec = staffAfter.find(s => s.staff_id === existingStaffSample.staff_id);
       assert.strictEqual(updRec.nickname, 'อัปเดตแล้ว', 'ต้องอัปเดตชื่อเล่นของบุคลากรเดิมสำเร็จ');
+      assert.strictEqual(
+        updRec.clinical_ladder,
+        existingStaffSample.staff_type === 'PN' ? 'PN1' : 'N4',
+        'ต้องแปลง alias ภาษาไทยตอนอัปเดตเป็นรหัสมาตรฐาน (N4/PN1) ได้ถูกต้อง'
+      );
 
       // 34E. Feature-Presence ตรวจปุ่มรวม นำเข้า/ส่งออก และ Modal ในหน้า index.html
       const idxHtml = await (await fetch(`${baseUrl}/`)).text();

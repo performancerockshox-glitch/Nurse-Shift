@@ -10,31 +10,179 @@ const { buildZipBuffer, xmlEsc } = require('./docxReportGenerator');
 const { parseXlsxRows, parseCsvLine } = require('./attendanceService');
 
 const STAFF_COLUMNS = Object.freeze([
-  { key: 'staff_id', header: 'staff_id (รหัสระบบ)', width: 14, required: false, note: 'เว้นว่างได้เมื่อเพิ่มบุคลากรใหม่ ระบบจะรันรหัส RN-xxx / PN-xxx ให้อัตโนมัติ' },
-  { key: 'employee_code', header: 'employee_code (รหัสพนักงาน)', width: 18, required: false, note: 'คีย์หลักสำหรับจับคู่อัปเดตคนเดิม (เช่น SAP ID หรือ EMP-001)' },
-  { key: 'sap_id', header: 'sap_id (รหัสสแกนนิ้ว)', width: 16, required: false, note: 'รหัสตรงกับเครื่องสแกนนิ้วของโรงพยาบาล (ถ้ามี)' },
-  { key: 'prefix', header: 'prefix (คำนำหน้า)', width: 13, required: false, note: 'เช่น พว., ผช., นาย, นาง, นางสาว (เว้นว่างจะใส่ตาม RN/PN)' },
-  { key: 'first_name', header: 'first_name (ชื่อ)*', width: 18, required: true, note: 'จำเป็นต้องระบุ (ภาษาไทยหรืออังกฤษ)' },
-  { key: 'last_name', header: 'last_name (นามสกุล)*', width: 20, required: true, note: 'จำเป็นต้องระบุ' },
-  { key: 'nickname', header: 'nickname (ชื่อเล่น)', width: 14, required: false, note: 'ชื่อเล่นสำหรับแสดงย่อบนตารางเวร' },
-  { key: 'staff_type', header: 'staff_type (RN/PN)*', width: 15, required: true, note: 'ระบุ RN (พยาบาลวิชาชีพ) หรือ PN (ผู้ช่วยพยาบาล)' },
-  { key: 'clinical_ladder', header: 'clinical_ladder (ระดับ)', width: 16, required: false, note: 'เช่น HEAD, N1, N2, N3, N4, PN1, PN2' },
-  { key: 'license_no', header: 'license_no (เลขใบประกอบ RN)', width: 22, required: false, note: 'เลขใบอนุญาตประกอบวิชาชีพสภาการพยาบาล (เฉพาะ RN)' },
-  { key: 'license_expiry_date', header: 'license_expiry_date (หมดอายุ)', width: 18, required: false, note: 'รูปแบบ YYYY-MM-DD (เช่น 2029-12-31)' },
-  { key: 'primary_unit_code', header: 'primary_unit_code (รหัส/ชื่อแผนก)', width: 22, required: false, note: 'ใส่รหัสแผนก (unit_code), unit_id หรือชื่อแผนกตามชีต "คู่มือและรหัสแผนก"' },
-  { key: 'phone', header: 'phone (เบอร์โทร)', width: 16, required: false, note: 'หมายเลขโทรศัพท์ติดต่อ' },
-  { key: 'skills', header: 'skills (ทักษะ คั่นด้วย ,)', width: 28, required: false, note: 'เช่น In-Charge, ACLS, Bedside RN (คั่นด้วยเครื่องหมายจุลภาค)' },
-  { key: 'is_in_charge', header: 'is_in_charge (หัวหน้าเวร 1/0)', width: 16, required: false, note: 'ระบุ 1 หรือ ใช่ ได้เฉพาะ RN เท่านั้น (PN ต้องเป็น 0)' },
-  { key: 'is_float_pool', header: 'is_float_pool (พูลกลาง 1/0)', width: 15, required: false, note: 'ระบุ 1 หากเป็นบุคลากรพูลกลางช่วยได้หลายวอร์ด' },
-  { key: 'base_off_quota', header: 'base_off_quota (โควตาหยุด)', width: 16, required: false, note: 'ตัวเลข 0–31 (เว้นว่างเพื่อใช้ค่ามาตรฐานแผนก)' },
-  { key: 'username', header: 'username (ชื่อผู้ใช้)', width: 18, required: false, note: 'ชื่อล็อกอินเข้าระบบ (เว้นว่างจะใช้รหัสพนักงานอัตโนมัติ)' },
-  { key: 'rbac_role', header: 'rbac_role (สิทธิ์ระบบ)', width: 16, required: false, note: 'RN, PN, HEAD_NURSE หรือ ADMIN (ขึ้นอยู่กับสิทธิ์ผู้นำเข้า)' },
-  { key: 'initial_pin', header: 'initial_pin (PIN เริ่มต้น)', width: 16, required: false, note: 'PIN 4–6 หลักสำหรับคนใหม่ (เว้นว่างตอนอัปเดตจะคง PIN เดิมไว้)' },
-  { key: 'status', header: 'status (ACTIVE/INACTIVE)', width: 16, required: false, note: 'ACTIVE (ใช้งาน) หรือ INACTIVE (ปิดใช้งาน)' }
+  { key: 'staff_id', header: 'staff_id (รหัสระบบ)', width: 22, required: false, note: 'เว้นว่างได้เมื่อเพิ่มบุคลากรใหม่ ระบบจะรันรหัส RN-xxx / PN-xxx ให้อัตโนมัติ' },
+  { key: 'employee_code', header: 'employee_code (รหัสพนักงาน)', width: 30, required: false, note: 'คีย์หลักสำหรับจับคู่อัปเดตคนเดิม (เช่น SAP ID หรือ EMP-001)' },
+  { key: 'sap_id', header: 'sap_id (รหัสสแกนนิ้ว)', width: 24, required: false, note: 'รหัสตรงกับเครื่องสแกนนิ้วของโรงพยาบาล (ถ้ามี)' },
+  { key: 'prefix', header: 'prefix (คำนำหน้า)', width: 20, required: false, note: 'เช่น พว., ผช., นาย, นาง, นางสาว (เว้นว่างจะใส่ตาม RN/PN)' },
+  { key: 'first_name', header: 'first_name (ชื่อ)*', width: 21, required: true, note: 'จำเป็นต้องระบุ (ภาษาไทยหรืออังกฤษ)' },
+  { key: 'last_name', header: 'last_name (นามสกุล)*', width: 24, required: true, note: 'จำเป็นต้องระบุ' },
+  { key: 'nickname', header: 'nickname (ชื่อเล่น)', width: 21, required: false, note: 'ชื่อเล่นสำหรับแสดงย่อบนตารางเวร' },
+  { key: 'staff_type', header: 'staff_type (RN/PN)*', width: 23, required: true, note: 'ระบุ RN (พยาบาลวิชาชีพ) หรือ PN (ผู้ช่วยพยาบาล)' },
+  { key: 'clinical_ladder', header: 'clinical_ladder (ระดับ)', width: 36, required: false, note: 'ใส่รหัสย่อ (HEAD, N4, N3, N2, N1, PN2, PN1) หรือข้อความเต็ม เช่น "HEAD — หัวหน้าหอผู้ป่วย/แผนก" หรือคำเรียกภาษาไทย (ดูชีตคู่มือ)' },
+  { key: 'license_no', header: 'license_no (เลขใบประกอบ RN)', width: 30, required: false, note: 'เลขใบอนุญาตประกอบวิชาชีพสภาการพยาบาล (เฉพาะ RN)' },
+  { key: 'license_expiry_date', header: 'license_expiry_date (หมดอายุ)', width: 30, required: false, note: 'รูปแบบ YYYY-MM-DD (เช่น 2029-12-31)' },
+  { key: 'primary_unit_code', header: 'primary_unit_code (รหัส/ชื่อแผนก)', width: 34, required: false, note: 'ใส่รหัสแผนก (unit_code), unit_id หรือชื่อแผนกตามชีต "คู่มือและรหัสแผนก"' },
+  { key: 'phone', header: 'phone (เบอร์โทร)', width: 20, required: false, note: 'หมายเลขโทรศัพท์ติดต่อ' },
+  { key: 'skills', header: 'skills (ทักษะ คั่นด้วย ,)', width: 32, required: false, note: 'เช่น In-Charge, ACLS, Bedside RN (คั่นด้วยเครื่องหมายจุลภาค)' },
+  { key: 'is_in_charge', header: 'is_in_charge (หัวหน้าเวร 1/0)', width: 29, required: false, note: 'ระบุ 1 หรือ ใช่ ได้เฉพาะ RN เท่านั้น (PN ต้องเป็น 0)' },
+  { key: 'is_float_pool', header: 'is_float_pool (พูลกลาง 1/0)', width: 28, required: false, note: 'ระบุ 1 หากเป็นบุคลากรพูลกลางช่วยได้หลายวอร์ด' },
+  { key: 'base_off_quota', header: 'base_off_quota (โควตาหยุด)', width: 28, required: false, note: 'ตัวเลข 0–31 (เว้นว่างเพื่อใช้ค่ามาตรฐานแผนก)' },
+  { key: 'username', header: 'username (ชื่อผู้ใช้)', width: 23, required: false, note: 'ชื่อล็อกอินเข้าระบบ (เว้นว่างจะใช้รหัสพนักงานอัตโนมัติ)' },
+  { key: 'rbac_role', header: 'rbac_role (สิทธิ์ระบบ)', width: 24, required: false, note: 'RN, PN, HEAD_NURSE หรือ ADMIN (ขึ้นอยู่กับสิทธิ์ผู้นำเข้า)' },
+  { key: 'initial_pin', header: 'initial_pin (PIN เริ่มต้น)', width: 26, required: false, note: 'PIN 4–6 หลักสำหรับคนใหม่ (เว้นว่างตอนอัปเดตจะคง PIN เดิมไว้)' },
+  { key: 'status', header: 'status (ACTIVE/INACTIVE)', width: 26, required: false, note: 'ACTIVE (ใช้งาน) หรือ INACTIVE (ปิดใช้งาน)' }
 ]);
 
 const ALLOWED_ROLES = new Set(Object.values(RBAC_ROLES));
 const ADMIN_ROLE_SET = new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN]);
+
+const CLINICAL_LADDER_OPTIONS = Object.freeze([
+  {
+    code: 'HEAD',
+    staffType: 'RN',
+    label: 'HEAD — หัวหน้าหอผู้ป่วย/แผนก',
+    aliases: ['HEAD', 'HN', 'HEAD NURSE', 'HEAD_NURSE', 'หัวหน้าหอผู้ป่วย/แผนก', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าแผนก', 'หัวหน้าตึก', 'หัวหน้าพยาบาล', 'หัวหน้างาน']
+  },
+  {
+    code: 'N4',
+    staffType: 'RN',
+    label: 'N4 — พยาบาลวิชาชีพชำนาญการพิเศษ',
+    aliases: ['N4', 'RN4', 'พยาบาลวิชาชีพชำนาญการพิเศษ', 'พยาบาลชำนาญการพิเศษ', 'ชำนาญการพิเศษ', 'พยาบาลเชี่ยวชาญ', 'เชี่ยวชาญ']
+  },
+  {
+    code: 'N3',
+    staffType: 'RN',
+    label: 'N3 — พยาบาลวิชาชีพอาวุโส',
+    aliases: ['N3', 'RN3', 'พยาบาลวิชาชีพอาวุโส', 'พยาบาลอาวุโส', 'พยาบาลวิชาชีพชำนาญการ', 'พยาบาลชำนาญการ', 'ชำนาญการ']
+  },
+  {
+    code: 'N2',
+    staffType: 'RN',
+    label: 'N2 — พยาบาลวิชาชีพปฏิบัติการ',
+    aliases: ['N2', 'RN2', 'พยาบาลวิชาชีพปฏิบัติการ', 'พยาบาลปฏิบัติการ']
+  },
+  {
+    code: 'N1',
+    staffType: 'RN',
+    label: 'N1 — พยาบาลวิชาชีพใหม่',
+    aliases: ['N1', 'RN1', 'พยาบาลวิชาชีพใหม่', 'พยาบาลใหม่', 'พยาบาลจบใหม่', 'จบใหม่', 'NEW GRAD']
+  },
+  {
+    code: 'PN2',
+    staffType: 'PN',
+    label: 'PN2 — ผู้ช่วยพยาบาลอาวุโส',
+    aliases: ['PN2', 'ผู้ช่วยพยาบาลอาวุโส', 'ผู้ช่วยอาวุโส', 'ผู้ช่วยพยาบาลชำนาญงาน', 'ผู้ช่วยชำนาญงาน']
+  },
+  {
+    code: 'PN1',
+    staffType: 'PN',
+    label: 'PN1 — ผู้ช่วยพยาบาลปฏิบัติการ',
+    aliases: ['PN1', 'ผู้ช่วยพยาบาลปฏิบัติการ', 'ผู้ช่วยปฏิบัติการ', 'ผู้ช่วยพยาบาล', 'ผู้ช่วย']
+  }
+]);
+
+const CLINICAL_LADDER_BY_CODE = new Map(CLINICAL_LADDER_OPTIONS.map(opt => [opt.code, opt]));
+const CLINICAL_LADDER_ALIAS_MAP = new Map();
+for (const opt of CLINICAL_LADDER_OPTIONS) {
+  CLINICAL_LADDER_ALIAS_MAP.set(opt.code.toLowerCase(), opt.code);
+  CLINICAL_LADDER_ALIAS_MAP.set(opt.label.toLowerCase().replace(/\s+/g, ' '), opt.code);
+  for (const al of opt.aliases) {
+    CLINICAL_LADDER_ALIAS_MAP.set(al.toLowerCase().replace(/\s+/g, ' '), opt.code);
+  }
+}
+
+function normalizeClinicalLadder(rawVal, staffType = 'RN', fallbackLadder = '') {
+  const defaultCode = fallbackLadder || (staffType === 'PN' ? 'PN1' : 'N1');
+  const rawStr = String(rawVal ?? '').trim();
+  if (!rawStr) {
+    return { code: defaultCode, isValid: true, normalizedFromAlias: false, rawInput: '' };
+  }
+
+  const collapsed = rawStr.replace(/\s+/g, ' ').trim();
+  const lower = collapsed.toLowerCase();
+  const upper = collapsed.toUpperCase();
+
+  let resolvedCode = '';
+
+  // 1) ตรงกับรหัสมาตรฐาน (HEAD, N1-N5, PN1-PN3)
+  if (/^(HEAD|N[1-5]|PN[1-3])$/.test(upper)) {
+    resolvedCode = upper;
+  }
+
+  // 2) รูปแบบข้อความเต็มที่ขึ้นต้นด้วยรหัส เช่น "HEAD — หัวหน้าหอผู้ป่วย/แผนก", "N2 - พยาบาลปฏิบัติการ"
+  if (!resolvedCode) {
+    const prefixMatch = collapsed.match(/^(HEAD|N[1-5]|PN[1-3])(?:\s*[\u2014\u2013\-:|/(].*|\s+.*)$/i);
+    if (prefixMatch) {
+      resolvedCode = prefixMatch[1].toUpperCase();
+    }
+  }
+
+  // 3) ตรงกับ Alias ภาษาไทย/อังกฤษแบบเต็ม
+  if (!resolvedCode && CLINICAL_LADDER_ALIAS_MAP.has(lower)) {
+    resolvedCode = CLINICAL_LADDER_ALIAS_MAP.get(lower);
+  }
+
+  // 4) คำสั้นภาษาไทยที่ขึ้นกับสายวิชาชีพ RN/PN
+  if (!resolvedCode) {
+    if (lower === 'อาวุโส' || lower === 'senior') {
+      resolvedCode = staffType === 'PN' ? 'PN2' : 'N3';
+    } else if (lower === 'ปฏิบัติการ' || lower === 'staff') {
+      resolvedCode = staffType === 'PN' ? 'PN1' : 'N2';
+    } else if (lower.includes('หัวหน้า')) {
+      resolvedCode = 'HEAD';
+    } else if (lower.includes('ชำนาญการพิเศษ') || lower.includes('เชี่ยวชาญ')) {
+      resolvedCode = 'N4';
+    } else if (lower.includes('ผู้ช่วย') && (lower.includes('อาวุโส') || lower.includes('ชำนาญ'))) {
+      resolvedCode = 'PN2';
+    } else if (lower.includes('ผู้ช่วย')) {
+      resolvedCode = 'PN1';
+    } else if (lower.includes('อาวุโส') || lower.includes('ชำนาญการ')) {
+      resolvedCode = 'N3';
+    } else if (lower.includes('ปฏิบัติการ')) {
+      resolvedCode = 'N2';
+    } else if (lower.includes('ใหม่') || lower.includes('จบใหม่')) {
+      resolvedCode = 'N1';
+    }
+  }
+
+  if (!resolvedCode) {
+    return {
+      code: upper,
+      isValid: false,
+      normalizedFromAlias: false,
+      rawInput: rawStr,
+      error: `ระดับ clinical_ladder ไม่ถูกต้อง ("${rawStr}") — รองรับ HEAD, N4, N3, N2, N1, PN2, PN1 หรือชื่อระดับภาษาไทย`
+    };
+  }
+
+  const isPnCode = /^PN[1-3]$/.test(resolvedCode);
+  const isRnCode = resolvedCode === 'HEAD' || /^N[1-5]$/.test(resolvedCode);
+  if (staffType === 'PN' && isRnCode) {
+    return {
+      code: resolvedCode,
+      isValid: false,
+      normalizedFromAlias: resolvedCode !== upper,
+      rawInput: rawStr,
+      error: `ผู้ช่วยพยาบาล (PN) ไม่สามารถใช้ระดับ "${resolvedCode}" ได้ (ต้องเป็น PN1 หรือ PN2)`
+    };
+  }
+  if (staffType === 'RN' && isPnCode) {
+    return {
+      code: resolvedCode,
+      isValid: false,
+      normalizedFromAlias: resolvedCode !== upper,
+      rawInput: rawStr,
+      error: `พยาบาลวิชาชีพ (RN) ไม่สามารถใช้ระดับ "${resolvedCode}" ได้ (ต้องเป็น HEAD หรือ N1–N4)`
+    };
+  }
+
+  return {
+    code: resolvedCode,
+    isValid: true,
+    normalizedFromAlias: resolvedCode !== upper,
+    rawInput: rawStr
+  };
+}
 
 function colIndexToLetters(idx) {
   let n = idx + 1;
@@ -47,16 +195,42 @@ function colIndexToLetters(idx) {
   return out;
 }
 
-function buildSheetXml(rows, colWidths = []) {
-  const colsXml = colWidths.length > 0
-    ? `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+function estimateExcelColWidth(text, isHeader = false) {
+  const s = String(text ?? '');
+  if (!s) return 10;
+  // ตัดสระบน/ล่างและวรรณยุกต์ภาษาไทยที่ไม่กินความกว้างแนวนอน
+  const visible = s.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '');
+  let visualLen = 0;
+  for (const ch of visible) {
+    visualLen += /[\u0E00-\u0E7F]/.test(ch) ? 1.05 : 1.0;
+  }
+  const factor = isHeader ? 1.18 : 1.08;
+  return Math.ceil(visualLen * factor + 3.5);
+}
+
+function buildSheetXml(rows, colWidths = [], dataValidations = []) {
+  const maxCols = Math.max(colWidths.length, ...rows.map(r => (Array.isArray(r) ? r.length : 0)), 0);
+  const resolvedWidths = [];
+  for (let c = 0; c < maxCols; c++) {
+    let w = Number(colWidths[c]) || 14;
+    for (let r = 0; r < rows.length; r++) {
+      const val = rows[r]?.[c];
+      if (val !== undefined && val !== null && val !== '') {
+        w = Math.max(w, estimateExcelColWidth(val, r === 0));
+      }
+    }
+    resolvedWidths.push(Math.min(w, 72));
+  }
+
+  const colsXml = resolvedWidths.length > 0
+    ? `<cols>${resolvedWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
     : '';
 
   const rowsXml = rows.map((row, rIdx) => {
     const rowNum = rIdx + 1;
     const isHeader = rIdx === 0;
     const styleIdx = isHeader ? 1 : (rIdx % 2 === 0 ? 3 : 2);
-    const heightAttr = isHeader ? ' ht="26" customHeight="1"' : ' ht="20" customHeight="1"';
+    const heightAttr = isHeader ? ' ht="28" customHeight="1"' : ' ht="22" customHeight="1"';
     const cellsXml = row.map((rawVal, cIdx) => {
       const ref = `${colIndexToLetters(cIdx)}${rowNum}`;
       const strVal = rawVal === null || rawVal === undefined ? '' : String(rawVal);
@@ -68,6 +242,12 @@ function buildSheetXml(rows, colWidths = []) {
     return `<row r="${rowNum}"${heightAttr}>${cellsXml}</row>`;
   }).join('');
 
+  const validationsXml = Array.isArray(dataValidations) && dataValidations.length > 0
+    ? `<dataValidations count="${dataValidations.length}">${dataValidations.map(dv => (
+      `<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorStyle="${xmlEsc(dv.errorStyle || 'information')}" sqref="${xmlEsc(dv.sqref)}"><formula1>${xmlEsc(dv.formula1)}</formula1></dataValidation>`
+    )).join('')}</dataValidations>`
+    : '';
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetViews>
@@ -78,6 +258,7 @@ function buildSheetXml(rows, colWidths = []) {
   <sheetFormatPr defaultRowHeight="20"/>
   ${colsXml}
   <sheetData>${rowsXml}</sheetData>
+  ${validationsXml}
 </worksheet>`;
 }
 
@@ -112,7 +293,7 @@ function buildXlsxWorkbookBuffer(sheets) {
   </cellStyleXfs>
   <cellXfs count="4">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
   </cellXfs>
@@ -128,7 +309,7 @@ function buildXlsxWorkbookBuffer(sheets) {
     const sheetPath = `xl/worksheets/sheet${num}.xml`;
     sheetEntries.push({
       name: sheetPath,
-      content: buildSheetXml(sh.rows || [], sh.colWidths || [])
+      content: buildSheetXml(sh.rows || [], sh.colWidths || [], sh.dataValidations || [])
     });
     sheetOverrides.push(
       `<Override PartName="/${sheetPath}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
@@ -201,15 +382,24 @@ function buildGuideSheet(storage) {
     ['หัวข้อ / คอลัมน์', 'จำเป็น?', 'คำอธิบายและรูปแบบที่รองรับ'],
     ...STAFF_COLUMNS.map(col => [col.header, col.required ? 'จำเป็น (*)' : 'ไม่บังคับ', col.note]),
     ['', '', ''],
-    ['--- รายชื่อรหัสหอผู้ป่วย / แผนกที่มีในระบบปัจจุบัน ---', 'unit_id', 'ชื่อหอผู้ป่วย / แผนก']
+    ['--- รายการระดับ (clinical_ladder) ที่รองรับ ---', 'รูปแบบเต็ม (เลือกใช้ได้)', 'รหัสย่อและคำพ้องภาษาไทย/อังกฤษที่รองรับ']
   ];
+  const ladderStartRow = rows.length + 1;
+  for (const opt of CLINICAL_LADDER_OPTIONS) {
+    rows.push([opt.code, opt.label, opt.aliases.join(', ')]);
+  }
+  const ladderEndRow = rows.length;
+
+  rows.push(['', '', '']);
+  rows.push(['--- รายชื่อรหัสหอผู้ป่วย / แผนกที่มีในระบบปัจจุบัน ---', 'unit_id', 'ชื่อหอผู้ป่วย / แผนก']);
   for (const u of units) {
     rows.push([u.unit_code || u.unit_id, u.unit_id, u.unit_name || '']);
   }
   return {
     name: 'คู่มือและรหัสแผนก',
-    colWidths: [34, 20, 62],
-    rows
+    colWidths: [34, 34, 68],
+    rows,
+    ladderRangeFormula: `'คู่มือและรหัสแผนก'!$B$${ladderStartRow}:$B$${ladderEndRow}`
   };
 }
 
@@ -248,14 +438,20 @@ function generateStaffTemplate({ storage, format = 'xlsx' }) {
   const headerRow = STAFF_COLUMNS.map(c => c.header);
   const sampleRows = [
     [
-      '', 'EMP-NEW-001', '10090001', 'พว.', 'สมหญิง', 'ใจดี', 'หญิง',
-      'RN', 'N2', 'ว.44-1-99001', '2029-12-31', firstUnitCode,
+      '', 'EMP-NEW-001', '10090001', 'พว.', 'สมใจ', 'นำทีม', 'ใจ',
+      'RN', 'HEAD — หัวหน้าหอผู้ป่วย/แผนก', 'ว.44-1-99000', '2030-12-31', firstUnitCode,
+      '081-111-2222', 'In-Charge, ACLS, Management', '1', '0', '',
+      'rn.somjai', 'HEAD_NURSE', '1234', 'ACTIVE'
+    ],
+    [
+      '', 'EMP-NEW-002', '10090002', 'พว.', 'สมหญิง', 'ใจดี', 'หญิง',
+      'RN', 'N2 — พยาบาลวิชาชีพปฏิบัติการ', 'ว.44-1-99001', '2029-12-31', firstUnitCode,
       '081-234-5678', 'In-Charge, ACLS, Bedside RN', '1', '0', '',
       'rn.somying', 'RN', '1234', 'ACTIVE'
     ],
     [
-      '', 'EMP-NEW-002', '10090002', 'ผช.', 'มานี', 'รักงาน', 'นี',
-      'PN', 'PN1', '', '', firstUnitCode,
+      '', 'EMP-NEW-003', '10090003', 'ผช.', 'มานี', 'รักงาน', 'นี',
+      'PN', 'PN1 — ผู้ช่วยพยาบาลปฏิบัติการ', '', '', firstUnitCode,
       '089-876-5432', 'Vital Signs, Bedside Support', '0', '0', '',
       'pn.manee', 'PN', '1234', 'ACTIVE'
     ]
@@ -269,10 +465,24 @@ function generateStaffTemplate({ storage, format = 'xlsx' }) {
       filename: 'SmartNurse_Staff_Template.csv'
     };
   }
+  const guideSheet = buildGuideSheet(storage);
+  const ladderColIdx = STAFF_COLUMNS.findIndex(c => c.key === 'clinical_ladder');
+  const ladderColLetter = colIndexToLetters(ladderColIdx);
   return {
     buffer: buildXlsxWorkbookBuffer([
-      { name: 'บุคลากร_Staff', colWidths: STAFF_COLUMNS.map(c => c.width), rows: allRows },
-      buildGuideSheet(storage)
+      {
+        name: 'บุคลากร_Staff',
+        colWidths: STAFF_COLUMNS.map(c => c.width),
+        rows: allRows,
+        dataValidations: [
+          {
+            sqref: `${ladderColLetter}2:${ladderColLetter}500`,
+            formula1: guideSheet.ladderRangeFormula,
+            errorStyle: 'information'
+          }
+        ]
+      },
+      guideSheet
     ]),
     contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     filename: 'SmartNurse_Staff_Template.xlsx'
@@ -486,8 +696,18 @@ function previewStaffImport({
       errors.push(`ไม่อนุญาตให้ตั้งผู้ช่วยพยาบาล (PN) เป็น${DUTY_ROLE_LABELS.IN_CHARGE}`);
     }
 
+    // ตรวจและแปลงระดับ clinical_ladder (รองรับรหัสย่อ, ข้อความเต็ม เช่น "HEAD — หัวหน้าหอผู้ป่วย/แผนก" และคำพ้องภาษาไทย)
+    const ladderRes = normalizeClinicalLadder(
+      raw.clinical_ladder,
+      staffType,
+      matchedExisting?.clinical_ladder || (staffType === 'RN' ? 'N1' : 'PN1')
+    );
+    if (!ladderRes.isValid && ladderRes.error) {
+      errors.push(ladderRes.error);
+    }
+    const ladderUpper = ladderRes.code;
+
     // ตรวจสิทธิ์ RBAC ตามสิทธิ์ของผู้กดนำเข้า
-    const ladderUpper = String(raw.clinical_ladder || matchedExisting?.clinical_ladder || (staffType === 'RN' ? 'N1' : 'PN1')).trim().toUpperCase();
     const defaultRole = staffType === 'PN' ? RBAC_ROLES.PN : (ladderUpper === 'HEAD' ? RBAC_ROLES.HEAD_NURSE : RBAC_ROLES.RN);
     const requestedRole = String(raw.rbac_role || matchedExisting?.system_role || defaultRole).trim().toUpperCase();
     if (!ALLOWED_ROLES.has(requestedRole)) {
@@ -653,6 +873,8 @@ function commitStaffImport({ storage, previewResult, enrichStaffWithAuth }) {
 
 module.exports = {
   STAFF_COLUMNS,
+  CLINICAL_LADDER_OPTIONS,
+  normalizeClinicalLadder,
   buildXlsxWorkbookBuffer,
   buildCsvUtf8BomBuffer,
   generateStaffTemplate,
