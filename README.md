@@ -1,6 +1,8 @@
-# 🏥 Smart Nurse Roster System (RN & PN | เวร 12 ชม. D / N) — Standalone Edition
+# 🏥 Smart Nurse Roster System (RN & PN | เวร 12 ชม. D / N) — Standalone & Enterprise PostgreSQL Edition
 
-ระบบบริหารจัดการตารางเวรทางการพยาบาลแบบ **Standalone 100%** ออกแบบให้แยกตัวเป็นอิสระ สามารถคัดลอกโฟลเดอร์นี้ไปติดตั้งบนเครื่องคอมพิวเตอร์หรือเซิร์ฟเวอร์อื่นได้ทันทีโดยไม่ต้องพึ่งพาโค้ดหรือฐานข้อมูลของระบบอื่น
+ระบบบริหารจัดการตารางเวรทางการพยาบาล รองรับทั้งโหมด **Standalone 100%** (`node:sqlite` / `JSON`) และโหมด **Enterprise Production (`PostgreSQL 16+` + `PgBouncer` ครบ 21 ตาราง)**
+
+> 📘 **เอกสารสถาปัตยกรรมและสิ่งที่ต้องรู้ประจำโปรเจกต์:** ดูแผนภาพ **2-Layer Hybrid Persistence (`L1 Hot Memory + ACID PostgreSQL Write-Through + LISTEN/NOTIFY`)**, โครงสร้างโมดูล และวิธีโอนย้ายข้อมูลขึ้น PostgreSQL ได้ที่ **[ARCHITECTURE.md](./ARCHITECTURE.md)**
 
 ---
 
@@ -65,7 +67,8 @@
 - `GET /api/staff?unitId=WARD-MED&staffType=RN` — รายชื่อบุคลากรพยาบาล
 - `GET /api/roster?unitId=WARD-MED&month=2026-12` — ตารางเวรรายเดือน + ผลตรวจกฎความปลอดภัย + Heatmap รายวัน
 - `GET /api/roster/on-duty?unitId=WARD-MED&at=2026-12-15T02:30:00+07:00` — **ตรวจสอบรายชื่อ RN และ PN ที่กำลังเข้าเวรจริง ณ เวลานั้น (รองรับกะ `N` ข้ามเที่ยงคืน `00:00–07:00` แม่นยำ 100%)**
-- `POST /api/roster/auto-generate` — สร้างร่างตารางเวร `D`/`N` อัตโนมัติทั้งเดือน
+- `POST /api/roster/deficit-fill/preview` & `POST /api/roster/deficit-fill/apply` — พรีวิวและเติมกะ/เกลี่ย OT ยุติธรรมตามขั้นบันไดการขอเวร + สมดุล `D : N` (รองรับ Undo 100%)
+- `POST /api/roster/publish/preview` & `POST /api/roster/publish` — พรีวิวและประกาศตารางเวรประจำเดือนพร้อมอนุมัติคำขอค้างอย่างปลอดภัย (Zero-Overwrite & Atomic Safety Gate)
 - `POST /api/quotas/adjust` — ปรับโควตาการหยุดรายเดือน เพิ่ม (`+`) / ลด (`-`) รายบุคคล ทั้งแผนก หรือซิงก์จากโควตากะรวมทั้งเดือน
 - `POST /api/quotas/shift-adjust` — ปรับโควตาจำนวนคนรวมต่อกะ (`D` / `N`) และโควตาหยุดรายวัน เพิ่ม (`+`) / ลด (`-`) ทั้งระดับแผนกและเฉพาะวัน
 - `POST /api/swaps` — ยื่นคำขอหยุดล่วงหน้า (`PRE_OFF_REQUEST` ไม่เกิน 9 วันติด), จองเวรล่วงหน้า (`SHIFT_BOOKING` ไม่เกิน 2 เดือนล่วงหน้า) และขอแลกเวร (`SWAP`)

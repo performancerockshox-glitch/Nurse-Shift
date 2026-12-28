@@ -13,9 +13,11 @@
  */
 
 const { getMonthDays, evaluateUnitMonthRoster } = require('./rosterValidator');
+const { SETTING_KEYS } = require('../config/rosterPolicy');
+const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { round1, round2, clampNum } = require('../utils/numberUtils');
 
-const WORKFORCE_PROFILE_SETTING_KEY = 'workforce_strategy_profile';
+const WORKFORCE_PROFILE_SETTING_KEY = SETTING_KEYS.WORKFORCE_STRATEGY_PROFILE;
 
 const DEFAULT_UNIT_TYPE_STANDARDS = Object.freeze({
   WARD:  { nhppd: 5.5,  target_rn_ratio_pct: 65, default_bor_pct: 85, label_th: 'หอผู้ป่วยในทั่วไป (IPD Ward)' },
@@ -157,6 +159,7 @@ function computeOrganizationWorkforceAnalysis({ storage, monthStr, profileOverri
     : {};
   const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
   const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+  const fairTierPolicy = loadFairTierPolicy(storage);
 
   const monthRosterAllUnits = storage.getRosterRange
     ? storage.getRosterRange({ startDate: lookbackStartIso, endDate: days[days.length - 1] })
@@ -218,7 +221,8 @@ function computeOrganizationWorkforceAnalysis({ storage, monthStr, profileOverri
       dailyShiftQuotaMap,
       holidayMap,
       mealGroupMap,
-      compensationPolicy
+      compensationPolicy,
+      fairTierPolicy
     });
 
     // 1) วิธี A: Shift-Coverage + Relief Factor (เวร 12 ชม.)

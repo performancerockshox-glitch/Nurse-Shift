@@ -1,0 +1,60 @@
+# =============================================================================
+# Enterprise PostgreSQL 16 + PgBouncer Stack — Smart Nurse Roster System
+# มาตรฐาน Tier 6 SRE/DBRE: รองรับ Connection Spike ช่วงเปลี่ยนเวรและเปิดจอง 08:00 น.
+# วิธีรัน:
+#   1) คัดลอก .env.example เป็น .env และตั้งค่ารหัสผ่าน PGPASSWORD ให้ปลอดภัย
+#   2) docker compose -f docker-compose.postgres.yml up -d
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: snr-postgres
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Bangkok
+      PGTZ: Asia/Bangkok
+      POSTGRES_DB: ${PGDATABASE:-smart_nurse_roster}
+      POSTGRES_USER: ${PGUSER:-postgres}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?กรุณาตั้งค่า PGPASSWORD ในไฟล์ .env ก่อนรัน Docker}
+    ports:
+      - "${PG_DIRECT_PORT:-5432}:5432"
+    volumes:
+      - snr_pgdata:/var/lib/postgresql/data
+      - ./schemas/001_nurse_roster_postgres.sql:/docker-entrypoint-initdb.d/001_nurse_roster_postgres.sql:ro
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "timezone=Asia/Bangkok"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: snr-pgbouncer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${PGDATABASE:-smart_nurse_roster}
+      DB_USER: ${PGUSER:-postgres}
+      DB_PASSWORD: ${PGPASSWORD:?กรุณาตั้งค่า PGPASSWORD ในไฟล์ .env ก่อนรัน Docker}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 25
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "${PGBOUNCER_PORT:-6432}:5432"
+
+volumes:
+  snr_pgdata:

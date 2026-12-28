@@ -10,6 +10,7 @@ const {
   getMonthDays,
   getCurrentThaiDate
 } = require('./rosterValidator');
+const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { reconcileUnitAttendance } = require('./attendanceService');
 const { round1 } = require('../utils/numberUtils');
 
@@ -43,6 +44,7 @@ function buildCommandDashboard(storage, options = {}) {
     : {};
   const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
   const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+  const fairTierPolicy = loadFairTierPolicy(storage);
 
   const monthRosterAllUnits = storage.getRosterRange
     ? storage.getRosterRange({ startDate: lookbackStartIso, endDate: monthEnd })
@@ -165,7 +167,8 @@ function buildCommandDashboard(storage, options = {}) {
       dailyShiftQuotaMap,
       holidayMap,
       mealGroupMap,
-      compensationPolicy
+      compensationPolicy,
+      fairTierPolicy
     });
 
     const uCrit = Number(evalRes.summary?.criticalCount || 0);

@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS nurse_roster_schedules (
   duty_role TEXT NOT NULL DEFAULT 'BEDSIDE' CHECK (duty_role IN ('IN_CHARGE', 'BEDSIDE', 'NONE')),
   assigned_zone TEXT DEFAULT '',
   is_overtime INTEGER NOT NULL DEFAULT 0,
+  ot_in_quota INTEGER NOT NULL DEFAULT 0,
   roster_status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (roster_status IN ('DRAFT', 'PUBLISHED', 'SWAPPED')),
   note TEXT DEFAULT '',
   badge_color TEXT DEFAULT '',

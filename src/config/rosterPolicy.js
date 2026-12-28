@@ -44,10 +44,40 @@ function syncShiftCodeSets(shifts = []) {
   }
 }
 
+const THAI_UTC_OFFSET_MS = 7 * 3600 * 1000;
+
+const RBAC_ROLES = Object.freeze({
+  SUPER_ADMIN: 'SUPER_ADMIN',
+  ADMIN: 'ADMIN',
+  HEAD_NURSE: 'HEAD_NURSE',
+  NURSE: 'NURSE',
+  RN: 'RN',
+  PN: 'PN'
+});
+
+const SWAP_STATUS = Object.freeze({
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED'
+});
+
+const ROSTER_STATUS = Object.freeze({
+  DRAFT: 'DRAFT',
+  PUBLISHED: 'PUBLISHED',
+  SWAPPED: 'SWAPPED'
+});
+
+const REQUEST_TYPES = Object.freeze({
+  SHIFT_BOOKING: 'SHIFT_BOOKING',
+  PRE_OFF_REQUEST: 'PRE_OFF_REQUEST',
+  SWAP: 'SWAP'
+});
+
 const ROLE_GROUPS = Object.freeze({
-  ADMIN_ROLES: Object.freeze(new Set(['SUPER_ADMIN', 'ADMIN'])),
-  MANAGER_ROLES: Object.freeze(new Set(['SUPER_ADMIN', 'ADMIN', 'HEAD_NURSE'])),
-  SELF_SERVICE_ROLES: Object.freeze(new Set(['NURSE', 'RN', 'PN']))
+  ADMIN_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN])),
+  MANAGER_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN, RBAC_ROLES.HEAD_NURSE])),
+  SELF_SERVICE_ROLES: Object.freeze(new Set([RBAC_ROLES.NURSE, RBAC_ROLES.RN, RBAC_ROLES.PN]))
 });
 
 const DUTY_ROLE_LABELS = Object.freeze({
@@ -55,11 +85,24 @@ const DUTY_ROLE_LABELS = Object.freeze({
   IN_CHARGE_ZONE: 'หัวหน้าเวรรวม'
 });
 
+const SETTING_KEYS = Object.freeze({
+  AUTO_APPROVE_POLICY: 'auto_approve_policy_json',
+  FAIR_TIER_POLICY: 'fair_request_tier_policy_json',
+  DEFICIT_DAY_ONLY_STAFF: 'deficit_autofill_day_only_staff',
+  WORKFORCE_STRATEGY_PROFILE: 'workforce_strategy_profile',
+  ADVANCE_BOOKING_LIMIT_ENABLED: 'advance_booking_limit_enabled',
+  ADVANCE_BOOKING_MAX_MONTHS: 'advance_booking_max_months',
+  BOOKING_OPEN_DAY: 'booking_open_day',
+  BOOKING_OPEN_HOUR: 'booking_open_hour'
+});
+
 const SYSTEM_NOTES = Object.freeze({
   AUTO_FILL_PREFIX: '[Auto-Fill]',
   AUTO_APPROVE_TAG: '[Auto-Approve]',
   AUTO_APPROVE_ACTOR: 'ระบบอนุมัติอัตโนมัติ (ในโควตา)',
-  AUTO_APPROVE_ACTOR_MATCH: 'อนุมัติอัตโนมัติ'
+  AUTO_APPROVE_ACTOR_MATCH: 'อนุมัติอัตโนมัติ',
+  PUBLISH_AUTO_APPROVE_NOTE: 'อนุมัติอัตโนมัติพร้อมประกาศตารางเวรประจำเดือน',
+  PUBLISH_AUTO_REJECT_REASON: 'ประกาศตารางเวรประจำเดือนแล้ว (คำขอเกินโควตาหรือขัดกับตารางที่หัวหน้าจัด)'
 });
 
 const SYSTEM_DEFAULTS = Object.freeze({
@@ -73,6 +116,7 @@ const SYSTEM_DEFAULTS = Object.freeze({
     pn_in_charge_rate: 0,
     ot_stack_shift_allowance: false,
     holiday_pay_mode: 'AUTO_HOLIDAY_OT',
+    ot_calc_mode: 'SHIFT_FLAG',
     std_hours_per_day: 8
   }),
   HOSPITAL_PRESET_COMPENSATION: Object.freeze({
@@ -83,8 +127,21 @@ const SYSTEM_DEFAULTS = Object.freeze({
       pn_in_charge_rate: 0,
       ot_stack_shift_allowance: true,
       holiday_pay_mode: 'EXPLICIT_OT_ONLY',
+      ot_calc_mode: 'SHIFT_FLAG',
       std_hours_per_day: 8
     })
+  }),
+  DEFAULT_FAIR_TIER_POLICY: Object.freeze({
+    tiers: Object.freeze([
+      Object.freeze({ tier_id: 'TIER_1', label_th: 'ขอน้อย / ยืดหยุ่นสูง (0–5 วัน)', min_req: 0, max_req: 5, target_shifts: 18 }),
+      Object.freeze({ tier_id: 'TIER_2', label_th: 'ขอปานกลาง (6–10 วัน)', min_req: 6, max_req: 10, target_shifts: 16 }),
+      Object.freeze({ tier_id: 'TIER_3', label_th: 'ขอมาก (11–15+ วัน)', min_req: 11, max_req: 99, target_shifts: 14 })
+    ]),
+    tier_step_shifts: 2,
+    min_threshold_mode: 'NET_HOURS_ROUND',
+    deduct_leave_from_min_hours: true,
+    auto_mark_ot_above_min: true,
+    allow_ot_above_ward_cap: false
   })
 });
 
@@ -152,9 +209,45 @@ function normalizeBookingOpenHour(val) {
   return Math.min(23, Math.max(0, Math.floor(n)));
 }
 
+function clampAdvanceBookingMaxMonths(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return RULES.ADVANCE_BOOKING_MAX_MONTHS;
+  return Math.min(12, Math.max(1, Math.round(n)));
+}
+
+function clampBookingOpenDay(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return SYSTEM_DEFAULTS.BOOKING_OPEN_DAY;
+  return Math.min(28, Math.max(1, Math.round(n)));
+}
+
 function formatBookingOpenTime(hour) {
   const h = normalizeBookingOpenHour(hour);
   return `${String(h).padStart(2, '0')}:00`;
+}
+
+/**
+ * อ่านค่าตั้งค่ากฎจำกัดการจองและจัดตารางล่วงหน้าจาก m_system_settings (SSOT)
+ */
+function resolveHorizonSettings(storage = null) {
+  const defaults = {
+    enabled: true,
+    maxMonths: RULES.ADVANCE_BOOKING_MAX_MONTHS,
+    openDay: SYSTEM_DEFAULTS.BOOKING_OPEN_DAY,
+    openHour: RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI
+  };
+  if (!storage || typeof storage.getSettingsMap !== 'function') {
+    return defaults;
+  }
+  const map = storage.getSettingsMap() || {};
+  const rawEnabled = map[SETTING_KEYS.ADVANCE_BOOKING_LIMIT_ENABLED];
+  const enabled = rawEnabled === undefined || rawEnabled === null
+    ? true
+    : !['0', 'false', 'off', 'no'].includes(String(rawEnabled).trim().toLowerCase());
+  const maxMonths = clampAdvanceBookingMaxMonths(map[SETTING_KEYS.ADVANCE_BOOKING_MAX_MONTHS]);
+  const openDay = clampBookingOpenDay(map[SETTING_KEYS.BOOKING_OPEN_DAY]);
+  const openHour = normalizeBookingOpenHour(map[SETTING_KEYS.BOOKING_OPEN_HOUR] ?? RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI);
+  return { enabled, maxMonths, openDay, openHour };
 }
 
 function isAutoFillNote(note) {
@@ -169,6 +262,61 @@ function isAutoApproveRecord(swap) {
   if (!swap || swap.status !== 'APPROVED') return false;
   return String(swap.review_note || '').includes(SYSTEM_NOTES.AUTO_APPROVE_TAG) ||
     String(swap.reviewed_by || '').includes(SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH);
+}
+
+/**
+ * ตรวจว่าช่องเวรทำงานนี้นับรวมในกรอบโควตาอัตรากำลังรายวันของหอผู้ป่วยหรือไม่ (SSOT)
+ * - เวรปกติ (!is_overtime) และ เวร OT ในกรอบวอร์ด (is_overtime && ot_in_quota) -> นับรวมในกรอบวอร์ด 100% (ป้องกันจัดคนล้นวอร์ด)
+ * - เวรเสริมพิเศษนอกกรอบ (is_overtime && !ot_in_quota) -> ไม่กินโควตาปกติ (เฉพาะหัวหน้า Override เอง)
+ */
+function countsTowardDailyQuota(cell) {
+  if (!cell) return false;
+  return !cell.is_overtime || Boolean(cell.ot_in_quota);
+}
+
+/**
+ * แปลงชั่วโมงเกณฑ์ขั้นต่ำเป็นจำนวนเวรเต็ม (กะละ 12 ชม.) ตามโหมดนโยบายกลาง (SSOT)
+ */
+function computeMinShiftsFromHours(hours, mode = 'NET_HOURS_ROUND', shiftHours = 12) {
+  const h = Math.max(0, Number(hours || 0));
+  const perShift = Math.max(1, Number(shiftHours || 12));
+  if (h <= 0) return 0;
+  return String(mode || '').toUpperCase() === 'NET_HOURS_CEIL'
+    ? Math.ceil(h / perShift)
+    : Math.round(h / perShift);
+}
+
+/**
+ * คำนวณชั่วโมงขั้นต่ำสุทธิและจำนวนเวรขั้นต่ำสุทธิรายบุคคลหลังหักวันลาตามสิทธิ์ (SSOT)
+ * ใช้ร่วมกันทั้งระบบ: evaluateUnitMonthRoster, Fair-Request Tier Engine, Publish Preview, Payroll & Nurse Portal
+ */
+function computePersonalMinimumMetrics({
+  standardMonthlyHours = 0,
+  stdHoursPerDay = SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
+  leaveDaysCount = 0,
+  deductLeave = true,
+  minThresholdMode = SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.min_threshold_mode
+} = {}) {
+  const stdMonthHrs = Math.max(0, Number(standardMonthlyHours || 0));
+  const stdDayHrs = Math.max(1, Number(stdHoursPerDay || SYSTEM_DEFAULTS.STD_HOURS_PER_DAY));
+  const leaves = Math.max(0, Number(leaveDaysCount || 0));
+  const shouldDeduct = deductLeave !== false;
+
+  const leaveDeductionHours = shouldDeduct
+    ? Math.round((leaves * stdDayHrs) * 100) / 100
+    : 0;
+  const personalMinHours = Math.max(0, Math.round((stdMonthHrs - leaveDeductionHours) * 100) / 100);
+  const baseMinShifts = computeMinShiftsFromHours(stdMonthHrs, minThresholdMode);
+  const personalMinShifts = (!shouldDeduct || leaves === 0)
+    ? baseMinShifts
+    : computeMinShiftsFromHours(personalMinHours, minThresholdMode);
+
+  return {
+    leaveDeductionHours,
+    personalMinHours,
+    baseMinShifts,
+    personalMinShifts
+  };
 }
 
 function resolveHospitalName(storage = null, config = null) {
@@ -189,13 +337,22 @@ function resolveHospitalName(storage = null, config = null) {
 /**
  * ส่งออกสรุปกติการะบบ (SSOT) สำหรับให้ Frontend แสดงผลโดยไม่ต้อง Hardcode
  */
-function getPublicPolicySummary(bookingOpenHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI) {
-  const openHour = normalizeBookingOpenHour(bookingOpenHour);
+function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI) {
+  const isObj = horizonOrHour && typeof horizonOrHour === 'object';
+  const limitEnabled = isObj ? (horizonOrHour.enabled !== false) : true;
+  const maxMonths = isObj
+    ? clampAdvanceBookingMaxMonths(horizonOrHour.maxMonths)
+    : RULES.ADVANCE_BOOKING_MAX_MONTHS;
+  const openDay = isObj
+    ? clampBookingOpenDay(horizonOrHour.openDay)
+    : SYSTEM_DEFAULTS.BOOKING_OPEN_DAY;
+  const openHour = normalizeBookingOpenHour(isObj ? horizonOrHour.openHour : horizonOrHour);
   return {
     defaultHospitalName: SYSTEM_DEFAULTS.HOSPITAL_NAME,
     stdHoursPerDay: SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
-    advanceBookingMaxMonths: RULES.ADVANCE_BOOKING_MAX_MONTHS,
-    bookingOpenDay: SYSTEM_DEFAULTS.BOOKING_OPEN_DAY,
+    advanceBookingLimitEnabled: limitEnabled,
+    advanceBookingMaxMonths: maxMonths,
+    bookingOpenDay: openDay,
     bookingOpenHour: openHour,
     bookingOpenTime: formatBookingOpenTime(openHour),
     maxConsecutiveSameShift: RULES.MAX_CONSECUTIVE_SAME_SHIFT,
@@ -207,6 +364,11 @@ function getPublicPolicySummary(bookingOpenHour = RULES.DEFAULT_BOOKING_OPEN_HOU
     defaultMonthlyOffQuota: RULES.DEFAULT_MONTHLY_OFF_QUOTA,
     defaultUnitQuotas: { ...RULES.DEFAULT_UNIT_QUOTAS },
     defaultCompensationPolicy: { ...SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY },
+    defaultFairTierPolicy: {
+      ...SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY,
+      tiers: SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
+    },
+    settingKeys: { ...SETTING_KEYS },
     dutyRoleLabels: { ...DUTY_ROLE_LABELS },
     fairness: {
       idealMaxDnDiff: RULES.FAIRNESS_IDEAL_MAX_DN_DIFF,
@@ -216,12 +378,20 @@ function getPublicPolicySummary(bookingOpenHour = RULES.DEFAULT_BOOKING_OPEN_HOU
       autoFillPrefix: SYSTEM_NOTES.AUTO_FILL_PREFIX,
       autoApproveTag: SYSTEM_NOTES.AUTO_APPROVE_TAG,
       autoApproveActor: SYSTEM_NOTES.AUTO_APPROVE_ACTOR,
-      autoApproveActorMatch: SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH
+      autoApproveActorMatch: SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH,
+      publishAutoApproveNote: SYSTEM_NOTES.PUBLISH_AUTO_APPROVE_NOTE,
+      publishAutoRejectReason: SYSTEM_NOTES.PUBLISH_AUTO_REJECT_REASON
     },
     roleGroups: {
       adminRoles: [...ROLE_GROUPS.ADMIN_ROLES],
       managerRoles: [...ROLE_GROUPS.MANAGER_ROLES],
       selfServiceRoles: [...ROLE_GROUPS.SELF_SERVICE_ROLES]
+    },
+    enums: {
+      rbacRoles: { ...RBAC_ROLES },
+      swapStatus: { ...SWAP_STATUS },
+      rosterStatus: { ...ROSTER_STATUS },
+      requestTypes: { ...REQUEST_TYPES }
     },
     offBookingMode: 'FIFO_WAITLIST',
     dailyOffRequestCaps: {
@@ -240,23 +410,35 @@ function getPublicPolicySummary(bookingOpenHour = RULES.DEFAULT_BOOKING_OPEN_HOU
 }
 
 module.exports = {
+  THAI_UTC_OFFSET_MS,
+  RBAC_ROLES,
+  SWAP_STATUS,
+  ROSTER_STATUS,
+  REQUEST_TYPES,
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
   LOCKED_SHIFT_CODES,
   ROLE_GROUPS,
   DUTY_ROLE_LABELS,
+  SETTING_KEYS,
   SYSTEM_NOTES,
   SYSTEM_DEFAULTS,
   RULES,
   syncShiftCodeSets,
   getDayOfWeekOffCap,
   clampMaxConsecutiveOffDays,
+  clampAdvanceBookingMaxMonths,
+  clampBookingOpenDay,
   normalizeBookingOpenHour,
   formatBookingOpenTime,
+  resolveHorizonSettings,
   isAutoFillNote,
   stripAutoFillPrefix,
   isAutoApproveRecord,
+  countsTowardDailyQuota,
+  computeMinShiftsFromHours,
+  computePersonalMinimumMetrics,
   resolveHospitalName,
   getPublicPolicySummary
 };

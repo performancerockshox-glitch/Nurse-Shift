@@ -6,7 +6,7 @@
  */
 
 const zlib = require('zlib');
-const { DUTY_ROLE_LABELS, SYSTEM_DEFAULTS } = require('../config/rosterPolicy');
+const { THAI_UTC_OFFSET_MS, DUTY_ROLE_LABELS, SYSTEM_DEFAULTS } = require('../config/rosterPolicy');
 
 const THAI_MONTHS = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -142,7 +142,7 @@ function formatThaiMonth(monthStr) {
 }
 
 function formatThaiTimestamp(date = new Date()) {
-  const thaiMs = date.getTime() + 7 * 3600 * 1000;
+  const thaiMs = date.getTime() + THAI_UTC_OFFSET_MS;
   const d = new Date(thaiMs);
   const dd = String(d.getUTCDate()).padStart(2, '0');
   const mm = THAI_MONTHS[d.getUTCMonth()];
@@ -341,6 +341,7 @@ function generateShiftCompensationDocx({
     pn_in_charge_rate: Number(compensationPolicy?.pn_in_charge_rate ?? defComp.pn_in_charge_rate),
     ot_stack_shift_allowance: Boolean(compensationPolicy?.ot_stack_shift_allowance),
     holiday_pay_mode: compensationPolicy?.holiday_pay_mode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : defComp.holiday_pay_mode,
+    ot_calc_mode: compensationPolicy?.ot_calc_mode === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : (defComp.ot_calc_mode || 'SHIFT_FLAG'),
     std_hours_per_day: Number(compensationPolicy?.std_hours_per_day ?? defComp.std_hours_per_day)
   };
   const shiftD = (shifts || []).find(s => s.shift_code === 'D') || { rn_allowance_rate: 0, pn_allowance_rate: 0, rn_ot_rate: 0, pn_ot_rate: 0 };
@@ -563,6 +564,9 @@ function generateShiftCompensationDocx({
     { spaceBefore: 160, spaceAfter: 50, keepNext: true }
   ));
 
+  const otCalcModeText = cp.ot_calc_mode === 'HOURLY_NET_EXCESS'
+    ? 'คิดตามชั่วโมงสุทธิเกินเกณฑ์มาตรฐาน ((ชั่วโมงรวม − ชั่วโมงขั้นต่ำสุทธิหลังหักวันลา) × เรต OT รายชั่วโมง)'
+    : 'คิดตามป้ายเวร OT รายกะ 12 ชม. (รวมทั้ง OT ในกรอบอัตรากำลังวอร์ดและเวรเสริมพิเศษ)';
   const otRuleText = cp.ot_stack_shift_allowance
     ? 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (ค่าเวร OT = ค่า OT พื้นฐาน + ค่าผลัดกะนั้น)'
     : 'จ่ายเฉพาะเรต OT รวม (ไม่บวกค่าผลัดซ้ำ)';
@@ -586,7 +590,8 @@ function generateShiftCompensationDocx({
       )
       + wCell(
         wPara(wRun('นโยบายและสูตรการคำนวณสุทธิประจำเดือน', { bold: true, sizePt: 11.5, color: '0369A1' }), { spaceAfter: 20 })
-        + wPara(wRun(`• กฎ OT: ${otRuleText}`, { sizePt: 11 }), { spaceAfter: 10 })
+        + wPara(wRun(`• วิธีคำนวณ OT: ${otCalcModeText}`, { sizePt: 11 }), { spaceAfter: 10 })
+        + wPara(wRun(`• กฎบวกค่าผลัด OT: ${otRuleText}`, { sizePt: 11 }), { spaceAfter: 10 })
         + wPara(wRun(`• กฎวันหยุดไทย: ${holRuleText}`, { sizePt: 11 }), { spaceAfter: 10 })
         + wPara(wRun(`• กลุ่มค่าอาหาร: ${mealListText}`, { sizePt: 11 }), { spaceAfter: 0 }),
         { widthTwips: refCols[1], shading: 'F0F9FF', padTop: 80, padBottom: 80, padLeft: 110, padRight: 110 }

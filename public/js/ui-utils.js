@@ -26,7 +26,9 @@
     AUTO_FILL_PREFIX: '[Auto-Fill]',
     AUTO_APPROVE_TAG: '[Auto-Approve]',
     AUTO_APPROVE_ACTOR: 'ระบบอนุมัติอัตโนมัติ (ในโควตา)',
-    AUTO_APPROVE_ACTOR_MATCH: 'อนุมัติอัตโนมัติ'
+    AUTO_APPROVE_ACTOR_MATCH: 'อนุมัติอัตโนมัติ',
+    PUBLISH_AUTO_APPROVE_NOTE: 'อนุมัติอัตโนมัติพร้อมประกาศตารางเวรประจำเดือน',
+    PUBLISH_AUTO_REJECT_REASON: 'ประกาศตารางเวรประจำเดือนแล้ว (คำขอเกินโควตาหรือขัดกับตารางที่หัวหน้าจัด)'
   };
 
   const POLICY_DEFAULTS = Object.freeze({
@@ -36,7 +38,20 @@
       pn_in_charge_rate: 0,
       ot_stack_shift_allowance: false,
       holiday_pay_mode: 'AUTO_HOLIDAY_OT',
+      ot_calc_mode: 'SHIFT_FLAG',
       std_hours_per_day: 8
+    }),
+    DEFAULT_FAIR_TIER_POLICY: Object.freeze({
+      tiers: Object.freeze([
+        Object.freeze({ tier_id: 'TIER_1', label_th: 'ขอน้อย / ยืดหยุ่นสูง (0–5 วัน)', min_req: 0, max_req: 5, target_shifts: 18 }),
+        Object.freeze({ tier_id: 'TIER_2', label_th: 'ขอปานกลาง (6–10 วัน)', min_req: 6, max_req: 10, target_shifts: 16 }),
+        Object.freeze({ tier_id: 'TIER_3', label_th: 'ขอมาก (11–15+ วัน)', min_req: 11, max_req: 99, target_shifts: 14 })
+      ]),
+      tier_step_shifts: 2,
+      min_threshold_mode: 'NET_HOURS_ROUND',
+      deduct_leave_from_min_hours: true,
+      auto_mark_ot_above_min: true,
+      allow_ot_above_ward_cap: false
     }),
     DEFAULT_SHIFT_BADGE_COLORS: Object.freeze({
       D: '#0284c7',
@@ -54,6 +69,7 @@
   let runtimePolicy = {
     defaultHospitalName: POLICY_DEFAULTS.DEFAULT_HOSPITAL_NAME,
     stdHoursPerDay: POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY.std_hours_per_day,
+    advanceBookingLimitEnabled: true,
     advanceBookingMaxMonths: 2,
     bookingOpenDay: 1,
     bookingOpenHour: 8,
@@ -63,6 +79,11 @@
     maxConsecutiveShiftsDefault: 6,
     maxConsecutiveOffDaysHardCap: 9,
     defaultMonthlyOffQuota: 15,
+    defaultCompensationPolicy: { ...POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY },
+    defaultFairTierPolicy: {
+      ...POLICY_DEFAULTS.DEFAULT_FAIR_TIER_POLICY,
+      tiers: POLICY_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
+    },
     fairness: {
       idealMaxDnDiff: POLICY_DEFAULTS.FAIRNESS_IDEAL_MAX_DN_DIFF,
       hardMaxDnDiff: POLICY_DEFAULTS.FAIRNESS_HARD_MAX_DN_DIFF
@@ -71,7 +92,9 @@
       autoFillPrefix: SYSTEM_NOTES.AUTO_FILL_PREFIX,
       autoApproveTag: SYSTEM_NOTES.AUTO_APPROVE_TAG,
       autoApproveActor: SYSTEM_NOTES.AUTO_APPROVE_ACTOR,
-      autoApproveActorMatch: SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH
+      autoApproveActorMatch: SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH,
+      publishAutoApproveNote: SYSTEM_NOTES.PUBLISH_AUTO_APPROVE_NOTE,
+      publishAutoRejectReason: SYSTEM_NOTES.PUBLISH_AUTO_REJECT_REASON
     }
   };
 
@@ -83,6 +106,19 @@
     runtimePolicy = {
       ...runtimePolicy,
       ...pol,
+      defaultCompensationPolicy: {
+        ...runtimePolicy.defaultCompensationPolicy,
+        ...(pol.defaultCompensationPolicy || {})
+      },
+      defaultFairTierPolicy: pol.defaultFairTierPolicy && typeof pol.defaultFairTierPolicy === 'object'
+        ? {
+          ...runtimePolicy.defaultFairTierPolicy,
+          ...pol.defaultFairTierPolicy,
+          tiers: Array.isArray(pol.defaultFairTierPolicy.tiers)
+            ? pol.defaultFairTierPolicy.tiers.map(t => ({ ...t }))
+            : runtimePolicy.defaultFairTierPolicy.tiers
+        }
+        : runtimePolicy.defaultFairTierPolicy,
       fairness: {
         ...runtimePolicy.fairness,
         ...(pol.fairness || {})
@@ -101,12 +137,34 @@
       if (pol.systemNotes.autoApproveTag) SYSTEM_NOTES.AUTO_APPROVE_TAG = pol.systemNotes.autoApproveTag;
       if (pol.systemNotes.autoApproveActor) SYSTEM_NOTES.AUTO_APPROVE_ACTOR = pol.systemNotes.autoApproveActor;
       if (pol.systemNotes.autoApproveActorMatch) SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH = pol.systemNotes.autoApproveActorMatch;
+      if (pol.systemNotes.publishAutoApproveNote) SYSTEM_NOTES.PUBLISH_AUTO_APPROVE_NOTE = pol.systemNotes.publishAutoApproveNote;
+      if (pol.systemNotes.publishAutoRejectReason) SYSTEM_NOTES.PUBLISH_AUTO_REJECT_REASON = pol.systemNotes.publishAutoRejectReason;
     }
     return runtimePolicy;
   }
 
   function getRuntimePolicy() {
     return runtimePolicy;
+  }
+
+  function getDefaultFairTierPolicy() {
+    const rt = runtimePolicy?.defaultFairTierPolicy || POLICY_DEFAULTS.DEFAULT_FAIR_TIER_POLICY;
+    return {
+      ...rt,
+      tiers: Array.isArray(rt.tiers) ? rt.tiers.map(t => ({ ...t })) : []
+    };
+  }
+
+  /**
+   * คืนค่าเกณฑ์ชั่วโมงขั้นต่ำสุทธิรายบุคคล (หลังหักวันลาตามสิทธิ์) จาก SSOT staffStats
+   */
+  function resolveStaffMinHours(stat, fallbackStdHours = 0) {
+    if (stat && stat.personal_min_hours !== undefined && stat.personal_min_hours !== null) {
+      const n = Number(stat.personal_min_hours);
+      if (Number.isFinite(n)) return n;
+    }
+    const fb = Number(stat?.standard_monthly_hours ?? fallbackStdHours ?? 0);
+    return Number.isFinite(fb) ? fb : 0;
   }
 
   // ==================== SHARED ICONS (SSOT) ====================
@@ -146,6 +204,15 @@
     return `<img src="/assets/thunder.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
   }
 
+  function thunderSvg(size = 9, color = '#fef08a') {
+    return `<svg class="ot-bolt-svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><polygon points="13,2 3,14 12,14 11,22 21,10 12,10"/></svg>`;
+  }
+
+  function otBadgeHtml(className = 'ot-dot', size = 14, withTitle = true) {
+    const titleAttr = withTitle ? ' title="เวรล่วงเวลา (OT)"' : '';
+    return `<span class="${className}"${titleAttr}><img class="ot-thunder-img" src="/assets/thunder.png" alt="OT" width="${size}" height="${size}"></span>`;
+  }
+
   function swapArrowsImg(size = 15, style = 'vertical-align:-0.2em; margin-right:5px;') {
     const styleAttr = style ? ` style="${style}"` : '';
     return `<img src="/assets/up-and-down-arrows.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
@@ -153,7 +220,7 @@
 
   function clipboardImg(size = 16, style = 'flex-shrink:0; display:block;') {
     const styleAttr = style ? ` style="${style}"` : '';
-    return `<img src="/assets/clipboard.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+    return `<img src="/assets/schedule.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
   }
 
   function bookingImg(size = 15, style = 'vertical-align:-0.2em; margin-right:5px;') {
@@ -181,6 +248,8 @@
     shiftIconSvg,
     starImg,
     thunderImg,
+    thunderSvg,
+    otBadgeHtml,
     swapArrowsImg,
     clipboardImg,
     bookingImg,
@@ -394,7 +463,80 @@
     };
   }
 
+  const THAI_UTC_OFFSET_MS = 7 * 3600 * 1000;
+
+  const RBAC_ROLES = Object.freeze({
+    SUPER_ADMIN: 'SUPER_ADMIN',
+    ADMIN: 'ADMIN',
+    HEAD_NURSE: 'HEAD_NURSE',
+    NURSE: 'NURSE',
+    RN: 'RN',
+    PN: 'PN'
+  });
+
+  const SWAP_STATUS = Object.freeze({
+    PENDING: 'PENDING',
+    APPROVED: 'APPROVED',
+    REJECTED: 'REJECTED',
+    CANCELLED: 'CANCELLED'
+  });
+
+  const ROSTER_STATUS = Object.freeze({
+    DRAFT: 'DRAFT',
+    PUBLISHED: 'PUBLISHED',
+    SWAPPED: 'SWAPPED'
+  });
+
+  function getCurrentThaiDateObj(baseMs = Date.now()) {
+    return new Date(baseMs + THAI_UTC_OFFSET_MS);
+  }
+
+  function resolveMonthInputValue(inputId, appState) {
+    const inp = document.getElementById(inputId);
+    const val = String(inp?.value || '').trim();
+    if (/^\d{4}-\d{2}$/.test(val)) return val;
+    const fallback = appState?.currentMonth || String(appState?.todayDate || '').slice(0, 7);
+    if (inp && fallback) inp.value = fallback;
+    return fallback;
+  }
+
+  function createApiClient({
+    getToken = () => '',
+    checkSuccessFlag = true,
+    isUnauthorized = (res) => res.status === 401,
+    onUnauthorized = null,
+    buildErrorMessage = (res, data) => data.message || `HTTP ${res.status}`
+  } = {}) {
+    return async function apiRequest(url, options = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+      const token = typeof getToken === 'function' ? getToken() : '';
+      if (token && !headers.Authorization) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const res = await fetch(url, {
+        credentials: 'same-origin',
+        ...options,
+        headers
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (checkSuccessFlag && data.success === false)) {
+        if (typeof onUnauthorized === 'function' && isUnauthorized(res, data, url)) {
+          onUnauthorized(res, data, url);
+        }
+        const err = new Error(buildErrorMessage(res, data));
+        err.code = data.code || '';
+        err.payload = data;
+        throw err;
+      }
+      return data;
+    };
+  }
+
   global.SmartNurseUI = {
+    THAI_UTC_OFFSET_MS,
+    RBAC_ROLES,
+    SWAP_STATUS,
+    ROSTER_STATUS,
     THAI_MONTHS_FULL,
     THAI_MONTHS_SHORT,
     THAI_DOW_FULL,
@@ -408,9 +550,14 @@
     ICONS,
     syncRuntimePolicy,
     getRuntimePolicy,
+    getDefaultFairTierPolicy,
+    resolveStaffMinHours,
     isAutoFillNote,
     stripAutoFillPrefix,
     isAutoApproveRecord,
+    getCurrentThaiDateObj,
+    resolveMonthInputValue,
+    createApiClient,
     esc,
     fmtNum,
     fmtInt,

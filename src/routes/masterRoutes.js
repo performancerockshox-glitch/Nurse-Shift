@@ -9,7 +9,17 @@
  *  - GET                   /api/audits
  */
 
-const { RULES, SYSTEM_DEFAULTS, normalizeBookingOpenHour, resolveHospitalName } = require('../config/rosterPolicy');
+const {
+  RULES,
+  SETTING_KEYS,
+  clampAdvanceBookingMaxMonths,
+  clampBookingOpenDay,
+  normalizeBookingOpenHour,
+  formatBookingOpenTime,
+  resolveHorizonSettings,
+  resolveHospitalName,
+  getPublicPolicySummary
+} = require('../config/rosterPolicy');
 const { hashPin } = require('../db/storageEngine');
 const { INITIAL_THAI_HOLIDAYS, parseThaiHolidaysIcs } = require('../db/thaiHolidaysSeed');
 const { loadAutoApprovePolicy, saveAutoApprovePolicy } = require('../services/autoApprovePolicyService');
@@ -27,16 +37,19 @@ async function handleMasterRoutes(req, res, ctx) {
     if (req.method === 'GET') {
       if (!requireAuth(MANAGER_ROLES)) return true;
       const dbSettings = storage.getSettingsMap();
+      const horizonPol = resolveHorizonSettings(storage);
       sendJson(res, 200, {
         success: true,
         data: {
           hospital_name: resolveHospitalName(storage, config),
-          advance_booking_max_months: Number(dbSettings.advance_booking_max_months || RULES.ADVANCE_BOOKING_MAX_MONTHS),
-          booking_open_day: Number(dbSettings.booking_open_day || SYSTEM_DEFAULTS.BOOKING_OPEN_DAY),
-          booking_open_hour: normalizeBookingOpenHour(dbSettings.booking_open_hour ?? RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI),
+          advance_booking_limit_enabled: horizonPol.enabled,
+          advance_booking_max_months: horizonPol.maxMonths,
+          booking_open_day: horizonPol.openDay,
+          booking_open_hour: horizonPol.openHour,
           has_master_password: Boolean(dbSettings.clear_roster_password_hash),
           auto_approve_policy: loadAutoApprovePolicy(storage)
-        }
+        },
+        policy: getPublicPolicySummary(horizonPol)
       });
       return true;
     }
@@ -46,37 +59,49 @@ async function handleMasterRoutes(req, res, ctx) {
       if (body.hospital_name !== undefined && String(body.hospital_name).trim()) {
         storage.setSetting('hospital_name', String(body.hospital_name).trim(), 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล');
       }
+      if (body.advance_booking_limit_enabled !== undefined) {
+        const isEnabled = !['0', 'false', 'off', 'no'].includes(String(body.advance_booking_limit_enabled).trim().toLowerCase())
+          && Boolean(body.advance_booking_limit_enabled);
+        storage.setSetting(
+          SETTING_KEYS.ADVANCE_BOOKING_LIMIT_ENABLED,
+          isEnabled ? '1' : '0',
+          'เปิดใช้งานกฎจำกัดการจองและจัดตารางเวรล่วงหน้า (1=เปิด, 0=ปิด)'
+        );
+      }
       if (body.advance_booking_max_months !== undefined) {
-        const m = Math.min(12, Math.max(1, Number(body.advance_booking_max_months) || RULES.ADVANCE_BOOKING_MAX_MONTHS));
-        storage.setSetting('advance_booking_max_months', String(m), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า');
+        const m = clampAdvanceBookingMaxMonths(body.advance_booking_max_months);
+        storage.setSetting(SETTING_KEYS.ADVANCE_BOOKING_MAX_MONTHS, String(m), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า');
       }
       if (body.booking_open_day !== undefined) {
-        const d = Math.min(28, Math.max(1, Number(body.booking_open_day) || SYSTEM_DEFAULTS.BOOKING_OPEN_DAY));
-        storage.setSetting('booking_open_day', String(d), 'วันที่เปิดรอบการจองเดือนใหม่');
+        const d = clampBookingOpenDay(body.booking_open_day);
+        storage.setSetting(SETTING_KEYS.BOOKING_OPEN_DAY, String(d), 'วันที่เปิดรอบการจองเดือนใหม่');
       }
       if (body.booking_open_hour !== undefined) {
         const h = normalizeBookingOpenHour(body.booking_open_hour);
-        storage.setSetting('booking_open_hour', String(h), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)');
+        storage.setSetting(SETTING_KEYS.BOOKING_OPEN_HOUR, String(h), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)');
       }
       if (body.clear_roster_password !== undefined && String(body.clear_roster_password).trim()) {
         storage.setSetting('clear_roster_password_hash', hashPin(body.clear_roster_password), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)');
       }
-      storage.addAuditLog({
+      const horizonPol = resolveHorizonSettings(storage);
+      logAudit({
         action: 'UPDATE_SETTINGS',
         unit_id: null,
-        detail: 'อัปเดตค่าตั้งค่าระบบกลางในฐานข้อมูล (m_system_settings)'
+        detail: `อัปเดตค่าตั้งค่าระบบกลาง (จำกัดจองล่วงหน้า: ${horizonPol.enabled ? `เปิด สูงสุด ${horizonPol.maxMonths} เดือน • เปิดรอบวันที่ ${horizonPol.openDay} เวลา ${formatBookingOpenTime(horizonPol.openHour)} น.` : 'ปิดจำกัดล่วงหน้า'})`
       });
       const updated = storage.getSettingsMap();
       sendJson(res, 200, {
         success: true,
         data: {
           hospital_name: updated.hospital_name || resolveHospitalName(storage, config),
-          advance_booking_max_months: Number(updated.advance_booking_max_months || RULES.ADVANCE_BOOKING_MAX_MONTHS),
-          booking_open_day: Number(updated.booking_open_day || SYSTEM_DEFAULTS.BOOKING_OPEN_DAY),
-          booking_open_hour: normalizeBookingOpenHour(updated.booking_open_hour ?? RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI),
+          advance_booking_limit_enabled: horizonPol.enabled,
+          advance_booking_max_months: horizonPol.maxMonths,
+          booking_open_day: horizonPol.openDay,
+          booking_open_hour: horizonPol.openHour,
           has_master_password: Boolean(updated.clear_roster_password_hash),
           auto_approve_policy: loadAutoApprovePolicy(storage)
-        }
+        },
+        policy: getPublicPolicySummary(horizonPol)
       });
       return true;
     }

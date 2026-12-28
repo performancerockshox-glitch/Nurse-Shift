@@ -1,60 +1,10 @@
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set'), local('SukhumvitSet-Text'), url('/fonts/prompt-400.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Medium'), local('SukhumvitSet-Medium'), url('/fonts/prompt-500.ttf') format('truetype');
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set SemiBold'), local('SukhumvitSet-SemiBold'), url('/fonts/prompt-600.ttf') format('truetype');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Bold'), local('SukhumvitSet-Bold'), url('/fonts/prompt-700.ttf') format('truetype');
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
+/* Base reset, @font-face, body, login screen & mobile shell live in /css/mobile-shared.css (SSOT) */
 :root {
-  --font-main: 'Sukhumvit Set', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --primary: #2563eb;
   --primary-soft: #eff6ff;
   --primary-border: #bfdbfe;
-  --text: #0f172a;
-  --muted: #64748b;
-  --border: #e2e8f0;
-  --surface: rgba(255, 255, 255, 0.94);
-  --shadow-card: 0 12px 32px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03);
   --radius-xl: 22px;
   --radius-lg: 16px;
   --radius-md: 12px;
-}
-
-*, *::before, *::after {
-  box-sizing: border-box;
-  font-family: var(--font-main);
-  -webkit-tap-highlight-color: transparent;
-}
-
-body {
-  margin: 0;
-  min-height: 100vh;
-  background: linear-gradient(145deg, #eef2f9 0%, #f6f8fc 52%, #edf2f8 100%);
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.45;
 }
 
 .shift-svg-icon {
@@ -64,71 +14,12 @@ body {
   margin-right: 4px;
 }
 
-/* ==================== LOGIN SCREEN ==================== */
-.login-screen {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px 16px;
-}
-
-.login-card {
-  width: 100%;
-  max-width: 440px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.98);
-  border-radius: 24px;
-  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.09), 0 4px 12px rgba(15, 23, 42, 0.04);
-  padding: 26px 24px;
-}
-
-.login-brand {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
+/* ==================== NURSE LOGIN SPECIFICS ==================== */
 .brand-squircle {
   width: 52px;
   height: 52px;
-  border-radius: 16px;
   background: linear-gradient(145deg, #93c5fd 0%, #3b82f6 100%);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
   box-shadow: 0 10px 22px rgba(59, 130, 246, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
-
-.login-brand h1 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.login-brand p {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.shift-info-strip {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 18px;
-}
-
-.shift-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 700;
 }
 
 .shift-pill.day {
@@ -143,87 +34,17 @@ body {
   border: 1px solid #c7d2fe;
 }
 
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.np-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.np-field label {
-  font-size: 13px;
-  font-weight: 700;
-  color: #334155;
-}
-
-.np-field input,
-.np-field select {
-  width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  background: #ffffff;
-  font-size: 14px;
-  color: var(--text);
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.np-field input:focus,
-.np-field select:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
-}
-
-.pin-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .link-btn {
-  border: none;
   background: #eff6ff;
   color: #2563eb;
   font-size: 11.5px;
   font-weight: 700;
   padding: 3px 9px;
   border-radius: 999px;
-  cursor: pointer;
 }
 
 .link-btn:hover {
   background: #dbeafe;
-}
-
-.field-hint {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.login-footer-links {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  text-align: center;
-}
-
-.link-muted {
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.link-muted:hover {
-  color: var(--primary);
 }
 
 /* ==================== BUTTONS (SSOT: /css/buttons.css) ==================== */
@@ -335,43 +156,6 @@ body {
   flex-wrap: wrap;
 }
 
-.month-nav-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: #f1f5f9;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 3px 5px;
-}
-
-.month-nav-btn {
-  width: 34px;
-  height: 34px;
-  border: none;
-  border-radius: 9px;
-  background: #ffffff;
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.06);
-}
-
-.month-nav-btn:hover {
-  background: #eff6ff;
-  color: var(--primary);
-}
-
-.month-nav-label {
-  min-width: 118px;
-  text-align: center;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #0f172a;
-  padding: 0 6px;
-}
-
 .portal-horizon-bar {
   max-width: 1280px;
   margin: 0 auto;
@@ -447,46 +231,85 @@ body {
   border-radius: 999px;
 }
 
-/* Mini KPI Grid */
+/* Mini KPI Grid — Unified Single White 3-Column Card (Desktop & Mobile) */
 .mini-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 0;
   margin-bottom: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(226, 232, 240, 0.72);
+  border-radius: 18px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  padding: 18px 12px 16px;
 }
 
 .mini-kpi-card {
-  background: var(--surface);
-  border: 1px solid rgba(255, 255, 255, 0.98);
-  border-radius: 18px;
-  box-shadow: var(--shadow-card);
-  padding: 12px 16px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 2px 10px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  position: relative;
 }
 
-.mini-kpi-card.accent-pay {
-  background: linear-gradient(145deg, #ffffff 0%, #f0fdf4 100%);
-  border-color: #dcfce7;
+.mini-kpi-card:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 14%;
+  bottom: 14%;
+  width: 1px;
+  background: #f1f5f9;
 }
+
+.mini-kpi-grid .kpi-desktop-ico {
+  display: none;
+}
+
+.mini-kpi-grid .kpi-mobile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.mini-kpi-grid .kpi-mobile-icon.orange { color: #ea580c; }
+.mini-kpi-grid .kpi-mobile-icon.red { color: #dc2626; }
+.mini-kpi-grid .kpi-mobile-icon.blue { color: #2563eb; }
+
+.mini-kpi-grid .kpi-tone-orange .mini-kpi-label,
+.mini-kpi-grid .kpi-tone-orange .mini-kpi-val { color: #d97706; }
+
+.mini-kpi-grid .kpi-tone-red .mini-kpi-label,
+.mini-kpi-grid .kpi-tone-red .mini-kpi-val { color: #dc2626; }
+
+.mini-kpi-grid .kpi-tone-blue .mini-kpi-label,
+.mini-kpi-grid .kpi-tone-blue .mini-kpi-val { color: #2563eb; }
 
 .mini-kpi-label {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.3;
   color: var(--muted);
 }
 
 .mini-kpi-val {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--text);
   line-height: 1.25;
 }
 
 .mini-kpi-sub {
-  font-size: 11.5px;
-  color: #475569;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.25;
 }
 
 .np-panel {
@@ -555,12 +378,6 @@ body {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
-}
-
-.cal-cell-empty {
-  min-height: 74px;
-  border-radius: 14px;
-  background: rgba(241, 245, 249, 0.4);
 }
 
 .cal-day-btn {
@@ -734,16 +551,50 @@ body {
 
 .cal-star-ot {
   position: absolute;
-  bottom: -3px;
-  right: -6px;
-  background: #f97316;
-  color: #ffffff;
-  font-size: 7.5px;
-  font-weight: 800;
-  padding: 0 3px;
-  border-radius: 3px;
-  line-height: 1.25;
-  box-shadow: 0 0 0 1px #ffffff;
+  bottom: -4px;
+  right: -5px;
+  z-index: 3;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  padding: 0;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.cal-star-ot .ot-thunder-img {
+  width: 13px;
+  height: 13px;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 0 1px rgba(120, 53, 15, 0.65)) drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.3));
+}
+
+.cal-ot-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  background: transparent;
+  padding: 0;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.cal-ot-pill .ot-thunder-img {
+  width: 13px;
+  height: 13px;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 0 1px rgba(120, 53, 15, 0.55));
+}
+
+.ot-bolt-svg {
+  display: inline-block;
+  flex-shrink: 0;
 }
 
 .cal-day-foot {
@@ -816,10 +667,7 @@ body {
 .dot-pend { background: #38bdf8; }
 .dot-avail { background: #16a34a; }
 
-/* Desktop defaults for new mobile-only elements */
-.mobile-hero-wrap,
-.kpi-mobile-icon,
-.mobile-seg-pill,
+/* Desktop defaults for nurse mobile-only elements */
 .mobile-cal-month-nav,
 .cal-mobile-dot {
   display: none;
@@ -840,22 +688,13 @@ body {
   user-select: none;
 }
 
-/* Account Tab Styling */
+/* Account Tab Styling (Nurse theme overrides on top of mobile-shared.css) */
 .account-profile-banner {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px;
-  border-radius: 16px;
   background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
   border: 1px solid #dbeafe;
-  margin-bottom: 14px;
-}
-
-.account-menu-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .account-info-box {
@@ -885,20 +724,6 @@ body {
 }
 
 .account-action-btn {
-  width: 100%;
-  min-height: 46px;
-  padding: 10px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: #ffffff;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
@@ -907,16 +732,83 @@ body {
   border-color: #cbd5e1;
 }
 
-.account-action-btn.danger {
-  color: #dc2626;
-  border-color: #fecaca;
-  background: #fef2f2;
-}
-
 .account-action-btn.primary {
   color: #1d4ed8;
   border-color: #bfdbfe;
   background: #eff6ff;
+}
+
+.account-action-btn.btn.btn-float-blue {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  justify-content: space-between;
+  background: #005ce6;
+  border: 1px solid #004ec4;
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -2px rgba(0, 92, 230, 0.34),
+    0 3px 8px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.account-action-btn.btn.btn-float-blue:hover:not(:disabled) {
+  background: #0050cc;
+  border-color: #0042ad;
+  color: #ffffff;
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 10px 22px -2px rgba(0, 92, 230, 0.42),
+    0 5px 12px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.account-action-btn.btn.btn-float-blue:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow:
+    0 3px 8px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.account-action-btn.btn.q-step-minus {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  justify-content: space-between;
+  background: #dc2626;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
+  transform: translateY(-0.5px);
+  box-shadow:
+    0 4px 10px -1px rgba(220, 38, 38, 0.34),
+    0 2px 4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.account-action-btn.btn.q-step-minus:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 14px -1px rgba(220, 38, 38, 0.42),
+    0 3px 6px rgba(15, 23, 42, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.account-action-btn.btn.q-step-minus:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 /* ==================== ACTION PANEL / BOTTOM SHEET ==================== */
@@ -1015,6 +907,41 @@ body {
 
 .ap-quota-tile.q-open .q-num { color: #16a34a; }
 .ap-quota-tile.q-full .q-num { color: #dc2626; }
+
+.cal-day-btn.is-past {
+  background: #f8fafc;
+  opacity: 0.72;
+}
+
+.cal-day-btn.is-past:hover {
+  opacity: 0.92;
+}
+
+.cal-day-btn.is-past.is-selected {
+  opacity: 1;
+}
+
+.cal-mobile-dot.mdot-past {
+  background: transparent;
+}
+
+.ap-past-readonly-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.ap-past-readonly-box strong {
+  color: #0f172a;
+}
 
 .ap-pending-card {
   background: #fffbeb;
@@ -1180,7 +1107,7 @@ body {
 
 .req-status-pill.PENDING { background: transparent; color: #b45309; border: none; padding: 2px 4px; }
 .req-status-pill.APPROVED { background: #f0fdf4; color: #15803d; border: 1px solid #86efac; }
-.req-status-pill.REJECTED { background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; }
+.req-status-pill.REJECTED { background: transparent; color: #dc2626; border: none; padding: 2px 4px; }
 .req-status-pill.CANCELLED { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
 
 .summary-grid {
@@ -1221,11 +1148,7 @@ body {
   padding-top: 10px;
 }
 
-/* ==================== MOBILE BOTTOM NAV & RESPONSIVE ==================== */
-.mobile-bottom-nav {
-  display: none;
-}
-
+/* ==================== TOAST & RESPONSIVE ==================== */
 .np-toast-container {
   position: fixed;
   top: 16px;
@@ -1315,89 +1238,23 @@ body {
 }
 
 @media (max-width: 767px) {
-  body {
-    background: #f4f6fb;
-  }
-
   .portal-app {
     padding-bottom: calc(92px + env(safe-area-inset-bottom));
   }
 
-  .hide-sm {
-    display: none !important;
-  }
-
-  /* Hide desktop sticky header on mobile; replaced by Native Blue Hero Card */
-  .portal-header {
-    display: none;
-  }
-
+  /* Hide desktop sticky header on mobile; replaced by Shared Hero Card */
+  .portal-header,
   .desktop-seg-tabs {
     display: none;
   }
 
-  /* ==================== 1. MOBILE ROYAL BLUE HERO CARD ==================== */
-  .mobile-hero-wrap {
-    display: block;
-    padding: calc(14px + env(safe-area-inset-top)) 14px 0;
-  }
-
-  .mobile-hero-card {
-    background: #23B3AE;
-    color: #ffffff;
-    border-radius: 18px;
-    padding: 15px 15px 15px 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    box-shadow: 0 10px 24px rgba(35, 179, 174, 0.28);
-  }
-
-  .mobile-hero-left {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .mobile-avatar-wrap {
-    position: relative;
-    width: 56px;
-    height: 56px;
-    flex-shrink: 0;
-  }
-
+  /* Nurse-specific Hero Card accents */
   .mobile-avatar-circle {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    background: #cbd5e1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
     box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.08);
   }
 
   .mobile-avatar-badge {
-    position: absolute;
-    right: -2px;
-    bottom: -2px;
-    min-width: 22px;
-    height: 22px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: #ffffff;
     color: #dc2626;
-    font-size: 9.5px;
-    font-weight: 800;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
-    border: 1.5px solid #ffffff;
   }
 
   .mobile-avatar-badge.rn {
@@ -1408,57 +1265,11 @@ body {
     color: #059669;
   }
 
-  .mobile-hero-text {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
   .mobile-greeting {
-    font-size: 17px;
-    font-weight: 700;
-    line-height: 1.25;
     letter-spacing: -0.01em;
-    color: #ffffff;
-  }
-
-  .mobile-fullname {
-    font-size: 13.5px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.94);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .mobile-date-line {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.86);
-    margin-top: 2px;
   }
 
   .mobile-quota-btn {
-    width: 62px;
-    height: 60px;
-    flex-shrink: 0;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    background: rgba(255, 255, 255, 0.18);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    color: #ffffff;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 6px 4px;
-    cursor: pointer;
     transition: transform 0.14s ease, background 0.14s ease;
   }
 
@@ -1467,142 +1278,39 @@ body {
     background: rgba(255, 255, 255, 0.28);
   }
 
-  .mobile-quota-btn span {
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1.1;
-    white-space: nowrap;
-  }
-
-  /* ==================== 2. MAIN CONTAINER & UNIFIED 3-COL KPI CARD ==================== */
+  /* ==================== 2. MAIN CONTAINER & COMPACT MOBILE KPI SIZING ==================== */
   .portal-main {
     padding: 12px 14px 16px;
   }
 
   .mini-kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0;
     margin-bottom: 13px;
-    background: #ffffff;
     border-radius: 16px;
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
     padding: 13px 6px 12px;
-    border: 1px solid rgba(226, 232, 240, 0.65);
   }
 
-  .mini-kpi-card,
-  .mini-kpi-card.accent-pay {
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
+  .mini-kpi-card {
     padding: 2px 6px;
-    align-items: center;
-    text-align: center;
     gap: 3px;
-    position: relative;
   }
 
-  .mini-kpi-card:not(:last-child)::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    top: 14%;
-    bottom: 14%;
-    width: 1px;
-    background: #f1f5f9;
-  }
-
-  .kpi-desktop-ico {
-    display: none;
-  }
-
-  .kpi-mobile-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+  .mini-kpi-grid .kpi-mobile-icon {
     margin-bottom: 3px;
   }
 
-  .kpi-mobile-icon.orange { color: #ea580c; }
-  .kpi-mobile-icon.red { color: #dc2626; }
-  .kpi-mobile-icon.blue { color: #2563eb; }
-
-  .kpi-tone-orange .mini-kpi-label,
-  .kpi-tone-orange .mini-kpi-val { color: #d97706; }
-
-  .kpi-tone-red .mini-kpi-label,
-  .kpi-tone-red .mini-kpi-val { color: #dc2626; }
-
-  .kpi-tone-blue .mini-kpi-label,
-  .kpi-tone-blue .mini-kpi-val { color: #2563eb; }
-
   .mini-kpi-label {
     font-size: 11.5px;
-    font-weight: 700;
     line-height: 1.25;
   }
 
   .mini-kpi-val {
     font-size: 14px;
-    font-weight: 700;
     line-height: 1.25;
   }
 
   .mini-kpi-sub {
     font-size: 10px;
-    color: #94a3b8;
     line-height: 1.2;
-  }
-
-  /* ==================== 3. MOBILE 2-SEGMENT PILL TOGGLE (ปฏิทิน | คำขอ) ==================== */
-  .mobile-seg-pill {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    background: #ffffff;
-    border-radius: 12px;
-    box-shadow: 0 5px 16px rgba(15, 23, 42, 0.06);
-    margin-bottom: 14px;
-    overflow: hidden;
-    border: 1px solid rgba(226, 232, 240, 0.7);
-  }
-
-  .mseg-btn {
-    border: none;
-    background: transparent;
-    color: #1e293b;
-    font-size: 14px;
-    font-weight: 700;
-    min-height: 42px;
-    padding: 8px 12px;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    transition: all 0.18s ease;
-  }
-
-  .mseg-btn.active {
-    background: #23B3AE;
-    color: #ffffff;
-    border-radius: 12px;
-    box-shadow: 0 4px 12px rgba(35, 179, 174, 0.28);
-  }
-
-  .mseg-badge {
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: #ef4444;
-    color: #ffffff;
-    font-size: 10.5px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
   }
 
   /* ==================== 4. MINIMALIST CALENDAR CARD ==================== */
@@ -1667,7 +1375,6 @@ body {
     gap: 2px 2px;
   }
 
-  .cal-cell-empty,
   .cal-cell-other {
     min-height: 48px;
     border-radius: 10px;
@@ -1681,13 +1388,6 @@ body {
     color: #94a3b8;
     font-size: 14.5px;
     font-weight: 400;
-  }
-
-  .cal-cell-other .other-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #cbd5e1;
   }
 
   .cal-day-btn {
@@ -1858,58 +1558,13 @@ body {
     grid-template-columns: 1fr;
   }
 
-  /* ==================== 5. BOTTOM NAV WITH FLOATING CENTER CLOCK FAB ==================== */
-  .mobile-bottom-nav {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 60;
-    background: #ffffff;
-    border-top: 1px solid #e2e8f0;
-    border-radius: 0;
-    box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.06);
-    padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    align-items: end;
-    gap: 0;
-  }
-
+  /* ==================== 5. NURSE BOTTOM NAV ACCENTS ==================== */
   .mnav-btn {
-    position: relative;
-    border: none;
-    background: transparent;
-    border-radius: 10px;
-    padding: 4px 2px 2px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    color: #94a3b8;
-    font-size: 10.5px;
-    font-weight: 600;
-    cursor: pointer;
     transition: color 0.15s ease;
   }
 
   .mnav-btn.active {
-    background: transparent;
     color: #1f51be;
-    font-weight: 700;
-  }
-
-  .mnav-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 22px;
-    line-height: 1;
-  }
-
-  .mnav-label {
-    white-space: nowrap;
   }
 
   .mnav-badge {
@@ -1930,33 +1585,7 @@ body {
     box-shadow: 0 0 0 1.5px #ffffff;
   }
 
-  .mnav-fab-slot {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    height: 44px;
-  }
-
-  .mnav-fab-btn {
-    position: absolute;
-    bottom: 2px;
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    border: none;
-    background: #23B3AE;
-    color: #ffffff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    box-shadow: 0 8px 20px rgba(35, 179, 174, 0.36), 0 0 0 4px #ffffff;
-    transition: transform 0.14s ease, box-shadow 0.14s ease;
-  }
-
   .mnav-fab-btn:active {
-    transform: scale(0.93);
     box-shadow: 0 4px 12px rgba(35, 179, 174, 0.32), 0 0 0 4px #ffffff;
   }
 }

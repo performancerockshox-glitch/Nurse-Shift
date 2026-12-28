@@ -16,6 +16,7 @@
  */
 
 const {
+  THAI_UTC_OFFSET_MS,
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
@@ -24,8 +25,13 @@ const {
   RULES,
   getDayOfWeekOffCap,
   clampMaxConsecutiveOffDays,
+  clampAdvanceBookingMaxMonths,
+  clampBookingOpenDay,
   normalizeBookingOpenHour,
-  formatBookingOpenTime
+  formatBookingOpenTime,
+  resolveHorizonSettings,
+  countsTowardDailyQuota,
+  computePersonalMinimumMetrics
 } = require('../config/rosterPolicy');
 
 const BOOKING_OPEN_HOUR_THAI = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI;
@@ -90,7 +96,7 @@ function getCurrentThaiDateTimeParts(refInput = null) {
     }
     const parsedMs = refInput instanceof Date ? refInput.getTime() : (typeof refInput === 'number' ? refInput : Date.parse(String(refInput)));
     if (!isNaN(parsedMs)) {
-      const thaiIso = new Date(parsedMs + 7 * 3600 * 1000).toISOString();
+      const thaiIso = new Date(parsedMs + THAI_UTC_OFFSET_MS).toISOString();
       const thaiDate = thaiIso.slice(0, 10);
       const thaiTime = thaiIso.slice(11, 19);
       const [y, m, d] = thaiDate.split('-').map(Number);
@@ -99,7 +105,7 @@ function getCurrentThaiDateTimeParts(refInput = null) {
     }
   }
 
-  const thaiIso = new Date(Date.now() + 7 * 3600 * 1000).toISOString();
+  const thaiIso = new Date(Date.now() + THAI_UTC_OFFSET_MS).toISOString();
   const thaiDate = thaiIso.slice(0, 10);
   const thaiTime = thaiIso.slice(11, 19);
   const [year, month, day] = thaiDate.split('-').map(Number);
@@ -180,35 +186,46 @@ function diffDays(dateA, dateB) {
  *  - เมื่อเข้าวันที่ 2027-01-01 ช่วงเวลา 00:00 - 07:59 น. -> ยังไม่ปลดล็อกเดือน 2027-03 (ยังจองได้สูงสุดถึง 2027-02)
  *  - เมื่อถึงวันที่ 2027-01-01 เวลา 08:00 น. เป็นต้นไป -> เปิดให้จองเดือน 2027-03 ได้ทันที (ส่วน 2027-04 รอเปิด 2027-02-01 เวลา 08:00 น.)
  */
-function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null, openHourOverride = null) {
-  const openHour = openHourOverride !== null && openHourOverride !== undefined
-    ? normalizeBookingOpenHour(openHourOverride)
-    : BOOKING_OPEN_HOUR_THAI;
-  const bookingOpenTime = formatBookingOpenTime(openHour);
-  const maxMonths = RULES.ADVANCE_BOOKING_MAX_MONTHS;
-  const nowParts = getCurrentThaiDateTimeParts(baseThaiDateOrTime);
-  const isWaitingFor0800OnDay1 = nowParts.day === 1 && nowParts.hour < openHour;
+function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null, openHourOrOptions = null) {
+  const opts = (openHourOrOptions && typeof openHourOrOptions === 'object')
+    ? openHourOrOptions
+    : { openHour: openHourOrOptions };
 
-  // หากเป็นวันที่ 1 ของเดือนแต่ยังไม่ถึงเวลาเปิดรอบ ให้คงฐานการนับไว้ที่เดือนก่อนหน้า
+  const enabled = opts.enabled !== false;
+  const openHour = opts.openHour !== null && opts.openHour !== undefined
+    ? normalizeBookingOpenHour(opts.openHour)
+    : BOOKING_OPEN_HOUR_THAI;
+  const openDay = opts.openDay !== null && opts.openDay !== undefined
+    ? clampBookingOpenDay(opts.openDay)
+    : SYSTEM_DEFAULTS.BOOKING_OPEN_DAY;
+  const maxMonths = opts.maxMonths !== null && opts.maxMonths !== undefined
+    ? clampAdvanceBookingMaxMonths(opts.maxMonths)
+    : RULES.ADVANCE_BOOKING_MAX_MONTHS;
+  const bookingOpenTime = formatBookingOpenTime(openHour);
+
+  const nowParts = getCurrentThaiDateTimeParts(baseThaiDateOrTime);
+  const isWaitingForUnlock = nowParts.day < openDay || (nowParts.day === openDay && nowParts.hour < openHour);
+
+  // หากยังไม่ถึงวัน/เวลาเปิดรอบของเดือนนี้ ให้คงฐานการนับไว้ที่เดือนก่อนหน้า
   const effBaseObj = new Date(Date.UTC(
     nowParts.year,
-    nowParts.month - 1 - (isWaitingFor0800OnDay1 ? 1 : 0),
+    nowParts.month - 1 - (isWaitingForUnlock ? 1 : 0),
     1
   ));
   const effBaseY = effBaseObj.getUTCFullYear();
   const effBaseM = effBaseObj.getUTCMonth() + 1;
 
   const maxDateObj = new Date(Date.UTC(effBaseY, effBaseM - 1 + maxMonths, 1));
-  const maxAllowedMonth = maxDateObj.toISOString().slice(0, 7);
+  const maxAllowedMonth = enabled ? maxDateObj.toISOString().slice(0, 7) : null;
 
   const nextUnlockMonthObj = new Date(Date.UTC(effBaseY, effBaseM - 1 + maxMonths + 1, 1));
-  const nextUnlockMonth = nextUnlockMonthObj.toISOString().slice(0, 7);
+  const nextUnlockMonth = enabled ? nextUnlockMonthObj.toISOString().slice(0, 7) : '';
 
-  const nextUnlockDateObj = isWaitingFor0800OnDay1
-    ? new Date(Date.UTC(nowParts.year, nowParts.month - 1, 1))
-    : new Date(Date.UTC(nowParts.year, nowParts.month, 1));
-  const nextUnlockDate = nextUnlockDateObj.toISOString().slice(0, 10);
-  const nextUnlockAtThai = `${nextUnlockDate} ${bookingOpenTime} น.`;
+  const nextUnlockDateObj = isWaitingForUnlock
+    ? new Date(Date.UTC(nowParts.year, nowParts.month - 1, openDay))
+    : new Date(Date.UTC(nowParts.year, nowParts.month, openDay));
+  const nextUnlockDate = enabled ? nextUnlockDateObj.toISOString().slice(0, 10) : '';
+  const nextUnlockAtThai = enabled ? `${nextUnlockDate} ${bookingOpenTime} น.` : '';
 
   const targetPrefix = String(targetDateOrMonth || '').slice(0, 7);
   const [tgtY, tgtM] = targetPrefix.split('-').map(Number);
@@ -217,9 +234,12 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
     return {
       valid: false,
       code: 'INVALID_TARGET_DATE',
+      advanceBookingLimitEnabled: enabled,
+      maxAdvanceMonths: maxMonths,
+      bookingOpenDay: openDay,
       maxAllowedMonth,
       bookingOpenTime,
-      isWaitingFor0800OnDay1,
+      isWaitingFor0800OnDay1: isWaitingForUnlock,
       nextUnlockMonth,
       nextUnlockDate,
       nextUnlockAtThai,
@@ -228,8 +248,8 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
   }
 
   const monthDiff = (tgtY - effBaseY) * 12 + (tgtM - effBaseM);
-  if (monthDiff > maxMonths) {
-    const isPendingToday0800 = isWaitingFor0800OnDay1 && targetPrefix === nextUnlockMonth;
+  if (enabled && monthDiff > maxMonths) {
+    const isPendingToday0800 = nowParts.day === openDay && nowParts.hour < openHour && targetPrefix === nextUnlockMonth;
     const message = isPendingToday0800
       ? `ระบบยังไม่เปิดให้จองตารางเดือน ${nextUnlockMonth}: เริ่มเปิดให้จองตั้งแต่วันนี้ (${nowParts.thaiDate}) เวลา ${bookingOpenTime} น. เป็นต้นไป (ขณะนี้เวลา ${nowParts.thaiTime.slice(0, 5)} น. จองได้สูงสุดถึงเดือน ${maxAllowedMonth})`
       : `ห้ามจองเวรล่วงหน้าเกิน ${maxMonths} เดือน: ขณะนี้อนุญาตให้จอง/จัดตารางได้สูงสุดถึงเดือน ${maxAllowedMonth} (รอบเดือน ${nextUnlockMonth} เริ่มเปิดให้จองวันที่ ${nextUnlockDate} เวลา ${bookingOpenTime} น. เป็นต้นไป)`;
@@ -238,9 +258,12 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
       code: 'ADVANCE_BOOKING_LIMIT_EXCEEDED',
       subCode: isPendingToday0800 ? 'BOOKING_OPENS_AT_0800' : 'BEYOND_2_MONTH_HORIZON',
       monthDiff,
+      advanceBookingLimitEnabled: enabled,
+      maxAdvanceMonths: maxMonths,
+      bookingOpenDay: openDay,
       maxAllowedMonth,
       bookingOpenTime,
-      isWaitingFor0800OnDay1,
+      isWaitingFor0800OnDay1: isWaitingForUnlock,
       nextUnlockMonth,
       nextUnlockDate,
       nextUnlockAtThai,
@@ -250,10 +273,14 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
 
   return {
     valid: true,
+    limitDisabled: !enabled,
     monthDiff,
+    advanceBookingLimitEnabled: enabled,
+    maxAdvanceMonths: maxMonths,
+    bookingOpenDay: openDay,
     maxAllowedMonth,
     bookingOpenTime,
-    isWaitingFor0800OnDay1,
+    isWaitingFor0800OnDay1: enabled ? isWaitingForUnlock : false,
     nextUnlockMonth,
     nextUnlockDate,
     nextUnlockAtThai
@@ -430,6 +457,7 @@ function checkShiftTotalQuotaRule({
   workDate,
   targetShiftCode,
   isOvertime = false,
+  otInQuota = false,
   includePendingBookings = false,
   excludeSwapId = null
 }) {
@@ -437,7 +465,7 @@ function checkShiftTotalQuotaRule({
   if ((upperCode !== 'D' && upperCode !== 'N') || !unit) {
     return { valid: true };
   }
-  if (Boolean(isOvertime)) {
+  if (Boolean(isOvertime) && !Boolean(otInQuota)) {
     return { valid: true, bypassedByOt: true };
   }
 
@@ -457,7 +485,7 @@ function checkShiftTotalQuotaRule({
   const dayRows = storage.getRosterRange({ unitId: unit.unit_id, startDate: workDate, endDate: workDate });
   const effectiveShiftByStaff = {};
   for (const r of dayRows) {
-    if (r.is_overtime) continue;
+    if (!countsTowardDailyQuota(r)) continue;
     effectiveShiftByStaff[r.staff_id] = r.shift_code;
   }
   if (includePendingBookings && typeof storage.getSwaps === 'function') {
@@ -972,11 +1000,30 @@ function checkSingleAssignmentRules({
   return { valid: true };
 }
 
-function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, monthStr, quotaMap = {}, dailyShiftQuotaMap = {}, holidayMap = {}, mealGroupMap = {}, compensationPolicy = {} }) {
+function evaluateUnitMonthRoster({
+  unit,
+  staffList,
+  rosterEntries,
+  shiftMap,
+  monthStr,
+  quotaMap = {},
+  dailyShiftQuotaMap = {},
+  holidayMap = {},
+  mealGroupMap = {},
+  compensationPolicy = {},
+  fairTierPolicy = null
+}) {
   const { days, lookbackStartIso } = getMonthDays(monthStr);
   const lookbackDates = enumerateDateRange(lookbackStartIso, addDaysIso(days[0], -1));
 
   const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
+  const defTierPol = SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY;
+  const deductLeaveFromMinHours = fairTierPolicy && fairTierPolicy.deduct_leave_from_min_hours !== undefined
+    ? Boolean(fairTierPolicy.deduct_leave_from_min_hours)
+    : Boolean(defTierPol.deduct_leave_from_min_hours);
+  const minThresholdMode = fairTierPolicy && fairTierPolicy.min_threshold_mode
+    ? String(fairTierPolicy.min_threshold_mode).toUpperCase()
+    : defTierPol.min_threshold_mode;
   const compPolicy = {
     rn_in_charge_rate: Math.max(0, Number(compensationPolicy?.rn_in_charge_rate ?? 0) || 0),
     pn_in_charge_rate: Math.max(0, Number(compensationPolicy?.pn_in_charge_rate ?? 0) || 0),
@@ -984,6 +1031,9 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     holiday_pay_mode: String(compensationPolicy?.holiday_pay_mode || defComp.holiday_pay_mode).toUpperCase() === 'EXPLICIT_OT_ONLY'
       ? 'EXPLICIT_OT_ONLY'
       : 'AUTO_HOLIDAY_OT',
+    ot_calc_mode: String(compensationPolicy?.ot_calc_mode || defComp.ot_calc_mode || 'SHIFT_FLAG').toUpperCase() === 'HOURLY_NET_EXCESS'
+      ? 'HOURLY_NET_EXCESS'
+      : 'SHIFT_FLAG',
     std_hours_per_day: Math.max(1, Number(compensationPolicy?.std_hours_per_day ?? defComp.std_hours_per_day) || defComp.std_hours_per_day)
   };
 
@@ -1222,17 +1272,22 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       if (!cell) continue;
       if (cell.shift_code === 'D' || cell.shift_code === 'N') {
         const b = dayBucket[cell.shift_code];
+        const inQuota = countsTowardDailyQuota(cell);
         b.total++;
-        if (cell.is_overtime) b.ot++;
-        else b.regularTotal++;
+        if (cell.is_overtime) {
+          b.ot++;
+          if (cell.ot_in_quota) b.inQuotaOt = (b.inQuotaOt || 0) + 1;
+          else b.extraOt = (b.extraOt || 0) + 1;
+        }
+        if (inQuota) b.regularTotal++;
 
         if (st.staff_type === 'RN') {
           b.rn++;
-          if (!cell.is_overtime) b.regularRn++;
+          if (inQuota) b.regularRn++;
           if (cell.duty_role === 'IN_CHARGE') b.inCharge++;
         } else {
           b.pn++;
-          if (!cell.is_overtime) b.regularPn++;
+          if (inQuota) b.regularPn++;
         }
       } else if (OFF_CODES.has(cell.shift_code)) {
         dayBucket.OFF.total++;
@@ -1326,6 +1381,8 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     let countD = 0;
     let countN = 0;
     let countOT = 0;
+    let countInQuotaOT = 0;
+    let countExtraOT = 0;
     let countHolidayWork = 0;
     let countOFF = 0;
     let countLeave = 0;
@@ -1339,6 +1396,7 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
     let otAllowance = 0;
     let mealAllowance = 0;
     const holidayWorkDates = [];
+    const chronoWorkItems = [];
 
     for (const dStr of days) {
       const cell = sCells[dStr];
@@ -1352,7 +1410,8 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       else if (def.shift_category === 'LEAVE') countLeave++;
 
       if (def.shift_category === 'WORK') {
-        let shiftHours = Number(def.hours_count || 12);
+        const stdDefHours = Math.max(1, Number(def.hours_count || 12));
+        let shiftHours = stdDefHours;
         const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
         if (hmRe.test(String(cell.custom_start_time || '')) && hmRe.test(String(cell.custom_end_time || ''))) {
           const [sh, sm] = String(cell.custom_start_time).split(':').map(Number);
@@ -1383,23 +1442,93 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
         const isHoliday = Boolean(holidayMap && holidayMap[dStr]);
         if (cell.is_overtime) {
           countOT++;
+          if (cell.ot_in_quota) countInQuotaOT++;
+          else countExtraOT++;
+        }
+        if (isHoliday) {
+          countHolidayWork++;
+          holidayWorkDates.push(dStr);
+        }
+
+        chronoWorkItems.push({
+          dStr,
+          cell,
+          shiftHours,
+          stdDefHours,
+          regRate,
+          otRate,
+          isHoliday
+        });
+      }
+    }
+
+    const minMetrics = computePersonalMinimumMetrics({
+      standardMonthlyHours,
+      stdHoursPerDay: compPolicy.std_hours_per_day,
+      leaveDaysCount: countLeave,
+      deductLeave: deductLeaveFromMinHours,
+      minThresholdMode
+    });
+    const leaveDeductionHours = minMetrics.leaveDeductionHours;
+    const personalMinHours = minMetrics.personalMinHours;
+    const personalMinShifts = minMetrics.personalMinShifts;
+    const personalOvertimeHoursDiff = Math.round((totalHours - personalMinHours) * 100) / 100;
+    const netOvertimeHours = Math.max(0, personalOvertimeHoursDiff);
+
+    if (compPolicy.ot_calc_mode === 'HOURLY_NET_EXCESS') {
+      // โหมดคำนวณเงิน OT จากชั่วโมงรวมลบชั่วโมงขั้นต่ำสุทธิหลังหักวันลาตามลำดับเวลา (Chronological Net-Hour Excess)
+      let cumQuotaHours = 0;
+      for (const item of chronoWorkItems) {
+        const { cell, shiftHours, stdDefHours, regRate, otRate, isHoliday } = item;
+        const isManualExtraOt = Boolean(cell.is_overtime && !cell.ot_in_quota);
+        if (isManualExtraOt) {
+          const ratio = shiftHours / stdDefHours;
+          otBaseAllowance += otRate * ratio;
+          if (compPolicy.ot_stack_shift_allowance) {
+            otShiftAllowance += regRate * ratio;
+          }
+          continue;
+        }
+        const prevCum = cumQuotaHours;
+        cumQuotaHours = Math.round((cumQuotaHours + shiftHours) * 100) / 100;
+        const regHrsInShift = Math.max(0, Math.min(shiftHours, personalMinHours - prevCum));
+        const otHrsInShift = Math.max(0, Math.round((shiftHours - regHrsInShift) * 100) / 100);
+
+        if (regHrsInShift > 0) {
+          const regRatio = regHrsInShift / stdDefHours;
+          if (isHoliday && compPolicy.holiday_pay_mode !== 'EXPLICIT_OT_ONLY') {
+            holidayAllowance += (otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0)) * regRatio;
+          } else {
+            regularAllowance += regRate * regRatio;
+          }
+        }
+        if (otHrsInShift > 0) {
+          const otRatio = otHrsInShift / stdDefHours;
+          otBaseAllowance += otRate * otRatio;
+          if (compPolicy.ot_stack_shift_allowance) {
+            otShiftAllowance += regRate * otRatio;
+          }
+        }
+      }
+      regularAllowance = Math.round(regularAllowance * 100) / 100;
+      holidayAllowance = Math.round(holidayAllowance * 100) / 100;
+      otBaseAllowance = Math.round(otBaseAllowance * 100) / 100;
+      otShiftAllowance = Math.round(otShiftAllowance * 100) / 100;
+      otAllowance = Math.round((otBaseAllowance + otShiftAllowance) * 100) / 100;
+    } else {
+      // โหมดมาตรฐานเดิม (SHIFT_FLAG): คิดเรต OT รายกะจากช่องที่มีป้าย is_overtime (รวมทั้ง In-Quota Tier OT และ Extra OT)
+      for (const item of chronoWorkItems) {
+        const { cell, regRate, otRate, isHoliday } = item;
+        if (cell.is_overtime) {
           otBaseAllowance += otRate;
           if (compPolicy.ot_stack_shift_allowance) {
             otShiftAllowance += regRate;
           }
           otAllowance = otBaseAllowance + otShiftAllowance;
-          if (isHoliday) {
-            countHolidayWork++;
-            holidayWorkDates.push(dStr);
-          }
         } else if (isHoliday) {
-          countHolidayWork++;
-          holidayWorkDates.push(dStr);
           if (compPolicy.holiday_pay_mode === 'EXPLICIT_OT_ONLY') {
-            // โหมดโรงพยาบาล (Excel): เวรปกติวันหยุดคิดค่าผลัดปกติ ส่วนวันหยุดใช้หักชั่วโมงทำงานมาตรฐาน
             regularAllowance += regRate;
           } else {
-            // โหมดวันหยุดพิเศษอัตโนมัติ: คงโควตากะปกติ แต่ดึงมาคำนวณด้วยเรตพิเศษ/OT อัตโนมัติ
             holidayAllowance += otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0);
           }
         } else {
@@ -1436,16 +1565,23 @@ function evaluateUnitMonthRoster({ unit, staffList, rosterEntries, shiftMap, mon
       count_work_total: countD + countN,
       count_in_charge: countInCharge,
       count_ot: countOT,
+      count_in_quota_ot: countInQuotaOT,
+      count_extra_ot: countExtraOT,
       count_holiday_work: countHolidayWork,
       holiday_work_dates: holidayWorkDates,
       count_off: countOFF,
       count_leave: countLeave,
+      leave_deduction_hours: leaveDeductionHours,
       used_off_total: usedOffTotal,
       off_quota: effectiveOffQuota,
       remaining_off_quota: effectiveOffQuota - usedOffTotal,
       total_hours: totalHours,
       standard_monthly_hours: standardMonthlyHours,
+      personal_min_hours: personalMinHours,
+      personal_min_shifts: personalMinShifts,
       overtime_hours_diff: totalHours - standardMonthlyHours,
+      personal_overtime_hours_diff: personalOvertimeHoursDiff,
+      net_overtime_hours: netOvertimeHours,
       in_charge_allowance: inChargeAllowance,
       regular_allowance: regularAllowance,
       holiday_allowance: holidayAllowance,
@@ -1570,9 +1706,10 @@ function validateSwapRequest({ requester, target, requesterDate, targetDate, sto
 
   const swapDateA = requesterDate;
   const swapDateB = targetDate || requesterDate;
+  const horizonSettings = resolveHorizonSettings(storage);
 
   for (const dCheck of [swapDateA, swapDateB]) {
-    const horizon = checkAdvanceBookingHorizon(dCheck);
+    const horizon = checkAdvanceBookingHorizon(dCheck, null, horizonSettings);
     if (!horizon.valid) return horizon;
   }
 
@@ -1716,7 +1853,7 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
   const targetDateObj = timestampIso ? new Date(timestampIso) : new Date();
   const targetMs = targetDateObj.getTime();
 
-  const thaiMs = targetMs + 7 * 3600 * 1000;
+  const thaiMs = targetMs + THAI_UTC_OFFSET_MS;
   const thaiTodayIso = new Date(thaiMs).toISOString().slice(0, 10);
   const thaiYesterdayIso = new Date(thaiMs - 86400000).toISOString().slice(0, 10);
 
@@ -1803,7 +1940,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
     for (const r of rosterRows) {
       const st = staffMap[r.staff_id];
       if (!st) continue;
-      if (WORK_SHIFT_CODES.has(r.shift_code) && !r.is_overtime) {
+      if (WORK_SHIFT_CODES.has(r.shift_code) && countsTowardDailyQuota(r)) {
         const key = `${r.work_date}|${st.staff_type}|${r.shift_code}`;
         if (!committedShiftByKey[key]) committedShiftByKey[key] = new Set();
         committedShiftByKey[key].add(r.staff_id);

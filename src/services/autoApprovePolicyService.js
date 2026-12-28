@@ -16,11 +16,12 @@ const {
 } = require('./rosterValidator');
 const {
   RULES,
+  SETTING_KEYS,
   SYSTEM_NOTES,
   isAutoApproveRecord
 } = require('../config/rosterPolicy');
 
-const AUTO_APPROVE_SETTING_KEY = 'auto_approve_policy_json';
+const AUTO_APPROVE_SETTING_KEY = SETTING_KEYS.AUTO_APPROVE_POLICY;
 const AUTO_APPROVE_ACTOR = SYSTEM_NOTES.AUTO_APPROVE_ACTOR;
 const AUTO_APPROVE_NOTE_TAG = SYSTEM_NOTES.AUTO_APPROVE_TAG;
 

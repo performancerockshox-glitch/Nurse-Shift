@@ -1,0 +1,803 @@
+/**
+ * Mobile Nurse & Admin Portal Routes Module (Clean Architecture)
+ * รองรับ:
+ *  - GET  /api/nurse/directory
+ *  - POST /api/nurse/login
+ *  - GET  /api/nurse/me-roster
+ *  - GET  /api/admin/directory
+ *  - POST /api/admin/login
+ *  - GET  /api/admin/dashboard
+ */
+
+const {
+  RULES,
+  SYSTEM_DEFAULTS,
+  getDayOfWeekOffCap,
+  resolveHospitalName,
+  getPublicPolicySummary
+} = require('../config/rosterPolicy');
+const {
+  getCurrentThaiDate,
+  getCurrentThaiMonth,
+  enumerateDateRange,
+  computeFifoBookingQueue,
+  checkSingleAssignmentRules,
+  checkShiftTotalQuotaRule,
+  checkOffDaysRules,
+  checkOffPolicyCapOnApprove,
+  validateSwapRequest
+} = require('../services/rosterValidator');
+const {
+  loadAutoApprovePolicy,
+  isAutoApprovedSwapRecord,
+  canSelfCancelSwap
+} = require('../services/autoApprovePolicyService');
+
+async function handlePortalRoutes(req, res, ctx) {
+  const {
+    pathname,
+    query,
+    readJsonBody,
+    sendJson,
+    storage,
+    config,
+    getCurrentAuth,
+    requireAuth,
+    getHorizonPolicy,
+    getBookingOpenHour,
+    buildSessionCookie,
+    resolveUnitForStaff,
+    buildFullRosterResponse,
+    checkHorizon,
+    SELF_SERVICE_ROLES,
+    MANAGER_ROLES
+  } = ctx;
+
+  // 2B. GET /api/nurse/directory — รายชื่อแผนกและบุคลากรแบบย่อสำหรับหน้าเข้าสู่ระบบพยาบาล (/nurse)
+  if (req.method === 'GET' && pathname === '/api/nurse/directory') {
+    const units = storage.getUnits();
+    const activeStaff = storage.getStaff({ activeOnly: true });
+    const staffList = activeStaff.map(s => {
+      const digits = String(s.phone || '').replace(/\D/g, '');
+      const pinHint = digits.length >= 4 ? digits.slice(-4) : '0000';
+      return {
+        staff_id: s.staff_id,
+        employee_code: s.employee_code,
+        full_name: s.full_name,
+        staff_type: s.staff_type,
+        clinical_ladder: s.clinical_ladder,
+        primary_unit_id: s.primary_unit_id || '',
+        assigned_units: s.assigned_units || [],
+        pin_demo_hint: pinHint
+      };
+    });
+    sendJson(res, 200, {
+      success: true,
+      hospitalName: resolveHospitalName(storage, config),
+      currentMonth: getCurrentThaiMonth(),
+      todayDate: getCurrentThaiDate(),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      units,
+      staff: staffList
+    });
+    return true;
+  }
+
+  // 2C. POST /api/nurse/login — ยืนยันตัวตนพยาบาลด้วยรหัสพนักงาน/staff_id + เลข 4 ตัวท้ายเบอร์โทร
+  if (req.method === 'POST' && pathname === '/api/nurse/login') {
+    const body = await readJsonBody(req);
+    const queryKey = String(body.staff_id || body.employee_code || '').trim().toUpperCase();
+    const inputPin = String(body.pin || '').replace(/\D/g, '');
+    if (!queryKey) {
+      sendJson(res, 400, { success: false, message: 'กรุณาเลือกชื่อบุคลากรหรือระบุรหัสพนักงาน' });
+      return true;
+    }
+    const activeStaff = storage.getStaff({ activeOnly: true });
+    const staff = activeStaff.find(
+      s => String(s.staff_id).toUpperCase() === queryKey || String(s.employee_code).toUpperCase() === queryKey
+    );
+    if (!staff) {
+      sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรในระบบ' });
+      return true;
+    }
+    const authRec = storage.getUserAuthByStaffId(staff.staff_id);
+    const pinOk = storage.verifyStaffPin(staff, inputPin)
+      || (authRec && storage.verifyAuthSecret(authRec, String(body.pin || '').trim()));
+    if (!pinOk) {
+      sendJson(res, 401, {
+        success: false,
+        code: 'INVALID_PIN',
+        message: 'รหัส PIN ยืนยันตัวตนไม่ถูกต้อง'
+      });
+      return true;
+    }
+    if (authRec && !authRec.is_active) {
+      sendJson(res, 403, {
+        success: false,
+        code: 'ACCOUNT_INACTIVE',
+        message: 'บัญชีผู้ใช้งานถูกปิดการใช้งาน (Inactive) กรุณาติดต่อผู้ดูแลระบบ'
+      });
+      return true;
+    }
+    const session = storage.createSession({
+      auth_id: authRec?.auth_id || null,
+      staff_id: staff.staff_id,
+      device_info: String(req.headers['user-agent'] || '').slice(0, 160),
+      ip_address: String(req.socket?.remoteAddress || '')
+    });
+    sendJson(res, 200, {
+      success: true,
+      session,
+      profile: {
+        staff_id: staff.staff_id,
+        employee_code: staff.employee_code,
+        prefix: staff.prefix,
+        first_name: staff.first_name,
+        last_name: staff.last_name,
+        full_name: staff.full_name,
+        staff_type: staff.staff_type,
+        clinical_ladder: staff.clinical_ladder,
+        primary_unit_id: staff.primary_unit_id,
+        skills: staff.skills || [],
+        is_float_pool: Boolean(staff.is_float_pool)
+      }
+    }, { 'Set-Cookie': buildSessionCookie(session.token) });
+    return true;
+  }
+
+  // 2D. GET /api/nurse/me-roster — ข้อมูลปฏิทินส่วนตัว โควตาว่างรายวัน และ Pre-Check กฎเหล็กเฉพาะพยาบาลคนนั้น (PDPA-Safe)
+  if (req.method === 'GET' && pathname === '/api/nurse/me-roster') {
+    if (!requireAuth()) return true;
+    const currentAuth = getCurrentAuth();
+    const staffId = String(query.staffId || '').trim();
+    if (SELF_SERVICE_ROLES.has(currentAuth.rbac_role) && currentAuth.staff_id && currentAuth.staff_id !== staffId) {
+      sendJson(res, 403, {
+        success: false,
+        code: 'FORBIDDEN_SELF_ONLY',
+        message: 'สามารถดูตารางเวรส่วนตัวได้เฉพาะข้อมูลของตนเองเท่านั้น'
+      });
+      return true;
+    }
+    const monthStr = query.month || getCurrentThaiMonth();
+    const staff = storage.getStaffById(staffId);
+    if (!staff || staff.status !== 'ACTIVE') {
+      sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรที่ระบุ' });
+      return true;
+    }
+    const requestedUnitId = String(query.unitId || '').trim();
+    const unit = resolveUnitForStaff(staff, requestedUnitId);
+    if (!unit) {
+      sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลหอผู้ป่วย/แผนกของบุคลากร' });
+      return true;
+    }
+
+    const full = buildFullRosterResponse(unit.unit_id, monthStr);
+    const days = full.evaluation.days;
+    const myCells = full.evaluation.cellMap[staff.staff_id] || {};
+    const myStats = full.evaluation.staffStats.find(s => s.staff_id === staff.staff_id) || {
+      staff_id: staff.staff_id,
+      count_d: 0,
+      count_n: 0,
+      count_holiday_work: 0,
+      holiday_work_dates: [],
+      count_ot: 0,
+      used_off_total: 0,
+      off_quota: unit.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA,
+      remaining_off_quota: unit.default_off_quota ?? RULES.DEFAULT_MONTHLY_OFF_QUOTA,
+      total_hours: 0,
+      standard_monthly_hours: full.evaluation.standardMonthlyHours || 0,
+      personal_min_hours: full.evaluation.standardMonthlyHours || 0,
+      leave_deduction_hours: 0,
+      regular_allowance: 0,
+      holiday_allowance: 0,
+      ot_allowance: 0,
+      total_allowance: 0
+    };
+
+    const staffNameMap = {};
+    for (const s of full.allUnitStaff) staffNameMap[s.staff_id] = s.full_name;
+
+    const allUnitSwaps = storage.getSwaps(unit.unit_id);
+    const fifo = computeFifoBookingQueue({
+      storage,
+      unit,
+      activeStaff: full.staff,
+      dailyOverrideMap: full.dailyOverrideMap,
+      swaps: allUnitSwaps
+    });
+
+    const autoApprovePolicy = loadAutoApprovePolicy(storage);
+    const myRequests = allUnitSwaps
+      .filter(sw => sw.requester_staff_id === staff.staff_id || sw.target_staff_id === staff.staff_id)
+      .map(sw => ({
+        ...sw,
+        is_requester: sw.requester_staff_id === staff.staff_id,
+        requester_name: staffNameMap[sw.requester_staff_id] || sw.requester_staff_id,
+        target_name: sw.target_staff_id ? (staffNameMap[sw.target_staff_id] || sw.target_staff_id) : '-',
+        fifo_queue: fifo.bySwapId[sw.swap_id] || null,
+        is_auto_approved: isAutoApprovedSwapRecord(sw),
+        can_self_cancel: canSelfCancelSwap({ storage, swap: sw, staffId: staff.staff_id, policy: autoApprovePolicy })
+      }));
+
+    // สร้างแผนที่คำขอ PENDING รายวันของพยาบาลคนนี้เพื่อแสดงป้าย ⏳ บนปฏิทิน
+    const pendingByDate = {};
+    for (const sw of myRequests) {
+      if (sw.status !== 'PENDING' || !sw.is_requester) continue;
+      const ds = sw.request_type === 'PRE_OFF_REQUEST'
+        ? enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date)
+        : [sw.requester_date];
+      for (const d of ds) {
+        pendingByDate[d] = {
+          swap_id: sw.swap_id,
+          request_type: sw.request_type,
+          shift_code: sw.requester_shift_code,
+          reason: sw.reason
+        };
+      }
+    }
+
+    // นับจำนวนคำขอ PENDING รายวันแยกตามสายวิชาชีพทั้งแผนก (ให้ตรงกับการจองจริง)
+    const activeStaffMap = {};
+    for (const s of full.staff) activeStaffMap[s.staff_id] = s;
+
+    const dayAvailability = {};
+    for (const iso of days) {
+      const hm = full.evaluation.dailyHeatmap[iso];
+      const dq = hm?.dailyQuotaMeta;
+      const horizonDay = checkHorizon(iso);
+      const cell = myCells[iso] || null;
+      const myPending = pendingByDate[iso] || null;
+
+      // นับโควตาคงเหลือเฉพาะสาย RN หรือ PN ของพยาบาลคนนี้ (รวมคำขอ PENDING ของเพื่อนในแผนก)
+      const pendingShiftByStaffD = new Set();
+      const pendingShiftByStaffN = new Set();
+      const pendingOffByStaff = new Set();
+      for (const sw of allUnitSwaps) {
+        if (sw.status !== 'PENDING') continue;
+        const peer = activeStaffMap[sw.requester_staff_id];
+        if (!peer || peer.staff_type !== staff.staff_type) continue;
+        if (sw.request_type === 'SHIFT_BOOKING' && sw.requester_date === iso) {
+          const sc = String(sw.requester_shift_code || '').toUpperCase();
+          if (sc === 'D') pendingShiftByStaffD.add(peer.staff_id);
+          if (sc === 'N') pendingShiftByStaffN.add(peer.staff_id);
+        } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+          const sD = sw.requester_date;
+          const eD = sw.requester_end_date || sD;
+          if (iso >= sD && iso <= eD) pendingOffByStaff.add(peer.staff_id);
+        }
+      }
+
+      const isRn = staff.staff_type === 'RN';
+      const baseD = isRn ? (hm?.D?.regularRn || 0) : (hm?.D?.regularPn || 0);
+      const maxD = isRn ? (dq?.effectiveMaxRnD ?? unit.max_rn_day) : (dq?.effectiveMaxPnD ?? unit.max_pn_day);
+      const minD = isRn ? (dq?.effectiveMinRnD ?? unit.min_rn_day) : (dq?.effectiveMinPnD ?? unit.min_pn_day);
+      const baseN = isRn ? (hm?.N?.regularRn || 0) : (hm?.N?.regularPn || 0);
+      const maxN = isRn ? (dq?.effectiveMaxRnN ?? unit.max_rn_night) : (dq?.effectiveMaxPnN ?? unit.max_pn_night);
+      const minN = isRn ? (dq?.effectiveMinRnN ?? unit.min_rn_night) : (dq?.effectiveMinPnN ?? unit.min_pn_night);
+      const dowInfo = getDayOfWeekOffCap(iso);
+      const dayFifoSum = fifo.dailySummary[iso];
+      const maxOff = isRn ? (dq?.rnRequestOffCap ?? dowInfo.rnRequestOffCap) : (dq?.pnRequestOffCap ?? dowInfo.pnRequestOffCap);
+      const usedOff = isRn
+        ? ((dayFifoSum?.rnOffApproved || 0) + (dayFifoSum?.rnOffPending || 0))
+        : ((dayFifoSum?.pnOffApproved || 0) + (dayFifoSum?.pnOffPending || 0));
+
+      // นับรวมคนที่มี PENDING แต่ยังไม่ได้อยู่ในกะนั้นบนตารางจริง
+      let extraPendingD = 0;
+      for (const sid of pendingShiftByStaffD) {
+        if (full.evaluation.cellMap[sid]?.[iso]?.shift_code !== 'D') extraPendingD++;
+      }
+      let extraPendingN = 0;
+      for (const sid of pendingShiftByStaffN) {
+        if (full.evaluation.cellMap[sid]?.[iso]?.shift_code !== 'N') extraPendingN++;
+      }
+
+      const usedD = baseD + extraPendingD;
+      const usedN = baseN + extraPendingN;
+
+      let canBookD = true;
+      let blockReasonD = null;
+      let blockCodeD = null;
+      let waitlistD = false;
+      let canBookN = true;
+      let blockReasonN = null;
+      let blockCodeN = null;
+      let waitlistN = false;
+      let canRequestOff = true;
+      let blockReasonOff = null;
+      let blockCodeOff = null;
+      let waitlistOff = false;
+
+      if (!horizonDay.valid) {
+        canBookD = false;
+        canBookN = false;
+        canRequestOff = false;
+        blockReasonD = blockReasonN = blockReasonOff = horizonDay.message;
+        blockCodeD = blockCodeN = blockCodeOff = horizonDay.code;
+      } else if (myPending) {
+        canBookD = false;
+        canBookN = false;
+        canRequestOff = false;
+        const dupMsg = `มีคำขอรออนุมัติ (${myPending.shift_code}) ในวันนี้อยู่แล้ว (สามารถกดยกเลิกคำขอเดิมก่อนจองใหม่ได้)`;
+        blockReasonD = blockReasonN = blockReasonOff = dupMsg;
+        blockCodeD = blockCodeN = blockCodeOff = 'DUPLICATE_PENDING_BOOKING';
+      } else {
+        // จังหวะที่ 1: บล็อกเฉพาะกฎความปลอดภัยส่วนบุคคล (Hard Block) ส่วนโควตาระดับแผนกเปิดให้ส่งเข้าคิว FIFO (Waitlist) ได้
+        const dRule = checkSingleAssignmentRules({ storage, staff, workDate: iso, targetShiftCode: 'D', includePendingBookings: true });
+        if (!dRule.valid) {
+          canBookD = false;
+          blockReasonD = dRule.message;
+          blockCodeD = dRule.code;
+        } else if (usedD >= maxD) {
+          waitlistD = true;
+        }
+
+        const nRule = checkSingleAssignmentRules({ storage, staff, workDate: iso, targetShiftCode: 'N', includePendingBookings: true });
+        if (!nRule.valid) {
+          canBookN = false;
+          blockReasonN = nRule.message;
+          blockCodeN = nRule.code;
+        } else if (usedN >= maxN) {
+          waitlistN = true;
+        }
+
+        const offCheck = checkOffDaysRules({
+          storage,
+          unit,
+          staff,
+          startDate: iso,
+          endDate: iso,
+          targetShiftCode: 'OFF',
+          checkQuota: true,
+          checkDailyShiftCoverage: false,
+          includePendingBookings: true
+        });
+        if (!offCheck.valid) {
+          canRequestOff = false;
+          blockReasonOff = offCheck.message;
+          blockCodeOff = offCheck.code;
+        } else if (usedOff >= maxOff) {
+          waitlistOff = true;
+        }
+      }
+
+      dayAvailability[iso] = {
+        iso,
+        dayNameThai: dq?.dayNameThai || dowInfo.dayNameThai,
+        holiday: full.holidayMap[iso] || null,
+        myShift: cell?.shift_code || '',
+        myRole: cell?.duty_role || '',
+        myZone: cell?.assigned_zone || '',
+        myIsOt: Boolean(cell?.is_overtime),
+        myNote: cell?.note || '',
+        pendingReq: myPending,
+        quotaD: { current: usedD, min: minD, max: maxD, remaining: Math.max(0, maxD - usedD) },
+        quotaN: { current: usedN, min: minN, max: maxN, remaining: Math.max(0, maxN - usedN) },
+        quotaOff: { current: usedOff, max: maxOff, remaining: Math.max(0, maxOff - usedOff) },
+        canBookD,
+        waitlistD,
+        blockReasonD,
+        blockCodeD,
+        canBookN,
+        waitlistN,
+        blockReasonN,
+        blockCodeN,
+        canRequestOff,
+        waitlistOff,
+        blockReasonOff,
+        blockCodeOff
+      };
+    }
+
+    const sameRolePeers = full.staff
+      .filter(s => s.staff_id !== staff.staff_id && s.staff_type === staff.staff_type)
+      .map(s => ({
+        staff_id: s.staff_id,
+        full_name: s.full_name,
+        clinical_ladder: s.clinical_ladder,
+        staff_type: s.staff_type
+      }));
+
+    sendJson(res, 200, {
+      success: true,
+      hospitalName: resolveHospitalName(storage, config),
+      todayDate: getCurrentThaiDate(),
+      month: monthStr,
+      advanceBookingLimitEnabled: full.advanceBookingLimitEnabled,
+      maxAdvanceMonths: full.maxAdvanceMonths,
+      bookingOpenDay: full.bookingOpenDay,
+      maxAllowedMonth: full.maxAllowedMonth,
+      bookingOpenTime: full.bookingOpenTime,
+      isWaitingFor0800OnDay1: full.isWaitingFor0800OnDay1,
+      nextUnlockMonth: full.nextUnlockMonth,
+      nextUnlockDate: full.nextUnlockDate,
+      nextUnlockAtThai: full.nextUnlockAtThai,
+      isBeyondAdvanceLimit: full.isBeyondAdvanceLimit,
+      advanceLimitMessage: full.advanceLimitMessage,
+      isPublished: full.isPublished,
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      autoApprovePolicy,
+      fairTierPolicy: full.fairTierPolicy,
+      standardMonthlyHours: full.evaluation.standardMonthlyHours || 0,
+      standardWorkdays: full.evaluation.standardWorkdays || 0,
+      profile: {
+        staff_id: staff.staff_id,
+        employee_code: staff.employee_code,
+        full_name: staff.full_name,
+        staff_type: staff.staff_type,
+        clinical_ladder: staff.clinical_ladder,
+        primary_unit_id: staff.primary_unit_id,
+        skills: staff.skills || [],
+        is_float_pool: Boolean(staff.is_float_pool)
+      },
+      unit: {
+        unit_id: unit.unit_id,
+        unit_code: unit.unit_code,
+        unit_name: unit.unit_name,
+        unit_type: unit.unit_type,
+        min_rn_day: unit.min_rn_day,
+        max_rn_day: unit.max_rn_day,
+        min_rn_night: unit.min_rn_night,
+        max_rn_night: unit.max_rn_night,
+        min_pn_day: unit.min_pn_day,
+        max_pn_day: unit.max_pn_day,
+        min_pn_night: unit.min_pn_night,
+        max_pn_night: unit.max_pn_night,
+        max_consecutive_off_days: unit.max_consecutive_off_days
+      },
+      days,
+      shifts: storage.getShifts(),
+      holidayMap: full.holidayMap,
+      myCells,
+      myStats,
+      fairnessInfo: (() => {
+        const cD = Number(myStats.count_d || 0);
+        const cN = Number(myStats.count_n || 0);
+        const diff = cD - cN;
+        const idealMax = RULES.FAIRNESS_IDEAL_MAX_DN_DIFF || 3;
+        const hardMax = RULES.FAIRNESS_HARD_MAX_DN_DIFF || 4;
+        const abs = Math.abs(diff);
+        return {
+          count_d: cD,
+          count_n: cN,
+          dn_diff: diff,
+          ideal_max_spread: idealMax,
+          hard_max_spread: hardMax,
+          status: abs <= idealMax ? 'BALANCED' : (abs <= hardMax ? 'ACCEPTABLE' : 'IMBALANCED')
+        };
+      })(),
+      myRequests,
+      sameRolePeers,
+      dayAvailability
+    });
+    return true;
+  }
+
+  // 2E. GET /api/admin/directory — รายชื่อหัวหน้าหอผู้ป่วยและหอผู้ป่วยสำหรับหน้าอนุมัติบนมือถือ (/admin)
+  if (req.method === 'GET' && pathname === '/api/admin/directory') {
+    const units = storage.getUnits();
+    const allActive = storage.getStaff({ activeOnly: true });
+    const headNurses = allActive
+      .filter(s => s.clinical_ladder === 'HEAD')
+      .map(s => {
+        const digits = String(s.phone || '').replace(/\D/g, '');
+        const pinHint = digits.length >= 4 ? digits.slice(-4) : '0000';
+        return {
+          staff_id: s.staff_id,
+          employee_code: s.employee_code,
+          full_name: s.full_name,
+          staff_type: s.staff_type,
+          clinical_ladder: s.clinical_ladder,
+          primary_unit_id: s.primary_unit_id,
+          pin_demo_hint: pinHint
+        };
+      });
+    const pendingByUnit = {};
+    for (const u of units) pendingByUnit[u.unit_id] = 0;
+    for (const sw of storage.getSwaps(null)) {
+      if (sw.status === 'PENDING') {
+        pendingByUnit[sw.unit_id] = (pendingByUnit[sw.unit_id] || 0) + 1;
+      }
+    }
+    sendJson(res, 200, {
+      success: true,
+      hospitalName: resolveHospitalName(storage, config),
+      currentMonth: getCurrentThaiMonth(),
+      todayDate: getCurrentThaiDate(),
+      masterPinDemoHint: config.seedDemoData ? String(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN).trim() : '',
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
+      units: units.map(u => ({ ...u, pending_count: pendingByUnit[u.unit_id] || 0 })),
+      headNurses
+    });
+    return true;
+  }
+
+  // 2F. POST /api/admin/login — ยืนยันตัวตนหัวหน้าหอผู้ป่วย / ผู้ดูแลระบบ (ใช้ PIN หัวหน้าแผนก หรือ PIN กลาง)
+  if (req.method === 'POST' && pathname === '/api/admin/login') {
+    const body = await readJsonBody(req);
+    const reviewerId = String(body.staff_id || 'ADMIN_MASTER').trim().toUpperCase();
+    const inputPin = String(body.pin || '').trim();
+
+    const allActive = storage.getStaff({ activeOnly: true });
+    const headList = allActive.filter(s => s.clinical_ladder === 'HEAD' || s.system_role === 'HEAD_NURSE' || s.system_role === 'ADMIN');
+
+    if (reviewerId === 'ADMIN_MASTER') {
+      const validMaster = Boolean(inputPin) && (
+        storage.verifyMasterAdminPin(inputPin) ||
+        headList.some(h => storage.verifyStaffPin(h, inputPin))
+      );
+      if (!validMaster) {
+        sendJson(res, 401, {
+          success: false,
+          code: 'INVALID_ADMIN_PIN',
+          message: 'รหัส PIN สำหรับผู้ดูแล/หัวหน้าพยาบาลไม่ถูกต้อง'
+        });
+        return true;
+      }
+      const session = storage.createSession({
+        auth_id: null,
+        staff_id: 'ADMIN_MASTER',
+        device_info: String(req.headers['user-agent'] || '').slice(0, 160),
+        ip_address: String(req.socket?.remoteAddress || '')
+      });
+      sendJson(res, 200, {
+        success: true,
+        session,
+        profile: {
+          staff_id: 'ADMIN_MASTER',
+          full_name: 'หัวหน้าพยาบาล (Head Nurse)',
+          role_label: 'ผู้ดูแลระบบ / หัวหน้าพยาบาล',
+          primary_unit_id: body.unit_id || storage.getUnits()[0]?.unit_id || ''
+        }
+      }, { 'Set-Cookie': buildSessionCookie(session.token) });
+      return true;
+    }
+
+    const headStaff = headList.find(s => String(s.staff_id).toUpperCase() === reviewerId);
+    if (!headStaff) {
+      sendJson(res, 404, { success: false, message: 'ไม่พบรายชื่อหัวหน้าพยาบาลที่เลือก' });
+      return true;
+    }
+    if (!inputPin || (!storage.verifyStaffPin(headStaff, inputPin) && !storage.verifyMasterAdminPin(inputPin))) {
+      sendJson(res, 401, {
+        success: false,
+        code: 'INVALID_ADMIN_PIN',
+        message: 'รหัส PIN (PIN ส่วนตัวหัวหน้าแผนก หรือ PIN กลาง) ไม่ถูกต้อง'
+      });
+      return true;
+    }
+    const headAuth = storage.getUserAuthByStaffId(headStaff.staff_id);
+    const headSession = storage.createSession({
+      auth_id: headAuth?.auth_id || null,
+      staff_id: headStaff.staff_id,
+      device_info: String(req.headers['user-agent'] || '').slice(0, 160),
+      ip_address: String(req.socket?.remoteAddress || '')
+    });
+    sendJson(res, 200, {
+      success: true,
+      session: headSession,
+      profile: {
+        staff_id: headStaff.staff_id,
+        full_name: `${headStaff.full_name} (หัวหน้าแผนก)`,
+        role_label: `${headStaff.clinical_ladder} • ${headStaff.staff_type}`,
+        primary_unit_id: headStaff.primary_unit_id
+      }
+    }, { 'Set-Cookie': buildSessionCookie(headSession.token) });
+    return true;
+  }
+
+  // 2G. GET /api/admin/dashboard — คิวอนุมัติคำขอบนมือถือ + Pre-check ความปลอดภัยและโควตารายวัน + สถานะตารางเวรเดือน
+  if (req.method === 'GET' && pathname === '/api/admin/dashboard') {
+    if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+    const units = storage.getUnits();
+    const monthStr = query.month || getCurrentThaiMonth();
+    if (units.length === 0) {
+      sendJson(res, 200, {
+        success: true,
+        emptyState: true,
+        unit: null,
+        units: [],
+        month: monthStr,
+        horizon: checkHorizon(monthStr),
+        counts: { pending: 0, approved: 0, rejected: 0, cancelled: 0, total: 0 },
+        evaluationSummary: { criticalCount: 0, warningCount: 0, isSafeToPublish: true },
+        swaps: [],
+        dailyOverview: []
+      });
+      return true;
+    }
+    const unitId = query.unitId || units[0]?.unit_id;
+    const full = buildFullRosterResponse(unitId, monthStr);
+    const unit = full.unit;
+    const staffMap = {};
+    for (const s of storage.getStaff()) staffMap[s.staff_id] = s;
+
+    const allSwapsGlobal = storage.getSwaps(null);
+    const pendingByUnit = {};
+    for (const u of units) pendingByUnit[u.unit_id] = 0;
+    for (const sw of allSwapsGlobal) {
+      if (sw.status === 'PENDING') {
+        pendingByUnit[sw.unit_id] = (pendingByUnit[sw.unit_id] || 0) + 1;
+      }
+    }
+
+    const unitSwaps = allSwapsGlobal.filter(sw => sw.unit_id === unit.unit_id);
+    const adminFifo = computeFifoBookingQueue({
+      storage,
+      unit,
+      activeStaff: full.staff,
+      dailyOverrideMap: full.dailyOverrideMap,
+      swaps: unitSwaps
+    });
+    const enrichedSwaps = unitSwaps.map(sw => {
+      const reqStaff = staffMap[sw.requester_staff_id];
+      const tgtStaff = sw.target_staff_id ? staffMap[sw.target_staff_id] : null;
+      const fifoInfo = adminFifo.bySwapId[sw.swap_id] || null;
+      let canApprove = sw.status === 'PENDING';
+      let blockCode = null;
+      let blockReason = null;
+      let quotaSnapshot = '';
+
+      if (sw.status === 'PENDING' && reqStaff) {
+        const dStr = sw.requester_date;
+        const dq = full.dailyShiftQuotas?.[dStr] || null;
+        const hm = full.evaluation?.dailyHeatmap?.[dStr] || null;
+        const isRn = reqStaff.staff_type === 'RN';
+
+        if (sw.request_type === 'SHIFT_BOOKING') {
+          const sc = String(sw.requester_shift_code || '').toUpperCase();
+          const curCnt = sc === 'D'
+            ? (isRn ? (hm?.D?.regularRn || 0) : (hm?.D?.regularPn || 0))
+            : (isRn ? (hm?.N?.regularRn || 0) : (hm?.N?.regularPn || 0));
+          const maxCnt = sc === 'D'
+            ? (isRn ? (dq?.effectiveMaxRnD ?? unit.max_rn_day) : (dq?.effectiveMaxPnD ?? unit.max_pn_day))
+            : (isRn ? (dq?.effectiveMaxRnN ?? unit.max_rn_night) : (dq?.effectiveMaxPnN ?? unit.max_pn_night));
+          quotaSnapshot = fifoInfo
+            ? `เวร ${sc} (${reqStaff.staff_type}): ${curCnt}/${maxCnt} คน • ${fifoInfo.queue_label}`
+            : `เวร ${sc} (${reqStaff.staff_type}): ${curCnt}/${maxCnt} คน`;
+
+          const r1 = checkSingleAssignmentRules({
+            storage,
+            staff: reqStaff,
+            workDate: dStr,
+            targetShiftCode: sc
+          });
+          const r2 = r1.valid
+            ? checkShiftTotalQuotaRule({
+              storage,
+              unit,
+              staff: reqStaff,
+              workDate: dStr,
+              targetShiftCode: sc,
+              isOvertime: false
+            })
+            : r1;
+          if (!r2.valid) {
+            canApprove = false;
+            blockCode = r2.code;
+            blockReason = r2.message;
+          }
+        } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+          const dowCap = getDayOfWeekOffCap(dStr);
+          const maxOff = isRn ? (dq?.rnRequestOffCap ?? dowCap.rnRequestOffCap) : (dq?.pnRequestOffCap ?? dowCap.pnRequestOffCap);
+          quotaSnapshot = fifoInfo
+            ? `ขอหยุด ${reqStaff.staff_type} วัน${dowCap.dayNameThai}: ${fifoInfo.queue_label}`
+            : `ขอหยุด ${reqStaff.staff_type} วัน${dowCap.dayNameThai} (โควตา ${maxOff} คน)`;
+
+          const offChk = checkOffDaysRules({
+            storage,
+            unit,
+            staff: reqStaff,
+            startDate: dStr,
+            endDate: sw.requester_end_date || dStr,
+            targetShiftCode: sw.requester_shift_code || 'OFF',
+            checkQuota: true,
+            checkDailyShiftCoverage: false
+          });
+          const capChk = offChk.valid
+            ? checkOffPolicyCapOnApprove({
+              storage,
+              unit,
+              staff: reqStaff,
+              startDate: dStr,
+              endDate: sw.requester_end_date || dStr,
+              excludeSwapId: sw.swap_id
+            })
+            : offChk;
+          if (!capChk.valid) {
+            canApprove = false;
+            blockCode = capChk.code;
+            blockReason = capChk.message;
+          }
+        } else {
+          quotaSnapshot = 'ตรวจเงื่อนไขแลกเวรสายวิชาชีพเดียวกัน';
+          const swapChk = tgtStaff
+            ? validateSwapRequest({
+              requester: reqStaff,
+              target: tgtStaff,
+              requesterDate: sw.requester_date,
+              targetDate: sw.target_date,
+              storage,
+              unit
+            })
+            : { valid: false, code: 'TARGET_NOT_FOUND', message: 'ไม่พบข้อมูลคู่แลกเวร' };
+          if (!swapChk.valid) {
+            canApprove = false;
+            blockCode = swapChk.code || 'SWAP_CONFLICT';
+            blockReason = swapChk.message;
+          }
+        }
+      }
+
+      return {
+        ...sw,
+        requester_name: reqStaff?.full_name || sw.requester_staff_id,
+        requester_type: reqStaff?.staff_type || '',
+        requester_ladder: reqStaff?.clinical_ladder || '',
+        target_name: tgtStaff ? tgtStaff.full_name : '-',
+        target_type: tgtStaff ? tgtStaff.staff_type : '',
+        can_approve: canApprove,
+        block_code: blockCode,
+        block_reason: blockReason,
+        quota_snapshot: quotaSnapshot,
+        fifo_queue: fifoInfo
+      };
+    });
+
+    const counts = {
+      pending: enrichedSwaps.filter(s => s.status === 'PENDING').length,
+      approved: enrichedSwaps.filter(s => s.status === 'APPROVED').length,
+      rejected: enrichedSwaps.filter(s => s.status === 'REJECTED').length,
+      cancelled: enrichedSwaps.filter(s => s.status === 'CANCELLED').length,
+      total: enrichedSwaps.length
+    };
+
+    const dailyOverview = (full.days || []).map(iso => {
+      const hm = full.evaluation?.dailyHeatmap?.[iso] || {};
+      const dq = full.dailyShiftQuotas?.[iso] || {};
+      const dOk = hm.D?.status === 'OK';
+      const nOk = hm.N?.status === 'OK';
+      return {
+        work_date: iso,
+        holiday: full.holidayMap?.[iso] || null,
+        rn_d: hm.D?.regularRn || 0,
+        rn_d_min: dq.effectiveMinRnD ?? unit.min_rn_day,
+        rn_d_max: dq.effectiveMaxRnD ?? unit.max_rn_day,
+        pn_d: hm.D?.regularPn || 0,
+        pn_d_max: dq.effectiveMaxPnD ?? unit.max_pn_day,
+        rn_n: hm.N?.regularRn || 0,
+        rn_n_max: dq.effectiveMaxRnN ?? unit.max_rn_night,
+        pn_n: hm.N?.regularPn || 0,
+        pn_n_max: dq.effectiveMaxPnN ?? unit.max_pn_night,
+        off_rn: hm.OFF?.rn || 0,
+        off_pn: hm.OFF?.pn || 0,
+        incharge_d: Boolean(hm.D?.hasInCharge),
+        incharge_n: Boolean(hm.N?.hasInCharge),
+        status: (dOk && nOk) ? 'OK' : ((hm.D?.status === 'CRIT' || hm.N?.status === 'CRIT') ? 'CRIT' : 'WARN')
+      };
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      unit: { ...unit, pending_count: pendingByUnit[unit.unit_id] || 0 },
+      units: units.map(u => ({
+        unit_id: u.unit_id,
+        unit_name: u.unit_name,
+        unit_type: u.unit_type,
+        pending_count: pendingByUnit[u.unit_id] || 0
+      })),
+      month: monthStr,
+      horizon: full.horizon,
+      counts,
+      evaluationSummary: full.evaluation?.summary || { criticalCount: 0, warningCount: 0, isSafeToPublish: true },
+      swaps: enrichedSwaps,
+      dailyOverview
+    });
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = {
+  handlePortalRoutes
+};

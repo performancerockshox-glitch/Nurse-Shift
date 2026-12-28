@@ -23,13 +23,21 @@ const {
 const {
   OFF_CODES,
   WORK_SHIFT_CODES,
+  SETTING_KEYS,
   SYSTEM_NOTES,
   SYSTEM_DEFAULTS,
   RULES,
-  isAutoFillNote
+  isAutoFillNote,
+  countsTowardDailyQuota,
+  computeMinShiftsFromHours
 } = require('../config/rosterPolicy');
+const {
+  loadFairTierPolicy,
+  saveFairTierPolicy,
+  analyzeStaffRequestsAndTierTargets
+} = require('./fairTierPolicyService');
 
-const DAY_ONLY_SETTING_KEY = 'deficit_autofill_day_only_staff';
+const DAY_ONLY_SETTING_KEY = SETTING_KEYS.DEFICIT_DAY_ONLY_STAFF;
 const AUTO_FILL_PREFIX = SYSTEM_NOTES.AUTO_FILL_PREFIX;
 const HM_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -203,13 +211,15 @@ function canSafelyPlaceSimulatedShift({
   shiftCode,
   getSimShift,
   simDayCounts,
-  dailyQuotaByDate
+  dailyQuotaByDate,
+  allowExceedQuota = false
 }) {
   if (staff.staff_type === 'RN' && staff.license_expiry_date && staff.license_expiry_date < dStr) {
     return { ok: false, reason: 'ใบประกอบวิชาชีพหมดอายุ' };
   }
 
   // 1. ตรวจเพดานโควตากะสูงสุดของวันนั้นแยกสายวิชาชีพ (RN / PN) และโควตารวมของกะ
+  let exceedsWardQuota = false;
   const dq = dailyQuotaByDate[dStr];
   const dayCount = simDayCounts[dStr];
   if (dq && dayCount) {
@@ -221,20 +231,23 @@ function canSafelyPlaceSimulatedShift({
       ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD)
       : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
     if (curRoleCount + 1 > maxRoleCount) {
-      return { ok: false, reason: 'โควตากะเต็มเพดาน Max' };
+      if (!allowExceedQuota) return { ok: false, reason: 'โควตากะเต็มเพดาน Max' };
+      exceedsWardQuota = true;
     }
     const curTotal = shiftCode === 'D'
       ? (dayCount.D.rn + dayCount.D.pn)
       : (dayCount.N.rn + dayCount.N.pn);
     const shiftQuota = shiftCode === 'D' ? dq.quotaD : dq.quotaN;
     if (curTotal + 1 > shiftQuota) {
-      return { ok: false, reason: 'โควตารวมของกะเต็ม' };
+      if (!allowExceedQuota) return { ok: false, reason: 'โควตารวมของกะเต็ม' };
+      exceedsWardQuota = true;
     }
     if (!isRn) {
       const effectiveMinRn = shiftCode === 'D' ? dq.effectiveMinRnD : dq.effectiveMinRnN;
       const maxPnSlots = Math.max(0, shiftQuota - effectiveMinRn);
       if (curRoleCount + 1 > maxPnSlots) {
-        return { ok: false, reason: 'ต้องสงวนโควตาให้ RN ขั้นต่ำ' };
+        if (!allowExceedQuota) return { ok: false, reason: 'ต้องสงวนโควตาให้ RN ขั้นต่ำ' };
+        exceedsWardQuota = true;
       }
     }
   }
@@ -302,6 +315,7 @@ function canSafelyPlaceSimulatedShift({
 
   return {
     ok: true,
+    exceedsWardQuota,
     createsNxd,
     createsSmoothTransition,
     streakLen: backWork + 1 + fwdWork
@@ -315,11 +329,13 @@ function previewDeficitAndFairnessFill({
   storage,
   unit,
   monthStr,
-  targetMode = 'STANDARD_HOURS', // 'STANDARD_HOURS' | 'QUOTA_SHIFTS'
+  targetMode = 'STANDARD_HOURS', // 'STANDARD_HOURS' | 'QUOTA_SHIFTS' | 'FAIR_REQUEST_TIERS'
   maxDnSpread = RULES.FAIRNESS_HARD_MAX_DN_DIFF,
   respectPendingRequests = true,
   dayOnlyStaffIds = null,
-  selectedStaffIds = null
+  selectedStaffIds = null,
+  tierPolicy = null,
+  autoFitWardQuota = false
 }) {
   if (!unit) throw new Error('ไม่พบข้อมูลหอผู้ป่วย/แผนก');
   const { days, lookbackStartIso } = getMonthDays(monthStr);
@@ -341,6 +357,10 @@ function previewDeficitAndFairnessFill({
     : {};
   const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
   const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+  const storedTierPolicy = loadFairTierPolicy(storage);
+  const effectiveInputTierPolicy = tierPolicy && typeof tierPolicy === 'object'
+    ? { ...storedTierPolicy, ...tierPolicy }
+    : storedTierPolicy;
 
   const allRangeRows = storage.getRosterRange({ startDate: lookbackStartIso, endDate: next3End });
   const unitRosterEntries = allRangeRows.filter(r => r.unit_id === unit.unit_id && r.work_date <= monthEnd);
@@ -355,7 +375,8 @@ function previewDeficitAndFairnessFill({
     dailyShiftQuotaMap,
     holidayMap,
     mealGroupMap,
-    compensationPolicy
+    compensationPolicy,
+    fairTierPolicy: effectiveInputTierPolicy
   });
 
   const standardMonthlyHours = Number(evalRes.standardMonthlyHours || 0);
@@ -447,12 +468,33 @@ function previewDeficitAndFairnessFill({
       const sc = simGrid[st.staff_id][dStr];
       if (sc === 'D' || sc === 'N') {
         const cellObj = evalRes.cellMap?.[st.staff_id]?.[dStr];
-        if (cellObj?.is_overtime) continue; // OT ไม่นับกินโควตาปกติ
+        if (cellObj && !countsTowardDailyQuota(cellObj)) continue;
         if (st.staff_type === 'RN') simDayCounts[dStr][sc].rn++;
         else simDayCounts[dStr][sc].pn++;
       }
     }
   }
+
+  const rawModeUpper = String(targetMode || 'STANDARD_HOURS').trim().toUpperCase();
+  const resolvedTargetMode = rawModeUpper === 'FAIR_REQUEST_TIERS'
+    ? 'FAIR_REQUEST_TIERS'
+    : (rawModeUpper === 'QUOTA_SHIFTS' ? 'QUOTA_SHIFTS' : 'STANDARD_HOURS');
+  const stdHoursPerDay = Number(compensationPolicy?.std_hours_per_day ?? SYSTEM_DEFAULTS.STD_HOURS_PER_DAY) || SYSTEM_DEFAULTS.STD_HOURS_PER_DAY;
+  const allUnitSwapsForTier = typeof storage.getSwaps === 'function' ? storage.getSwaps(unit.unit_id) : [];
+
+  const tierAnalysis = analyzeStaffRequestsAndTierTargets({
+    staffList,
+    days,
+    unitRosterEntries,
+    allUnitSwaps: allUnitSwapsForTier,
+    shiftMap,
+    standardMonthlyHours,
+    stdHoursPerDay,
+    dailyQuotaByDate,
+    respectPendingRequests,
+    tierPolicy: effectiveInputTierPolicy,
+    autoFitWardQuota: Boolean(autoFitWardQuota)
+  });
 
   const staffStatMap = Array.isArray(evalRes.staffStats)
     ? Object.fromEntries(evalRes.staffStats.map(x => [x.staff_id, x]))
@@ -475,40 +517,68 @@ function previewDeficitAndFairnessFill({
       ? Number(quotaMap[st.staff_id])
       : (st.base_off_quota !== null && st.base_off_quota !== undefined ? Number(st.base_off_quota) : unitDefaultOffQuota);
     const quotaTargetHours = Math.max(0, days.length - personalOffQuota) * 12;
+    const tInfo = tierAnalysis.by_staff_id[st.staff_id] || null;
+    const beforeWorkShifts = beforeD + beforeN;
 
-    const targetHours = String(targetMode).toUpperCase() === 'QUOTA_SHIFTS'
-      ? quotaTargetHours
-      : standardMonthlyHours;
+    let targetHours = standardMonthlyHours;
+    if (resolvedTargetMode === 'QUOTA_SHIFTS') {
+      targetHours = quotaTargetHours;
+    } else if (resolvedTargetMode === 'FAIR_REQUEST_TIERS' && tInfo) {
+      targetHours = tInfo.target_hours;
+    }
 
     // ตรวจจับกรณีหัวหน้าหอผู้ป่วย/พยาบาลเวรเช้า 8 ชม. ล้วน (เช่น ขึ้นเวร ช >= 10 วัน และไม่มี D/N เลย) หรือถูกติ๊ก Day-Only
     const isExplicitDayOnly = effectiveDayOnlySet.has(st.staff_id);
     const isAutoAdminMorning = !isExplicitDayOnly && beforeD === 0 && beforeN === 0 && baseHours >= 80;
     const isDayOnly = isExplicitDayOnly || isAutoAdminMorning;
 
-    const rawShortfall = Math.max(0, Math.round((targetHours - effectiveBeforeHours) * 100) / 100);
-    // แบบที่ 2 (Exact Target = เกณฑ์ชั่วโมง/เดือน):
-    // เติมกะเต็ม 12 ชม. เท่าที่ไม่เกินเกณฑ์ (Math.floor) และหากมีเศษชั่วโมงเหลือ (เช่น 4 หรือ 8 ชม.) เติมกะเช้าสั้น Ad-Hoc ให้ลงตัวเป๊ะ = เกณฑ์ 100%
-    const fullShiftsNeeded = rawShortfall > 0 ? Math.floor(rawShortfall / 12) : 0;
-    const remainderHoursNeeded = rawShortfall > 0
-      ? Math.round((rawShortfall - (fullShiftsNeeded * 12)) * 100) / 100
-      : 0;
+    let fullShiftsNeeded = 0;
+    let remainderHoursNeeded = 0;
+    if (resolvedTargetMode === 'FAIR_REQUEST_TIERS' && tInfo) {
+      // โหมดเกลี่ยเวร & OT ตามขั้นบันไดการขอเวร: จัดเป็นกะเต็ม 12 ชม. ตามโควตาเวรของ Tier (หักลบเวรทำงานที่มีอยู่แล้ว)
+      const targetShiftCount = isAutoAdminMorning
+        ? Math.floor(effectiveBeforeHours / 12)
+        : tInfo.target_shifts;
+      fullShiftsNeeded = Math.max(0, targetShiftCount - beforeWorkShifts);
+      remainderHoursNeeded = 0;
+      targetHours = Math.max(effectiveBeforeHours, targetShiftCount * 12);
+    } else {
+      const rawShortfall = Math.max(0, Math.round((targetHours - effectiveBeforeHours) * 100) / 100);
+      // แบบ Exact Target = เกณฑ์ชั่วโมง/เดือน: เติมกะเต็ม 12 ชม. + กะเช้าสั้น Ad-Hoc ให้ลงตัวเป๊ะ = เกณฑ์ 100%
+      fullShiftsNeeded = rawShortfall > 0 ? Math.floor(rawShortfall / 12) : 0;
+      remainderHoursNeeded = rawShortfall > 0
+        ? Math.round((rawShortfall - (fullShiftsNeeded * 12)) * 100) / 100
+        : 0;
+    }
     const shiftsNeeded = fullShiftsNeeded + (remainderHoursNeeded > 0 ? 1 : 0);
-    const eligibleForFill = (!selectedSet || selectedSet.has(st.staff_id)) && rawShortfall > 0;
+    const eligibleForFill = (!selectedSet || selectedSet.has(st.staff_id)) && shiftsNeeded > 0;
+    const personalMinShifts = tInfo
+      ? tInfo.personal_min_shifts
+      : computeMinShiftsFromHours(standardMonthlyHours, tierAnalysis.policy.min_threshold_mode);
+    const personalMinHours = tInfo ? tInfo.personal_min_hours : standardMonthlyHours;
 
     staffStates[st.staff_id] = {
       staff: st,
       hist: histProfiles[st.staff_id],
+      tierInfo: tInfo,
       isDayOnly,
       isExplicitDayOnly,
       targetHours,
+      personalMinHours,
+      personalMinShifts,
+      targetShiftsCount: resolvedTargetMode === 'FAIR_REQUEST_TIERS' && tInfo
+        ? Math.max(beforeWorkShifts, tInfo.target_shifts)
+        : Math.ceil(targetHours / 12),
       beforeHours: effectiveBeforeHours,
       baseTableHours: baseHours,
       pendingHoursCounted: pendBooks.length * 12,
       beforeD,
       beforeN,
+      beforeWorkShifts,
       simHours: effectiveBeforeHours,
       simD: beforeD,
       simN: beforeN,
+      simWorkShifts: beforeWorkShifts,
       shiftsNeeded,
       fullShiftsNeeded,
       remainderHoursNeeded,
@@ -521,25 +591,47 @@ function previewDeficitAndFairnessFill({
     };
   }
 
-  // ==================== ROUND-ROBIN FAIRNESS & DEFICIT ALLOCATION ====================
-  // ระยะที่ 1: เกลี่ยกะเต็ม 12 ชม. ทีละ 1 กะให้คนที่ยังขาดชั่วโมงมากที่สุดก่อน (ห้ามเกินเกณฑ์ชั่วโมง/เดือน)
+  // ==================== ROUND-ROBIN FAIRNESS & 2-WAVE TIERED OT ALLOCATION ====================
+  // - โหมด FAIR_REQUEST_TIERS:
+  //     Wave 1: ประกันให้ทุกคนได้เวรครบเกณฑ์ขั้นต่ำสุทธิ (personalMinShifts หลังหักวันลา) ก่อน 100%
+  //     Wave 2: เกลี่ยโควตาเวรส่วนเกิน (In-Quota OT) ตามเพดาน Tier (ขอน้อยได้มาก / ขอมากได้น้อย) + สมดุล D:N ภายใต้กรอบวอร์ด
+  // - โหมดเดิม (STANDARD_HOURS / QUOTA_SHIFTS): เกลี่ยกะเต็ม 12 ชม. ทีละ 1 กะให้คนที่ยังขาดชั่วโมงมากที่สุดก่อน
   let safetyGuardLoops = 0;
   const maxTotalLoops = staffList.length * days.length + 20;
 
   while (safetyGuardLoops++ < maxTotalLoops) {
-    const activeCandidates = Object.values(staffStates)
-      .filter(stState => stState.remainingToFill > 0)
-      .sort((a, b) => {
-        // 1. คนที่ขาดชั่วโมงเยอะกว่าได้เลือกก่อน
+    const allWithRemaining = Object.values(staffStates).filter(stState => stState.remainingToFill > 0);
+    if (allWithRemaining.length === 0) break;
+
+    const minGuaranteePool = resolvedTargetMode === 'FAIR_REQUEST_TIERS'
+      ? allWithRemaining.filter(stState => stState.simWorkShifts < stState.personalMinShifts)
+      : [];
+    const inMinWave = minGuaranteePool.length > 0;
+    const wavePool = inMinWave ? minGuaranteePool : allWithRemaining;
+
+    const activeCandidates = wavePool.sort((a, b) => {
+      if (resolvedTargetMode === 'FAIR_REQUEST_TIERS') {
+        if (inMinWave) {
+          // Wave 1: คนที่ยังขาดจากเกณฑ์เวรขั้นต่ำสุทธิมากกว่า ได้รับการจัดสรรให้ครบขั้นต่ำก่อน
+          const minGapDiff = (b.personalMinShifts - b.simWorkShifts) - (a.personalMinShifts - a.simWorkShifts);
+          if (minGapDiff !== 0) return minGapDiff;
+        } else {
+          // Wave 2: คนที่อยู่ Tier ขอน้อย (ยังขาดเวรจากเพดาน Tier มากกว่า) ได้รับโควตา OT ก่อน
+          const remShiftDiff = b.remainingToFill - a.remainingToFill;
+          if (remShiftDiff !== 0) return remShiftDiff;
+          const tierIdxDiff = (a.tierInfo?.tier_index || 3) - (b.tierInfo?.tier_index || 3);
+          if (tierIdxDiff !== 0) return tierIdxDiff;
+        }
+      } else {
+        // โหมดเดิม: คนที่ขาดชั่วโมงเยอะกว่าได้เลือกก่อน
         const remDiff = (b.targetHours - b.simHours) - (a.targetHours - a.simHours);
         if (remDiff !== 0) return remDiff;
-        // 2. คนที่ความเหลื่อมล้ำ |D - N| สูงกว่า หรือมีแต้มชดเชยจากเดือนก่อนสูงกว่า ได้เลือกก่อน
-        const spreadDiff = Math.abs(b.simD - b.simN) - Math.abs(a.simD - a.simN);
-        if (spreadDiff !== 0) return spreadDiff;
-        return (b.hist?.night_comp_credit || 0) - (a.hist?.night_comp_credit || 0);
-      });
-
-    if (activeCandidates.length === 0) break;
+      }
+      // คนที่ความเหลื่อมล้ำ |D - N| สูงกว่า หรือมีแต้มชดเชยจากเดือนก่อนสูงกว่า ได้เลือกก่อนเพื่อดึงสมดุล D:N
+      const spreadDiff = Math.abs(b.simD - b.simN) - Math.abs(a.simD - a.simN);
+      if (spreadDiff !== 0) return spreadDiff;
+      return (b.hist?.night_comp_credit || 0) - (a.hist?.night_comp_credit || 0);
+    });
 
     let anyPlacedThisWave = false;
 
@@ -556,7 +648,7 @@ function previewDeficitAndFairnessFill({
       const currDiff = (stState.simD + upcomingShortD) - stState.simN;
       const currAbs = Math.abs(currDiff);
 
-      const evaluateOptions = (enforceStrictSpread) => {
+      const evaluateOptions = (enforceStrictSpread, allowExceedQuota = false) => {
         let best = null;
         for (const dStr of days) {
           if (lockedSet.has(dStr) || simGrid[sid][dStr]) continue;
@@ -584,7 +676,8 @@ function previewDeficitAndFairnessFill({
               shiftCode: sc,
               getSimShift,
               simDayCounts,
-              dailyQuotaByDate
+              dailyQuotaByDate,
+              allowExceedQuota
             });
             if (!safe.ok) continue;
 
@@ -620,8 +713,12 @@ function previewDeficitAndFairnessFill({
             if (curRole < minRole) {
               score += 68 + (minRole - curRole) * 6;
               reasons.push(`กะ ${sc} ยังขาดคน (${curRole}/${minRole})`);
-            } else {
+            } else if (!safe.exceedsWardQuota) {
               score += Math.max(0, (maxRole - curRole)) * 5;
+            } else {
+              // กรณีเปิด Surge OT เกินเพดานวอร์ด: กระจายลงวันที่คนเกินน้อยที่สุดก่อน
+              score -= (curRole - maxRole + 1) * 14;
+              reasons.push(`เสริม Surge OT เกินเพดาน (${curRole + 1}/${maxRole})`);
             }
 
             // 3) ทรงเวรมาตรฐาน & หลีกเลี่ยง N_D
@@ -649,6 +746,7 @@ function previewDeficitAndFairnessFill({
                 score,
                 nextD,
                 nextN,
+                exceedsWardQuota: Boolean(safe.exceedsWardQuota),
                 createsNxd: safe.createsNxd,
                 reason_th: reasons.slice(0, 2).join(' • ') || `กะ ${sc} ยังว่าง (${curRole}/${maxRole})`
               };
@@ -658,27 +756,42 @@ function previewDeficitAndFairnessFill({
         return best;
       };
 
-      // รอบแรกบังคับกรอบความเท่าเทียม ±maxDnSpread อย่างเคร่งครัด หากไม่มีช่องว่างเลยจึงผ่อนผันเพื่อให้ชั่วโมงครบ
-      let chosen = evaluateOptions(true);
+      // รอบแรกบังคับกรอบความเท่าเทียม ±maxDnSpread ในกรอบวอร์ดอย่างเคร่งครัด
+      let chosen = evaluateOptions(true, false);
       let usedRelaxedSpread = false;
       if (!chosen && !isDayOnly) {
-        chosen = evaluateOptions(false);
+        chosen = evaluateOptions(false, false);
         if (chosen) usedRelaxedSpread = true;
+      }
+      // หากเปิดสวิตช์ allow_ot_above_ward_cap (Surge OT) ในโหมด FAIR_REQUEST_TIERS และกรอบปกติเต็มแล้ว อนุญาตเติมเป็น Surge OT ได้
+      const canUseSurgeOt = resolvedTargetMode === 'FAIR_REQUEST_TIERS' && Boolean(tierAnalysis.policy.allow_ot_above_ward_cap);
+      if (!chosen && canUseSurgeOt) {
+        chosen = evaluateOptions(true, true);
+        if (!chosen && !isDayOnly) {
+          chosen = evaluateOptions(false, true);
+          if (chosen) usedRelaxedSpread = true;
+        }
       }
 
       if (chosen) {
         simGrid[sid][chosen.date] = chosen.shift_code;
-        if (staff.staff_type === 'RN') simDayCounts[chosen.date][chosen.shift_code].rn++;
-        else simDayCounts[chosen.date][chosen.shift_code].pn++;
+        if (!chosen.exceedsWardQuota) {
+          if (staff.staff_type === 'RN') simDayCounts[chosen.date][chosen.shift_code].rn++;
+          else simDayCounts[chosen.date][chosen.shift_code].pn++;
+        }
 
         stState.simD = chosen.nextD;
         stState.simN = chosen.nextN;
+        stState.simWorkShifts += 1;
         stState.simHours = Math.round((stState.simHours + 12) * 100) / 100;
         stState.remainingToFill = Math.max(0, stState.remainingToFill - 1);
         stState.addedShifts.push({
           work_date: chosen.date,
           shift_code: chosen.shift_code,
           hours: 12,
+          is_overtime: Boolean(chosen.exceedsWardQuota),
+          ot_in_quota: false,
+          exceeds_ward_quota: Boolean(chosen.exceedsWardQuota),
           is_partial_shift: false,
           is_adhoc: false,
           custom_start_time: '',
@@ -698,6 +811,27 @@ function previewDeficitAndFairnessFill({
     }
 
     if (!anyPlacedThisWave) break;
+  }
+
+  // มาร์กป้าย OT ในกรอบอัตรากำลังวอร์ด (is_overtime=true, ot_in_quota=true) อัตโนมัติสำหรับกะส่วนที่เกินเกณฑ์เวรขั้นต่ำสุทธิ
+  if (resolvedTargetMode === 'FAIR_REQUEST_TIERS' && tierAnalysis.policy.auto_mark_ot_above_min) {
+    for (const stState of Object.values(staffStates)) {
+      if (stState.addedShifts.length === 0) continue;
+      stState.addedShifts.sort((a, b) => a.work_date.localeCompare(b.work_date));
+      const regularNeededToReachMin = Math.max(0, stState.personalMinShifts - stState.beforeWorkShifts);
+      stState.addedShifts.forEach((sh, idx) => {
+        if (idx >= regularNeededToReachMin || sh.exceeds_ward_quota) {
+          sh.is_overtime = true;
+          sh.ot_in_quota = !sh.exceeds_ward_quota;
+          const tierTag = sh.exceeds_ward_quota
+            ? 'Surge OT นอกกรอบวอร์ด'
+            : (stState.tierInfo ? `OT ${stState.tierInfo.tier_label_th}` : 'OT ในกรอบวอร์ด');
+          if (!String(sh.reason_th || '').startsWith(tierTag)) {
+            sh.reason_th = `${tierTag} • ${sh.reason_th}`;
+          }
+        }
+      });
+    }
   }
 
   // ==================== PHASE 2: EXACT REMAINDER SHORT-SHIFT FILL (4 / 8 ชม.) ====================
@@ -810,6 +944,10 @@ function previewDeficitAndFairnessFill({
     const afterDiff = s.simD - s.simN;
     const beforeFair = classifyDnFairnessStatus(beforeDiff, idealSpread, clampedSpread, s.isDayOnly);
     const afterFair = classifyDnFairnessStatus(afterDiff, idealSpread, clampedSpread, s.isDayOnly);
+    const ti = s.tierInfo || null;
+    const proposedOtCount = addedSorted.filter(x => x.is_overtime).length;
+    const afterShiftsCount = s.simD + s.simN;
+    const afterTotalOtShifts = Math.max(0, afterShiftsCount - s.personalMinShifts);
 
     return {
       staff_id: st.staff_id,
@@ -819,7 +957,30 @@ function previewDeficitAndFairnessFill({
       clinical_ladder: st.clinical_ladder || '',
       is_day_only: s.isDayOnly,
       is_explicit_day_only: s.isExplicitDayOnly,
+      request_tier: ti ? {
+        tier_id: ti.tier_id,
+        tier_index: ti.tier_index,
+        tier_label_th: ti.tier_label_th,
+        request_count_total: ti.request_count_total,
+        request_count_d: ti.request_count_d,
+        request_count_n: ti.request_count_n,
+        request_count_off: ti.request_count_off,
+        leave_days: ti.leave_days,
+        leave_deduction_hours: ti.leave_deduction_hours,
+        personal_min_hours: ti.personal_min_hours,
+        personal_min_shifts: ti.personal_min_shifts,
+        tier_bonus_shifts: ti.tier_bonus_shifts,
+        target_shifts: ti.target_shifts,
+        expected_ot_shifts: ti.expected_ot_shifts
+      } : null,
+      personal_min_hours: s.personalMinHours,
+      personal_min_shifts: s.personalMinShifts,
+      target_shifts: s.targetShiftsCount,
       target_hours: s.targetHours,
+      before_shifts: s.beforeWorkShifts,
+      after_shifts: afterShiftsCount,
+      proposed_ot_shifts: proposedOtCount,
+      after_ot_shifts: afterTotalOtShifts,
       before_hours: s.beforeHours,
       base_table_hours: s.baseTableHours,
       pending_hours_counted: s.pendingHoursCounted,
@@ -858,7 +1019,9 @@ function previewDeficitAndFairnessFill({
   const totalProposedD = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.shift_code === 'D' && !x.is_partial_shift).length, 0);
   const totalProposedN = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.shift_code === 'N').length, 0);
   const totalProposedPartial = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.is_partial_shift).length, 0);
+  const totalProposedOt = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.is_overtime).length, 0);
   const fullyResolvedCount = deficitStaffList.filter(p => p.after_hours >= p.target_hours).length;
+  const minHoursMetCount = staffProposals.filter(p => p.after_hours >= p.personal_min_hours).length;
   const imbalancedAfterCount = staffProposals.filter(p => !p.is_day_only && Math.abs(p.after_dn_diff) > clampedSpread).length;
 
   return {
@@ -872,21 +1035,30 @@ function previewDeficitAndFairnessFill({
     standard_workdays: standardWorkdays,
     weekend_and_holiday_count: weekendAndHolidayCount,
     standard_monthly_hours: standardMonthlyHours,
-    std_hours_per_day: Number(compensationPolicy?.std_hours_per_day ?? SYSTEM_DEFAULTS.STD_HOURS_PER_DAY) || SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
+    std_hours_per_day: stdHoursPerDay,
     options: {
-      target_mode: String(targetMode).toUpperCase() === 'QUOTA_SHIFTS' ? 'QUOTA_SHIFTS' : 'STANDARD_HOURS',
-      exact_target_cap: true,
+      target_mode: resolvedTargetMode,
+      exact_target_cap: resolvedTargetMode !== 'FAIR_REQUEST_TIERS',
       max_dn_spread: clampedSpread,
       ideal_dn_spread: idealSpread,
       respect_pending_requests: Boolean(respectPendingRequests),
-      day_only_staff_ids: Array.from(effectiveDayOnlySet)
+      day_only_staff_ids: Array.from(effectiveDayOnlySet),
+      tier_policy: tierAnalysis.policy,
+      auto_fit_ward_quota: Boolean(autoFitWardQuota)
+    },
+    tier_overview: {
+      base_min_shifts: tierAnalysis.base_min_shifts,
+      tier_staff_counts: tierAnalysis.tier_staff_counts,
+      ward_capacity: tierAnalysis.ward_capacity
     },
     summary: {
       total_active_staff: staffList.length,
       deficit_staff_count: deficitStaffList.length,
       fully_resolved_staff_count: fullyResolvedCount,
+      min_hours_met_staff_count: minHoursMetCount,
       partially_resolved_staff_count: deficitStaffList.length - fullyResolvedCount,
       total_proposed_shifts: totalProposedShifts,
+      total_proposed_ot_shifts: totalProposedOt,
       total_proposed_hours: totalProposedHours,
       proposed_d_count: totalProposedD,
       proposed_n_count: totalProposedN,
@@ -973,13 +1145,17 @@ function applyDeficitAndFairnessFill({
       continue;
     }
 
+    const itemIsOt = Boolean(item?.is_overtime);
+    const itemOtInQuota = itemIsOt ? (item?.ot_in_quota !== undefined ? Boolean(item.ot_in_quota) : true) : false;
+
     const quotaCheck = checkShiftTotalQuotaRule({
       storage,
       unit,
       staff: st,
       workDate,
       targetShiftCode: shiftCode,
-      isOvertime: false
+      isOvertime: itemIsOt,
+      otInQuota: itemOtInQuota
     });
     if (!quotaCheck.valid) {
       skippedRuleConflictCount++;
@@ -1012,7 +1188,8 @@ function applyDeficitAndFairnessFill({
       shift_code: shiftCode,
       duty_role: defaultDutyRole,
       assigned_zone: assignedZone,
-      is_overtime: false,
+      is_overtime: itemIsOt,
+      ot_in_quota: itemOtInQuota,
       roster_status: 'DRAFT',
       note: `${AUTO_FILL_PREFIX} ${cleanReason}`,
       custom_start_time: hasCustomWindow ? rawCStart : '',
@@ -1026,6 +1203,8 @@ function applyDeficitAndFairnessFill({
       full_name: st.full_name,
       work_date: workDate,
       shift_code: shiftCode,
+      is_overtime: itemIsOt,
+      ot_in_quota: itemOtInQuota,
       is_adhoc: hasCustomWindow,
       custom_start_time: hasCustomWindow ? rawCStart : '',
       custom_end_time: hasCustomWindow ? rawCEnd : '',
@@ -1068,6 +1247,8 @@ module.exports = {
   AUTO_FILL_PREFIX,
   loadPersistedDayOnlyStaffSet,
   savePersistedDayOnlyStaffSet,
+  loadFairTierPolicy,
+  saveFairTierPolicy,
   classifyDnFairnessStatus,
   previewDeficitAndFairnessFill,
   applyDeficitAndFairnessFill,

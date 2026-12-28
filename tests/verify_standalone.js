@@ -39,8 +39,10 @@ function addMonths(monthStr, delta) {
 }
 
 async function runVerification() {
+  const onlyArg = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7).trim().toLowerCase();
   console.log('=========================================================================');
   console.log('🧪 [TEST] ทดสอบระบบจัดตารางเวรพยาบาล Standalone (RN/PN | D 07-19, N 19-07)');
+  if (onlyArg) console.log(`⚡ [FAST FILTER] โหมดตรวจสอบเฉพาะหมวด: --only=${onlyArg}`);
   console.log('=========================================================================');
 
   const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nurse-roster-test-'));
@@ -76,6 +78,17 @@ async function runVerification() {
     assert.strictEqual(boot.json.maxAllowedMonth, plus2M);
 
     const shiftD = boot.json.shifts.find(s => s.shift_code === 'D');
+    if (onlyArg === '24' || onlyArg === 'bundle') {
+      const mainHtmlFast = await (await fetch(`${baseUrl}/`)).text();
+      const jsUrlsFast = [...mainHtmlFast.matchAll(/<script[^>]+src="([^"]+)"/gi)].map(m => m[1]);
+      const cssUrlsFast = [...mainHtmlFast.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/gi)].map(m => m[1]);
+      for (const u of [...jsUrlsFast, ...cssUrlsFast]) {
+        const r = await fetch(`${baseUrl}${u}`);
+        assert.strictEqual(r.status, 200, `Asset โหลดไม่สำเร็จ (${r.status}): ${u}`);
+      }
+      console.log(`✅ [FAST BUNDLE GUARD] ตรวจสอบโหลด JS (${jsUrlsFast.length} ไฟล์) และ CSS (${cssUrlsFast.length} ไฟล์) ครบ 200 OK`);
+      return;
+    }
     const shiftN = boot.json.shifts.find(s => s.shift_code === 'N');
     assert.strictEqual(shiftD.start_time, '07:00');
     assert.strictEqual(shiftD.end_time, '19:00');
@@ -2356,12 +2369,45 @@ async function runVerification() {
       console.log('✅ 23. ระบบวางแผนอัตรากำลังพลเชิงยุทธศาสตร์ รพ.รัฐ (A: FTE & OT Break-Even + B: What-If 1–3 ปี + C: Executive DOCX) ผ่าน 100%');
     }
 
-    // 24. Feature-Presence Zero-Regression Guard — ยืนยันว่าฟีเจอร์หลักทุกเวอร์ชันยังคงอยู่ครบ 100% ห้ามหลุดหายระหว่างพัฒนา
+    // 24. Feature-Presence Zero-Regression Guard — ยืนยันว่าฟีเจอร์หลักทุกเวอร์ชันยังคงอยู่ครบ 100% ห้ามหลุดหายระหว่างพัฒนา (รองรับ Modular JS/CSS Bundles)
     {
       const mainHtml = await (await fetch(`${baseUrl}/`)).text();
-      const mainJs = await (await fetch(`${baseUrl}/js/app.js`)).text();
-      const mainCss = await (await fetch(`${baseUrl}/css/app.css`)).text();
       const wfJs = await (await fetch(`${baseUrl}/js/workforce-planner.js`)).text();
+
+      const webScriptUrls = [...mainHtml.matchAll(/<script[^>]+src="([^"]+)"/gi)].map(m => m[1]);
+      const webStyleUrls = [...mainHtml.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/gi)].map(m => m[1]);
+
+      for (const expectedAsset of [
+        '/js/roster-popovers.js',
+        '/js/swap-queue-ui.js',
+        '/js/units-shifts-master-ui.js',
+        '/js/staff-accounts-ui.js',
+        '/js/app.js',
+        '/css/app.css',
+        '/css/web-popovers.css',
+        '/css/web-analytics.css'
+      ]) {
+        assert.ok(
+          [...webScriptUrls, ...webStyleUrls].some(u => u.split('?')[0] === expectedAsset),
+          `[ZERO-REGRESSION GUARD] index.html ต้องโหลดโมดูล ${expectedAsset}`
+        );
+      }
+
+      const jsParts = [];
+      for (const scriptUrl of webScriptUrls) {
+        const res = await fetch(`${baseUrl}${scriptUrl}`);
+        assert.strictEqual(res.status, 200, `[ZERO-REGRESSION GUARD] โหลดสคริปต์ไม่สำเร็จ (${res.status}): ${scriptUrl}`);
+        jsParts.push(await res.text());
+      }
+      const webJsBundle = jsParts.join('\n');
+
+      const cssParts = [];
+      for (const styleUrl of webStyleUrls) {
+        const res = await fetch(`${baseUrl}${styleUrl}`);
+        assert.strictEqual(res.status, 200, `[ZERO-REGRESSION GUARD] โหลดไฟล์ CSS ไม่สำเร็จ (${res.status}): ${styleUrl}`);
+        cssParts.push(await res.text());
+      }
+      const webCssBundle = cssParts.join('\n');
 
       const requiredHtmlTokens = [
         // โหมดจำลองคำขอรออนุมัติ (Preview)
@@ -2413,7 +2459,15 @@ async function runVerification() {
         'id="tab-units-master"',
         'id="tab-holidays"',
         'id="modal-swap-reject"',
-        'id="swap-reject-note"'
+        'id="modal-swap-create"',
+        'id="btn-open-swap-create-modal"',
+        'id="swap-reject-note"',
+        'id="cell-hover-tooltip"',
+        'id="card-horizon-master-policy"',
+        'id="form-horizon-policy"',
+        'id="set-horizon-enabled"',
+        'id="set-open-day"',
+        'id="set-open-hour"'
       ];
       for (const tok of requiredHtmlTokens) {
         assert.ok(mainHtml.includes(tok), `[ZERO-REGRESSION GUARD] องค์ประกอบสำคัญใน index.html หายไป: ${tok}`);
@@ -2427,6 +2481,9 @@ async function runVerification() {
         'sim-hm-delta',
         'openCellContextMenu',
         'openSwapRejectModal',
+        'openSwapCreateModal',
+        'openAdminAccountsModal',
+        'loadHorizonPolicyCard',
         'data-ctx-action="TOGGLE_INCHARGE"',
         'data-ctx-action="TOGGLE_OT"',
         'data-ctx-action="CLEAR"',
@@ -2436,10 +2493,15 @@ async function runVerification() {
         'WorkforcePlannerModule',
         'AttendanceReconcileModule',
         'DashboardOverviewModule',
-        'DeficitAutoFillModule'
+        'DeficitAutoFillModule',
+        'RosterPopoversModule',
+        'SwapQueueUiModule',
+        'UnitsShiftsMasterUiModule',
+        'StaffAccountsUiModule',
+        'showCellHoverTooltip'
       ];
       for (const tok of requiredJsTokens) {
-        assert.ok(mainJs.includes(tok), `[ZERO-REGRESSION GUARD] ฟังก์ชัน/ตัวเชื่อมสำคัญใน app.js หายไป: ${tok}`);
+        assert.ok(webJsBundle.includes(tok), `[ZERO-REGRESSION GUARD] ฟังก์ชัน/ตัวเชื่อมสำคัญในชุดสคริปต์หน้าเว็บหายไป: ${tok}`);
       }
 
       const requiredCssTokens = [
@@ -2452,10 +2514,12 @@ async function runVerification() {
         '.swap-reply-note',
         '.wf-kpi-grid',
         '.att-policy-pill',
-        '.dash-mid-grid'
+        '.dash-mid-grid',
+        '.cell-hover-tooltip',
+        '.horizon-settings-card'
       ];
       for (const tok of requiredCssTokens) {
-        assert.ok(mainCss.includes(tok), `[ZERO-REGRESSION GUARD] สไตล์สำคัญใน app.css หายไป: ${tok}`);
+        assert.ok(webCssBundle.includes(tok), `[ZERO-REGRESSION GUARD] สไตล์สำคัญในชุด CSS หน้าเว็บหายไป: ${tok}`);
       }
 
       const dashJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'dashboard-overview.js'), 'utf8');
@@ -3085,17 +3149,28 @@ async function runVerification() {
       assert.strictEqual(pol.defaultMonthlyOffQuota, rosterPolicy.RULES.DEFAULT_MONTHLY_OFF_QUOTA);
       assert.deepStrictEqual(pol.defaultUnitQuotas, rosterPolicy.RULES.DEFAULT_UNIT_QUOTAS);
       assert.deepStrictEqual(pol.defaultCompensationPolicy, rosterPolicy.SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY);
+      assert.deepStrictEqual(pol.defaultFairTierPolicy, {
+        ...rosterPolicy.SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY,
+        tiers: rosterPolicy.SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
+      });
+      assert.deepStrictEqual(pol.settingKeys, rosterPolicy.SETTING_KEYS);
       assert.deepStrictEqual(pol.dutyRoleLabels, rosterPolicy.DUTY_ROLE_LABELS);
       assert.strictEqual(pol.fairness.idealMaxDnDiff, 3);
       assert.strictEqual(pol.fairness.hardMaxDnDiff, 4);
       assert.strictEqual(pol.systemNotes.autoFillPrefix, '[Auto-Fill]');
       assert.strictEqual(pol.systemNotes.autoApproveTag, '[Auto-Approve]');
+      assert.strictEqual(pol.systemNotes.publishAutoApproveNote, rosterPolicy.SYSTEM_NOTES.PUBLISH_AUTO_APPROVE_NOTE);
+      assert.strictEqual(pol.systemNotes.publishAutoRejectReason, rosterPolicy.SYSTEM_NOTES.PUBLISH_AUTO_REJECT_REASON);
       assert.ok(Array.isArray(pol.roleGroups.managerRoles) && pol.roleGroups.managerRoles.includes('HEAD_NURSE'));
 
       const bootCheck = await requestJson(baseUrl, '/api/bootstrap');
       assert.strictEqual(bootCheck.status, 200);
       assert.deepStrictEqual(bootCheck.json.policy.fairness, pol.fairness, '/api/bootstrap ต้องส่ง SSOT policy ตรงกับ /api/policy');
       assert.deepStrictEqual(bootCheck.json.policy.systemNotes, pol.systemNotes);
+
+      const nurseDirCheck = await requestJson(baseUrl, '/api/nurse/directory', { noAuth: true });
+      assert.strictEqual(nurseDirCheck.status, 200);
+      assert.deepStrictEqual(nurseDirCheck.json.policy.systemNotes, pol.systemNotes, '/api/nurse/directory ต้องส่ง SSOT policy');
 
       const adminDirCheck = await requestJson(baseUrl, '/api/admin/directory', { noAuth: true });
       assert.strictEqual(adminDirCheck.status, 200);
@@ -3160,6 +3235,20 @@ async function runVerification() {
             false,
             `[SSOT BACKEND DRIFT] พบการ Hardcode '[Auto-Approve]' ซ้ำนอก rosterPolicy.js ที่ไฟล์ ${rel}`
           );
+          for (const settingKeyLiteral of Object.values(rosterPolicy.SETTING_KEYS)) {
+            assert.strictEqual(
+              cleanCode.includes(`'${settingKeyLiteral}'`) || cleanCode.includes(`"${settingKeyLiteral}"`),
+              false,
+              `[SSOT BACKEND DRIFT] พบการ Hardcode คีย์ตั้งค่า '${settingKeyLiteral}' ซ้ำนอก rosterPolicy.js ที่ไฟล์ ${rel}`
+            );
+          }
+          for (const ssotFn of ['countsTowardDailyQuota', 'computeMinShiftsFromHours', 'computePersonalMinimumMetrics']) {
+            assert.strictEqual(
+              new RegExp(`function\\s+${ssotFn}\\s*\\(`).test(cleanCode),
+              false,
+              `[SSOT BACKEND DRIFT] พบการนิยาม function ${ssotFn} ซ้ำนอก rosterPolicy.js ที่ไฟล์ ${rel}`
+            );
+          }
         }
         if (rel !== 'src/services/rosterValidator.js') {
           assert.strictEqual(
@@ -3190,8 +3279,18 @@ async function runVerification() {
         { token: 'function fmtInt(', desc: 'Duplicate fmtInt helper' },
         { token: 'function fmtSigned(', desc: 'Duplicate fmtSigned helper' },
         { token: 'const THAI_MONTHS = [', desc: 'Duplicate THAI_MONTHS array' },
-        { token: 'const NP_THAI_MONTHS = [', desc: 'Duplicate NP_THAI_MONTHS array' }
+        { token: 'const NP_THAI_MONTHS = [', desc: 'Duplicate NP_THAI_MONTHS array' },
+        { token: 'function resolveStaffMinHours(', desc: 'Duplicate resolveStaffMinHours helper' },
+        { token: 'function getDefaultFairTierPolicy(', desc: 'Duplicate getDefaultFairTierPolicy helper' }
       ];
+
+      const uiUtilsSrc = stripComments(fs.readFileSync(path.join(publicJsDir, 'ui-utils.js'), 'utf8'));
+      assert.ok(
+        uiUtilsSrc.includes('DEFAULT_FAIR_TIER_POLICY') &&
+        uiUtilsSrc.includes('function resolveStaffMinHours(') &&
+        uiUtilsSrc.includes("ot_calc_mode: 'SHIFT_FLAG'"),
+        'ui-utils.js ต้องเป็น SSOT ฝั่ง Frontend สำหรับ DEFAULT_FAIR_TIER_POLICY, ot_calc_mode และ resolveStaffMinHours'
+      );
 
       for (const f of frontendFiles) {
         if (f === 'ui-utils.js') continue;
@@ -3216,8 +3315,1067 @@ async function runVerification() {
       console.log('✅ 29. มาตรฐาน Single Source of Truth (SSOT Policy Sync, Live Settings Propagation & Static Zero-Drift Guard ทั้ง Backend/Frontend) ผ่าน 100%');
     }
 
+    // 30. ระบบประกาศตารางเวรพร้อมอนุมัติคำขอค้างอัตโนมัติอย่างปลอดภัย (Smart Publish + Safe Pending Auto-Approval & Collision Guard)
+    {
+      const firstUnit = (await requestJson(baseUrl, '/api/units')).json.data[0];
+      const pubMonthA = '2027-02';
+      const pubMonthB = '2027-01';
+
+      // เตรียมข้อมูลเดือนทดสอบ 2027-01 และ 2027-02 (clean)
+      await requestJson(baseUrl, '/api/roster/clear', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: pubMonthB, confirm_password: '1234' })
+      });
+      await requestJson(baseUrl, '/api/roster/clear', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: pubMonthA, confirm_password: '1234' })
+      });
+      // ปิด Auto-Approve ระหว่างยื่นคำขอเพื่อให้คำขอค้างเป็น PENDING ทั้งหมด
+      await requestJson(baseUrl, '/api/settings/auto-approve', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { enabled: false } })
+      });
+
+      const allUnitStaff = (await requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${pubMonthA}`)).json.staff;
+      const pubRn1 = allUnitStaff.find(s => s.staff_type === 'RN');
+      const pubRn2 = allUnitStaff.filter(s => s.staff_type === 'RN')[1];
+      const pubRn3 = allUnitStaff.filter(s => s.staff_type === 'RN')[2];
+
+      // วางเวรล่วงหน้า:
+      // 1) pubRn1 วันที่ 2027-02-02 เป็น D + IN_CHARGE (ตรงกับคำขอที่กำลังจะยื่น -> ต้องไม่ทับ IN_CHARGE)
+      await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          staff_id: pubRn1.staff_id,
+          work_date: '2027-02-02',
+          shift_code: 'D',
+          duty_role: 'IN_CHARGE'
+        })
+      });
+      // 2) pubRn2 วันที่ 2027-02-03 เป็น D (แต่ pubRn2 จะขอ OFF -> ต้องไม่เขียนทับ!)
+      await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          staff_id: pubRn2.staff_id,
+          work_date: '2027-02-03',
+          shift_code: 'D'
+        })
+      });
+      // 3) pubRn3 วันที่ 2027-02-05 เป็น N (แต่ pubRn3 จะขอ D วันที่ 06 -> จะเกิด ND ต้องโดน Safety Block)
+      await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          staff_id: pubRn3.staff_id,
+          work_date: '2027-02-05',
+          shift_code: 'N'
+        })
+      });
+
+      // ยื่นคำขอ:
+      // A) pubRn1 จอง D 2027-02-04 (ช่องว่าง ปลอดภัย)
+      const reqSafeNew = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: pubRn1.staff_id,
+          requester_date: '2027-02-04',
+          requester_shift_code: 'D',
+          reason: 'จองเวร D ช่องว่าง'
+        })
+      });
+      assert.strictEqual(reqSafeNew.status, 200);
+      assert.strictEqual(reqSafeNew.json.data.status, 'PENDING');
+
+      // B) pubRn1 จอง D 2027-02-02 (ตรงกับช่อง D IN_CHARGE ที่จัดไว้แล้ว -> ต้องอนุมัติคำขอโดยคง IN_CHARGE ไว้)
+      const reqMatched = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: pubRn1.staff_id,
+          requester_date: '2027-02-02',
+          requester_shift_code: 'D',
+          reason: 'จอง D ตรงกับที่หัวหน้าจัด'
+        })
+      });
+      assert.strictEqual(reqMatched.status, 200);
+
+      // C) pubRn2 ขอ OFF 2027-02-03 (ชนกับ D ที่หัวหน้าจัดไว้ -> EXISTING_CELL_CONFLICT)
+      const reqConflict = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'PRE_OFF_REQUEST',
+          requester_staff_id: pubRn2.staff_id,
+          requester_date: '2027-02-03',
+          requester_end_date: '2027-02-03',
+          requester_shift_code: 'OFF',
+          reason: 'ขอหยุดทับช่อง D ที่จัดไว้'
+        })
+      });
+      assert.strictEqual(reqConflict.status, 200);
+
+      // D) สร้างคำขอที่ติดเงื่อนไข ND ใน DB เพื่อตรวจ Safety Rule Block ตอน Preview (ผ่าน storage.createSwapRequest โดยตรง)
+      const reqNdBlocked = storage.createSwapRequest({
+        unit_id: firstUnit.unit_id,
+        request_type: 'SHIFT_BOOKING',
+        requester_staff_id: pubRn3.staff_id,
+        requester_date: '2027-02-06',
+        requester_end_date: '2027-02-06',
+        requester_shift_code: 'D',
+        reason: 'จอง D หลังเวร N (ND)'
+      });
+
+      // E) คำขอแลกเวร SWAP (แยกให้หัวหน้าพิจารณาเองเสมอ)
+      const putSwap1 = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: pubRn1.staff_id, work_date: '2027-02-10', shift_code: 'D' })
+      });
+      assert.strictEqual(putSwap1.status, 200, putSwap1.json?.message || 'putSwap1 failed');
+      const putSwap2 = await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: pubRn2.staff_id, work_date: '2027-02-10', shift_code: 'N' })
+      });
+      assert.strictEqual(putSwap2.status, 200, putSwap2.json?.message || 'putSwap2 failed');
+      const reqSwap = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SWAP',
+          requester_staff_id: pubRn1.staff_id,
+          target_staff_id: pubRn2.staff_id,
+          requester_date: '2027-02-10',
+          target_date: '2027-02-10',
+          reason: 'ขอแลกเวรวันที่ 10'
+        })
+      });
+      assert.strictEqual(reqSwap.status, 200, reqSwap.json?.message || 'reqSwap failed');
+
+      // 30A. Dry-Run Preview — ต้องคัดแยกครบทุกกลุ่มและห้ามแก้ไข DB
+      const previewRes = await requestJson(baseUrl, '/api/roster/publish/preview', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: pubMonthA })
+      });
+      assert.strictEqual(previewRes.status, 200);
+      assert.strictEqual(previewRes.json.eligibleCount, 2, 'ต้องมีคำขอปลอดภัยพร้อมอนุมัติ 2 รายการ');
+      assert.strictEqual(previewRes.json.blockedCount, 3, 'ต้องมีคำขอที่แยกออก 3 รายการ (CONFLICT, ND, SWAP)');
+      const blockedById = Object.fromEntries(previewRes.json.blockedItems.map(i => [i.swap_id, i]));
+      assert.strictEqual(blockedById[reqConflict.json.data.swap_id].reason_code, 'EXISTING_CELL_CONFLICT');
+      assert.strictEqual(blockedById[reqNdBlocked.swap_id].reason_code, 'N_TO_D_24H_CLASH');
+      assert.strictEqual(blockedById[reqSwap.json.data.swap_id].reason_code, 'SWAP_REQUIRES_MANUAL_REVIEW');
+
+      // ตรวจว่า Dry-Run ไม่ได้แก้ DB
+      const checkRosterBeforePub = await requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${pubMonthA}`);
+      assert.strictEqual(checkRosterBeforePub.json.evaluation.cellMap[pubRn1.staff_id]['2027-02-04'], undefined, 'Dry-Run Preview ห้ามเขียนข้อมูลลง DB');
+
+      // 30B. Backward Compatibility — เรียก /api/roster/publish แบบเดิม (ไม่มี autoApprovePending) ต้องไม่ยุ่งกับ PENDING
+      const legacyPubRes = await requestJson(baseUrl, '/api/roster/publish', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: pubMonthA, forcePublish: true })
+      });
+      assert.strictEqual(legacyPubRes.status, 200, JSON.stringify(legacyPubRes.json?.violations || legacyPubRes.json));
+      assert.strictEqual(legacyPubRes.json.publishSyncSummary, null);
+      assert.strictEqual(storage.getSwapById(reqSafeNew.json.data.swap_id).status, 'PENDING', 'การ Publish แบบเดิมต้องไม่เปลี่ยนสถานะคำขอค้าง');
+
+      // 30C. Smart Publish + Auto-Approve + KEEP_PENDING — อนุมัติคำขอปลอดภัย, ไม่ทับช่องเดิม, รักษา IN_CHARGE
+      const smartPubKeepRes = await requestJson(baseUrl, '/api/roster/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: pubMonthA,
+          autoApprovePending: true,
+          unapprovedAction: 'KEEP_PENDING',
+          forcePublish: true
+        })
+      });
+      assert.strictEqual(smartPubKeepRes.status, 200);
+      assert.strictEqual(smartPubKeepRes.json.publishSyncSummary.approvedCount, 2);
+      assert.strictEqual(smartPubKeepRes.json.publishSyncSummary.rejectedCount, 0);
+      assert.strictEqual(storage.getSwapById(reqSafeNew.json.data.swap_id).status, 'APPROVED');
+      assert.strictEqual(storage.getSwapById(reqMatched.json.data.swap_id).status, 'APPROVED');
+      assert.strictEqual(storage.getSwapById(reqConflict.json.data.swap_id).status, 'PENDING');
+      assert.strictEqual(storage.getSwapById(reqSwap.json.data.swap_id).status, 'PENDING');
+
+      const cellMapAfterKeep = smartPubKeepRes.json.evaluation.cellMap;
+      assert.strictEqual(cellMapAfterKeep[pubRn1.staff_id]['2027-02-04']?.shift_code, 'D', 'คำขอปลอดภัยต้องถูกลงตารางและ Publish');
+      assert.strictEqual(cellMapAfterKeep[pubRn1.staff_id]['2027-02-04']?.roster_status, 'PUBLISHED');
+      assert.strictEqual(cellMapAfterKeep[pubRn1.staff_id]['2027-02-02']?.duty_role, 'IN_CHARGE', 'ต้องรักษา IN_CHARGE เดิมไว้เมื่อคำขอตรงกะ');
+      assert.strictEqual(cellMapAfterKeep[pubRn2.staff_id]['2027-02-03']?.shift_code, 'D', 'ห้ามเขียนทับช่อง D ที่หัวหน้าจัดไว้ด้วยคำขอ OFF');
+
+      // 30D. Smart Publish + REJECT_WITH_REASON (และทดสอบ Atomic Safety Gate 30E บนเดือน 2027-01)
+      await requestJson(baseUrl, '/api/roster/clear', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: pubMonthB, confirm_password: '1234' })
+      });
+      // สร้าง Critical ND บน pubRn1 ใน 2027-01-01/02
+      storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: pubRn1.staff_id, work_date: '2027-01-01', shift_code: 'N' });
+      storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: pubRn1.staff_id, work_date: '2027-01-02', shift_code: 'D' });
+      // สร้างคำขอปลอดภัย 1 รายการ + คำขอขัดตาราง 1 รายการ + SWAP 1 รายการ
+      const reqB_safe = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: pubRn2.staff_id,
+          requester_date: '2027-01-10',
+          requester_shift_code: 'D',
+          reason: 'จองเวร D ปลอดภัย'
+        })
+      });
+      await requestJson(baseUrl, '/api/roster/cell', {
+        method: 'POST',
+        body: JSON.stringify({ unit_id: firstUnit.unit_id, staff_id: pubRn3.staff_id, work_date: '2027-01-11', shift_code: 'N' })
+      });
+      const reqB_conflict = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'PRE_OFF_REQUEST',
+          requester_staff_id: pubRn3.staff_id,
+          requester_date: '2027-01-11',
+          requester_end_date: '2027-01-11',
+          requester_shift_code: 'OFF',
+          reason: 'ขอหยุดชน N'
+        })
+      });
+
+      // 30E. Atomic Critical Safety Gate — เมื่อตารางมีจุดวิกฤต ห้ามอนุมัติคำขอใดๆ ไปก่อน
+      const blockedPubRes = await requestJson(baseUrl, '/api/roster/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: pubMonthB,
+          autoApprovePending: true,
+          unapprovedAction: 'REJECT_WITH_REASON'
+        })
+      });
+      assert.strictEqual(blockedPubRes.status, 409);
+      assert.strictEqual(blockedPubRes.json.code, 'ROSTER_HAS_CRITICAL_ISSUES');
+      assert.strictEqual(storage.getSwapById(reqB_safe.json.data.swap_id).status, 'PENDING', 'เมื่อติด Critical Safety Gate ต้องไม่มีคำขอถูกอนุมัติไปก่อน (Zero Partial Mutation)');
+
+      // แก้ไขจุดวิกฤต ND แล้ว Publish พร้อม REJECT_WITH_REASON
+      storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: pubRn1.staff_id, work_date: '2027-01-02', shift_code: 'OFF' });
+      const smartPubRejectRes = await requestJson(baseUrl, '/api/roster/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: pubMonthB,
+          autoApprovePending: true,
+          unapprovedAction: 'REJECT_WITH_REASON',
+          rejectReason: 'ประกาศตารางเวรประจำเดือนแล้ว (ทดสอบปฏิเสธอัตโนมัติ)',
+          forcePublish: true
+        })
+      });
+      assert.strictEqual(smartPubRejectRes.status, 200);
+      assert.strictEqual(smartPubRejectRes.json.publishSyncSummary.approvedCount, 1);
+      assert.strictEqual(smartPubRejectRes.json.publishSyncSummary.rejectedCount, 1);
+      assert.strictEqual(storage.getSwapById(reqB_safe.json.data.swap_id).status, 'APPROVED');
+      const rejRow = storage.getSwapById(reqB_conflict.json.data.swap_id);
+      assert.strictEqual(rejRow.status, 'REJECTED');
+      assert.strictEqual(rejRow.review_note, 'ประกาศตารางเวรประจำเดือนแล้ว (ทดสอบปฏิเสธอัตโนมัติ)');
+
+      // 30F. ป้องกันพยาบาลยื่นคำขอย้อนหลัง (PAST_DATE_FORBIDDEN) จากพอร์ทัล /nurse
+      const pastReqRes = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: firstUnit.unit_id,
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: pubRn1.staff_id,
+          requester_date: '2026-12-01',
+          requester_shift_code: 'D',
+          reason: 'ทดสอบจองย้อนหลัง',
+          source: 'NURSE_PORTAL'
+        })
+      });
+      assert.strictEqual(pastReqRes.status, 400);
+      assert.strictEqual(pastReqRes.json.code, 'PAST_DATE_FORBIDDEN', 'ต้องบล็อกพยาบาลยื่นคำขอย้อนหลัง');
+
+      console.log('✅ 30. ระบบประกาศตารางเวรพร้อมอนุมัติคำขอค้างอัตโนมัติอย่างปลอดภัย (Dry-Run Preview, Collision Protection, Preserve IN_CHARGE, Reject With Reason, Atomic Safety Gate) ผ่าน 100%');
+    }
+
+    // 31. ระบบเกลี่ยเวร & OT ยุติธรรมตามขั้นบันไดการขอเวร (Fair-Request Tiers: ขอน้อยได้มาก/ขอมากได้น้อย + หักวันลา 8 ชม./วัน + In-Quota OT ไม่ล้นกรอบวอร์ด + โหมดคิดเงิน OT รายกะ vs ชม.สุทธิ + สมดุล D:N)
+    {
+      // 31A. ตรวจค่าเริ่มต้นและการบันทึกนโยบายขั้นบันไดคำขอ (GET/PUT /api/roster/deficit-fill/tier-policy)
+      const tpGet0 = await requestJson(baseUrl, '/api/roster/deficit-fill/tier-policy');
+      assert.strictEqual(tpGet0.status, 200);
+      assert.strictEqual(tpGet0.json.policy.tiers.length, 3);
+      assert.strictEqual(tpGet0.json.policy.tiers[0].min_req, 0);
+      assert.strictEqual(tpGet0.json.policy.tiers[0].max_req, 5);
+      assert.strictEqual(tpGet0.json.policy.tiers[0].target_shifts, 18);
+      assert.strictEqual(tpGet0.json.policy.tiers[1].target_shifts, 16);
+      assert.strictEqual(tpGet0.json.policy.tiers[2].target_shifts, 14);
+
+      const tpSave = await requestJson(baseUrl, '/api/roster/deficit-fill/tier-policy', {
+        method: 'PUT',
+        body: JSON.stringify({
+          policy: {
+            tiers: [
+              { tier_id: 'TIER_1', min_req: 0, max_req: 5, target_shifts: 18 },
+              { tier_id: 'TIER_2', min_req: 6, max_req: 10, target_shifts: 16 },
+              { tier_id: 'TIER_3', min_req: 11, max_req: 99, target_shifts: 14 }
+            ],
+            deduct_leave_from_min_hours: true,
+            auto_mark_ot_above_min: true
+          }
+        })
+      });
+      assert.strictEqual(tpSave.status, 200);
+      assert.strictEqual(tpSave.json.policy.tiers[0].target_shifts, 18);
+
+      // 31B. เตรียมข้อมูลทดสอบเดือน 2026-07 สำหรับพยาบาล 4 กลุ่มพฤติกรรมการขอเวรและวันลา
+      const tierMonth = '2026-07';
+      const firstUnit = (await requestJson(baseUrl, '/api/units')).json.data[0];
+      const activeRns = (await requestJson(baseUrl, `/api/staff?unitId=${encodeURIComponent(firstUnit.unit_id)}`))
+        .json.data.filter(s => s.status === 'ACTIVE' && s.staff_type === 'RN');
+      assert.ok(activeRns.length >= 4, 'ต้องมี RN อย่างน้อย 4 คนสำหรับทดสอบขั้นบันไดคำขอ');
+
+      const [tRnLeave, tRnMid, tRnHigh, tRnZero] = activeRns;
+      storage.clearUnitMonthRoster(firstUnit.unit_id, tierMonth);
+
+      // 1) tRnLeave: ขอ D 2 วัน + ลาพักร้อน V 3 วัน -> ต้องนับคำขอเฉพาะ D = 2 วัน (อยู่ Tier 1: 0-5 วัน) และหักเกณฑ์ขั้นต่ำลง 3×8 = 24 ชม. (2 เวร)
+      for (const d of ['2026-07-01', '2026-07-02']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnLeave.staff_id, work_date: d, shift_code: 'D', roster_status: 'SWAPPED' });
+      }
+      for (const d of ['2026-07-15', '2026-07-16', '2026-07-17']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnLeave.staff_id, work_date: d, shift_code: 'V', roster_status: 'DRAFT' });
+      }
+
+      // 2) tRnMid: ขอ D ล้วน 5 วัน + ขอ OFF 2 วัน = รวมขอ 7 วัน (อยู่ Tier 2: 6-10 วัน -> เป้า 16 เวร และต้องถูกเติมเวร N เพื่อดึงสมดุล D:N)
+      for (const d of ['2026-07-01', '2026-07-02', '2026-07-06', '2026-07-07', '2026-07-11']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnMid.staff_id, work_date: d, shift_code: 'D', roster_status: 'SWAPPED' });
+      }
+      for (const d of ['2026-07-04', '2026-07-05']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnMid.staff_id, work_date: d, shift_code: 'OFF', roster_status: 'SWAPPED' });
+      }
+
+      // 3) tRnHigh: ขอ D 4 วัน + N 3 วัน + OFF 5 วัน = รวมขอ 12 วัน (อยู่ Tier 3: 11+ วัน -> เป้า 14 เวร)
+      for (const d of ['2026-07-01', '2026-07-02', '2026-07-10', '2026-07-11']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnHigh.staff_id, work_date: d, shift_code: 'D', roster_status: 'SWAPPED' });
+      }
+      for (const d of ['2026-07-18', '2026-07-19', '2026-07-25']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnHigh.staff_id, work_date: d, shift_code: 'N', roster_status: 'SWAPPED' });
+      }
+      for (const d of ['2026-07-03', '2026-07-04', '2026-07-13', '2026-07-14', '2026-07-21']) {
+        storage.upsertRosterCell({ unit_id: firstUnit.unit_id, staff_id: tRnHigh.staff_id, work_date: d, shift_code: 'OFF', roster_status: 'SWAPPED' });
+      }
+
+      // 4) tRnZero: ไม่ขอเวรเลย 0 วัน และไม่ลา -> ยุบรวมใน Tier 1 (0-5 วัน -> เป้า 18 เวร)
+
+      // 31C. เรียก Preview โหมด FAIR_REQUEST_TIERS
+      const tierPrevRes = await requestJson(baseUrl, '/api/roster/deficit-fill/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: tierMonth,
+          targetMode: 'FAIR_REQUEST_TIERS',
+          maxDnSpread: 4,
+          respectPendingRequests: false,
+          dayOnlyStaffIds: [],
+          persistDayOnly: true,
+          selectedStaffIds: [tRnLeave.staff_id, tRnMid.staff_id, tRnHigh.staff_id, tRnZero.staff_id]
+        })
+      });
+      assert.strictEqual(tierPrevRes.status, 200);
+      const tpv = tierPrevRes.json.preview;
+      assert.strictEqual(tpv.options.target_mode, 'FAIR_REQUEST_TIERS');
+
+      const pLeave = tpv.all_staff.find(x => x.staff_id === tRnLeave.staff_id);
+      const pMid = tpv.all_staff.find(x => x.staff_id === tRnMid.staff_id);
+      const pHigh = tpv.all_staff.find(x => x.staff_id === tRnHigh.staff_id);
+      const pZero = tpv.all_staff.find(x => x.staff_id === tRnZero.staff_id);
+
+      // ตรวจการนับคำขอและการหักวันลาตามสิทธิ์
+      assert.strictEqual(pLeave.request_tier.request_count_total, 2, 'วันลา V 3 วันต้องไม่ถูกนับเป็นโควตาวันที่ขอ (นับเฉพาะ D 2 วัน)');
+      assert.strictEqual(pLeave.request_tier.tier_index, 1, 'ขอ 2 วันต้องอยู่ใน Tier 1 (0-5 วัน)');
+      assert.strictEqual(pLeave.request_tier.leave_days, 3, 'ต้องตรวจจับวันลาตามสิทธิ์ 3 วัน');
+      assert.strictEqual(pLeave.request_tier.leave_deduction_hours, 3 * tpv.std_hours_per_day, 'ต้องหักชั่วโมงขั้นต่ำลงวันละ 8 ชม. รวม 24 ชม.');
+      assert.strictEqual(pLeave.personal_min_hours, tpv.standard_monthly_hours - (3 * tpv.std_hours_per_day));
+
+      assert.strictEqual(pZero.request_tier.request_count_total, 0);
+      assert.strictEqual(pZero.request_tier.tier_index, 1, 'ผู้ไม่ขอเวรเลย (0 วัน) ต้องยุบรวมใน Tier 1');
+      assert.strictEqual(pZero.target_shifts, 18);
+
+      assert.strictEqual(pMid.request_tier.request_count_total, 7);
+      assert.strictEqual(pMid.request_tier.tier_index, 2);
+      assert.strictEqual(pMid.target_shifts, 16);
+
+      assert.strictEqual(pHigh.request_tier.request_count_total, 12);
+      assert.strictEqual(pHigh.request_tier.tier_index, 3);
+      assert.strictEqual(pHigh.target_shifts, 14);
+
+      // ตรวจกติกาความยุติธรรม: คนขอน้อยได้เวรรวมและ OT มากกว่าคนขอมาก + D:N สมดุล
+      assert.ok(pZero.after_shifts > pMid.after_shifts && pMid.after_shifts > pHigh.after_shifts,
+        `คนขอน้อยต้องได้เวรรวมมากกว่าคนขอมาก (ได้ T1=${pZero.after_shifts}, T2=${pMid.after_shifts}, T3=${pHigh.after_shifts})`);
+      assert.ok(pZero.proposed_ot_shifts > pHigh.proposed_ot_shifts, 'คนขอน้อยต้องได้โควตาเวร OT มากกว่าคนขอมาก');
+      assert.strictEqual(pHigh.after_shifts, 14, 'กลุ่มขอมาก (12 วัน) ต้องจบที่ 14 เวรตามเพดาน Tier 3');
+      assert.strictEqual(pLeave.after_shifts, pLeave.personal_min_shifts + pLeave.request_tier.tier_bonus_shifts,
+        'คนมีวันลาต้องได้เวร = ขั้นต่ำสุทธิหลังหักวันลา + โบนัส Tier');
+      assert.ok(Math.abs(pMid.after_dn_diff) <= 4, `pMid ที่ขอ D ล้วน 5 วันต้องถูกเติม N ดึงเข้าสมดุล ±4 (ได้ ${pMid.after_d}:${pMid.after_n})`);
+      assert.ok(Math.abs(pZero.after_dn_diff) <= 4 && Math.abs(pHigh.after_dn_diff) <= 4, 'ทุกคนต้องมีสมดุล D:N อยู่ในกรอบ ±4');
+
+      // 31D. ทดสอบ Apply ลงตารางและตรวจว่า In-Quota OT ไม่ทำให้จัดคนล้นกรอบวอร์ด + คำนวณค่าตอบแทน OT ได้ทั้ง 2 โหมด
+      const tierPlacements = [pLeave, pMid, pHigh, pZero].flatMap(p =>
+        p.proposed_shifts.map(sh => ({ staff_id: p.staff_id, ...sh }))
+      );
+      const tierApplyRes = await requestJson(baseUrl, '/api/roster/deficit-fill/apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: tierMonth,
+          allowForce: true,
+          placements: tierPlacements
+        })
+      });
+      assert.strictEqual(tierApplyRes.status, 200);
+      assert.strictEqual(tierApplyRes.json.result.appliedCount, tierPlacements.length);
+
+      // ยืนยันว่าไม่มีวันใดที่จัดเวร RN เกินกรอบอัตรากำลัง Max ของวอร์ด และช่อง OT ถูกบันทึกเป็น ot_in_quota = true
+      const exceedViolations = tierApplyRes.json.evaluation.violations.filter(v => v.code === 'MAX_RN_EXCEEDED');
+      assert.strictEqual(exceedViolations.length, 0, 'เวร OT จากระบบ Tier ต้องจัดอยู่ในกรอบอัตรากำลังรายวันของวอร์ด 100% ห้ามล้นเพดาน');
+
+      const zeroStat = tierApplyRes.json.evaluation.staffStats.find(s => s.staff_id === tRnZero.staff_id);
+      const highStat = tierApplyRes.json.evaluation.staffStats.find(s => s.staff_id === tRnHigh.staff_id);
+      const leaveStat = tierApplyRes.json.evaluation.staffStats.find(s => s.staff_id === tRnLeave.staff_id);
+      assert.ok(zeroStat.count_in_quota_ot > highStat.count_in_quota_ot && highStat.count_in_quota_ot >= 1,
+        'ต้องบันทึก count_in_quota_ot ถูกต้องตามขั้นบันได');
+      assert.ok(zeroStat.ot_allowance > highStat.ot_allowance, 'ค่าตอบแทน OT ของกลุ่มขอน้อยต้องสูงกว่ากลุ่มขอมาก');
+      assert.strictEqual(leaveStat.leave_deduction_hours, 24);
+
+      // 31E. ตรวจ Cross-Endpoint SSOT Consistency ของ personal_min_hours ข้ามทุกหน้าจอ (Roster, Nurse Portal, Payroll, Tier Policy Toggle)
+      const [ssotRosterRes, ssotMeRes, ssotPayrollRes] = await Promise.all([
+        requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${tierMonth}`),
+        requestJson(baseUrl, `/api/nurse/me-roster?staffId=${encodeURIComponent(tRnLeave.staff_id)}&month=${tierMonth}`),
+        requestJson(baseUrl, `/api/reports/payroll?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${tierMonth}`)
+      ]);
+      const rLeaveStat = ssotRosterRes.json.evaluation.staffStats.find(s => s.staff_id === tRnLeave.staff_id);
+      const pLeaveStat = ssotPayrollRes.json.staffStats.find(s => s.staff_id === tRnLeave.staff_id);
+      assert.strictEqual(rLeaveStat.personal_min_hours, pLeave.personal_min_hours, '/api/roster ต้องคำนวณ personal_min_hours ตรงกับ Tier Preview');
+      assert.strictEqual(ssotMeRes.json.myStats.personal_min_hours, pLeave.personal_min_hours, '/api/nurse/me-roster ต้องส่ง personal_min_hours ตรงกับ SSOT');
+      assert.strictEqual(pLeaveStat.personal_min_hours, pLeave.personal_min_hours, '/api/reports/payroll ต้องคำนวณ personal_min_hours ตรงกับ SSOT');
+
+      // ทดสอบปิด deduct_leave_from_min_hours ใน SSOT Policy -> ทุก Endpoint ต้องอัปเดตสดตรงกันทันที
+      await requestJson(baseUrl, '/api/roster/deficit-fill/tier-policy', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { deduct_leave_from_min_hours: false } })
+      });
+      const [noDedRoster, noDedMe] = await Promise.all([
+        requestJson(baseUrl, `/api/roster?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${tierMonth}`),
+        requestJson(baseUrl, `/api/nurse/me-roster?staffId=${encodeURIComponent(tRnLeave.staff_id)}&month=${tierMonth}`)
+      ]);
+      const noDedStat = noDedRoster.json.evaluation.staffStats.find(s => s.staff_id === tRnLeave.staff_id);
+      assert.strictEqual(noDedStat.leave_deduction_hours, 0, 'เมื่อปิด deduct_leave_from_min_hours ต้องเป็น 0 ชม. ทันที');
+      assert.strictEqual(noDedStat.personal_min_hours, noDedRoster.json.evaluation.standardMonthlyHours);
+      assert.strictEqual(noDedMe.json.myStats.personal_min_hours, noDedRoster.json.evaluation.standardMonthlyHours);
+
+      // เปิด deduct_leave_from_min_hours กลับตามมาตรฐาน
+      await requestJson(baseUrl, '/api/roster/deficit-fill/tier-policy', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { deduct_leave_from_min_hours: true } })
+      });
+
+      // ทดสอบสลับโหมดการเงินเป็น HOURLY_NET_EXCESS (ชั่วโมงรวมลบชั่วโมงขั้นต่ำสุทธิหลังหักวันลา)
+      const switchHourlyRes = await requestJson(baseUrl, '/api/compensation-master', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { ot_calc_mode: 'HOURLY_NET_EXCESS' } })
+      });
+      assert.strictEqual(switchHourlyRes.status, 200);
+      assert.strictEqual(switchHourlyRes.json.policy.ot_calc_mode, 'HOURLY_NET_EXCESS');
+
+      const hourlyPayroll = await requestJson(baseUrl, `/api/reports/payroll?unitId=${encodeURIComponent(firstUnit.unit_id)}&month=${tierMonth}`);
+      assert.strictEqual(hourlyPayroll.status, 200);
+      const highHourlyStat = hourlyPayroll.json.staffStats.find(s => s.staff_id === tRnHigh.staff_id);
+      const shiftDDef = hourlyPayroll.json.shifts.find(s => s.shift_code === 'D');
+      const expectedHourlyOtBase = Math.round((highHourlyStat.net_overtime_hours * (Number(shiftDDef.rn_ot_rate) / 12)) * 100) / 100;
+      assert.strictEqual(highHourlyStat.ot_base_allowance, expectedHourlyOtBase,
+        `โหมด HOURLY_NET_EXCESS ต้องคำนวณค่า OT พื้นฐานตามสัดส่วนชั่วโมงเกินเกณฑ์สุทธิ (${highHourlyStat.net_overtime_hours} ชม.)`);
+
+      // คืนค่าโหมดมาตรฐาน SHIFT_FLAG และทดสอบ Auto-Fit + Undo
+      await requestJson(baseUrl, '/api/compensation-master', {
+        method: 'PUT',
+        body: JSON.stringify({ policy: { ot_calc_mode: 'SHIFT_FLAG' } })
+      });
+
+      const autoFitRes = await requestJson(baseUrl, '/api/roster/deficit-fill/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: firstUnit.unit_id,
+          month: tierMonth,
+          targetMode: 'FAIR_REQUEST_TIERS',
+          autoFitWardQuota: true
+        })
+      });
+      assert.strictEqual(autoFitRes.status, 200);
+      const fittedTiers = autoFitRes.json.preview.options.tier_policy.tiers;
+      assert.ok(fittedTiers[0].target_shifts >= fittedTiers[1].target_shifts && fittedTiers[1].target_shifts >= fittedTiers[2].target_shifts,
+        'Auto-Fit ต้องคงลำดับขั้นบันไดขอน้อยได้มากกว่าขอมากเสมอ');
+
+      const tierUndoRes = await requestJson(baseUrl, '/api/roster/deficit-fill/undo', {
+        method: 'POST',
+        body: JSON.stringify({ unitId: firstUnit.unit_id, month: tierMonth })
+      });
+      assert.strictEqual(tierUndoRes.status, 200);
+      assert.strictEqual(tierUndoRes.json.removedCount, tierPlacements.length, 'Undo ต้องลบช่องที่เติมจากโหมด Tier กลับได้ครบ 100%');
+
+      console.log('✅ 31. ระบบเกลี่ยเวร & OT ยุติธรรมตามขั้นบันไดการขอเวร (Fair-Request Tiers, หักวันลา 8 ชม./วัน, In-Quota OT ไม่ล้นกรอบวอร์ด, โหมดคิดเงิน OT รายกะ/ชม.สุทธิ, Auto-Fit, สมดุล D:N) ผ่าน 100%');
+    }
+
+    // 32. ทดสอบระบบ Admin ตั้งค่ากติกาจอง/จัดตารางเวรล่วงหน้า (เปิด-ปิดการจำกัด, จำนวนเดือนสูงสุด, วันที่เปิดรอบ และเวลาเปิดรอบ)
+    {
+      // 32A. Unit tests สำหรับ checkAdvanceBookingHorizon แบบ Dynamic Options
+      const hDisabled = checkAdvanceBookingHorizon('2028-12', '2027-01-01T01:00:00+07:00', { enabled: false });
+      assert.strictEqual(hDisabled.valid, true);
+      assert.strictEqual(hDisabled.limitDisabled, true);
+      assert.strictEqual(hDisabled.advanceBookingLimitEnabled, false);
+      assert.strictEqual(hDisabled.maxAllowedMonth, null);
+
+      const hCustomPre = checkAdvanceBookingHorizon('2027-05-05', '2027-01-15T09:30:00+07:00', {
+        enabled: true,
+        maxMonths: 4,
+        openDay: 15,
+        openHour: 10
+      });
+      assert.strictEqual(hCustomPre.valid, false);
+      assert.strictEqual(hCustomPre.subCode, 'BOOKING_OPENS_AT_0800');
+      assert.strictEqual(hCustomPre.maxAllowedMonth, '2027-04');
+      assert.strictEqual(hCustomPre.bookingOpenDay, 15);
+      assert.strictEqual(hCustomPre.bookingOpenTime, '10:00');
+      assert.strictEqual(checkAdvanceBookingHorizon('2027-04-20', '2027-01-15T09:30:00+07:00', {
+        enabled: true,
+        maxMonths: 4,
+        openDay: 15,
+        openHour: 10
+      }).valid, true);
+
+      const hCustomOpen = checkAdvanceBookingHorizon('2027-05-05', '2027-01-15T10:00:00+07:00', {
+        enabled: true,
+        maxMonths: 4,
+        openDay: 15,
+        openHour: 10
+      });
+      assert.strictEqual(hCustomOpen.valid, true);
+      assert.strictEqual(hCustomOpen.maxAllowedMonth, '2027-05');
+
+      // 32B. สิทธิ์ต้องเป็น ADMIN/SUPER_ADMIN เท่านั้น — HEAD_NURSE ห้ามแก้ /api/settings (ต้องได้ 403)
+      const adminDir = await requestJson(baseUrl, '/api/admin/directory', { noAuth: true });
+      const headSample = adminDir.json.headNurses?.[0];
+      assert.ok(headSample, 'ต้องมีหัวหน้าแผนกตัวอย่างสำหรับทดสอบสิทธิ์ 403');
+      const headLogin = await requestJson(baseUrl, '/api/admin/login', {
+        method: 'POST',
+        noAuth: true,
+        body: JSON.stringify({ staff_id: headSample.staff_id, pin: headSample.pin_demo_hint })
+      });
+      assert.strictEqual(headLogin.status, 200);
+      const headDeny = await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        token: headLogin.json.session.token,
+        body: JSON.stringify({ advance_booking_max_months: 6 })
+      });
+      assert.strictEqual(headDeny.status, 403, 'HEAD_NURSE ต้องถูกปฏิเสธการแก้ไขกติการะบบกลาง (403)');
+
+      // 32C. Admin ปรับเป็นจองล่วงหน้าได้ 4 เดือน (เปิดรอบวันที่ 15 เวลา 10:00 น.) -> ต้องจองเดือน +3 ได้
+      const save4m = await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          advance_booking_limit_enabled: true,
+          advance_booking_max_months: 4,
+          booking_open_day: 15,
+          booking_open_hour: 10
+        })
+      });
+      assert.strictEqual(save4m.status, 200);
+      assert.strictEqual(save4m.json.policy.advanceBookingLimitEnabled, true);
+      assert.strictEqual(save4m.json.policy.advanceBookingMaxMonths, 4);
+      assert.strictEqual(save4m.json.policy.bookingOpenDay, 15);
+      assert.strictEqual(save4m.json.policy.bookingOpenHour, 10);
+      assert.strictEqual(save4m.json.policy.bookingOpenTime, '10:00');
+
+      const [boot4m, pol4m, me4m] = await Promise.all([
+        requestJson(baseUrl, '/api/bootstrap'),
+        requestJson(baseUrl, '/api/policy', { noAuth: true }),
+        requestJson(baseUrl, `/api/nurse/me-roster?staffId=RN-006&month=${plus3M}`)
+      ]);
+      assert.strictEqual(boot4m.json.advanceBookingLimitEnabled, true);
+      assert.strictEqual(boot4m.json.maxAdvanceMonths, 4);
+      assert.strictEqual(boot4m.json.bookingOpenDay, 15);
+      assert.strictEqual(boot4m.json.bookingOpenTime, '10:00');
+      assert.strictEqual(pol4m.json.policy.advanceBookingMaxMonths, 4);
+      assert.strictEqual(me4m.json.policy.bookingOpenDay, 15);
+      assert.strictEqual(me4m.json.isBeyondAdvanceLimit, false);
+
+      const bookPlus3Ok = await requestJson(baseUrl, '/api/swaps', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: 'WARD-MED',
+          request_type: 'SHIFT_BOOKING',
+          requester_staff_id: 'RN-006',
+          requester_date: `${plus3M}-10`,
+          requester_shift_code: 'D',
+          reason: 'ทดสอบ Admin ขยายล่วงหน้า 4 เดือน'
+        })
+      });
+      assert.strictEqual(bookPlus3Ok.status, 200, 'เมื่อ Admin ขยายเป็น 4 เดือน ต้องจองเดือน +3 ได้');
+      await requestJson(baseUrl, `/api/swaps/${bookPlus3Ok.json.data.swap_id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ staff_id: 'RN-006' })
+      });
+
+      // 32D. Admin ปิดกติกาจำกัดล่วงหน้า -> จองเดือน +6 ได้ไม่จำกัด
+      const saveOff = await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ advance_booking_limit_enabled: false })
+      });
+      assert.strictEqual(saveOff.status, 200);
+      assert.strictEqual(saveOff.json.policy.advanceBookingLimitEnabled, false);
+      const plus6M = addMonths(curM, 6);
+      const [bootOff, rosterPlus6] = await Promise.all([
+        requestJson(baseUrl, '/api/bootstrap'),
+        requestJson(baseUrl, `/api/roster?unitId=WARD-MED&month=${plus6M}`)
+      ]);
+      assert.strictEqual(bootOff.json.advanceBookingLimitEnabled, false);
+      assert.strictEqual(bootOff.json.maxAllowedMonth, null);
+      assert.strictEqual(rosterPlus6.json.isBeyondAdvanceLimit, false);
+
+      // 32E. คืนค่ามาตรฐาน (เปิดจำกัด 2 เดือน วันที่ 1 เวลา 08:00 น.)
+      const restoreDef = await requestJson(baseUrl, '/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          advance_booking_limit_enabled: true,
+          advance_booking_max_months: 2,
+          booking_open_day: 1,
+          booking_open_hour: 8
+        })
+      });
+      assert.strictEqual(restoreDef.status, 200);
+      const bootRestored = await requestJson(baseUrl, '/api/bootstrap');
+      assert.strictEqual(bootRestored.json.advanceBookingLimitEnabled, true);
+      assert.strictEqual(bootRestored.json.maxAllowedMonth, plus2M);
+
+      console.log('✅ 32. ระบบ Admin จัดการกติกาจอง/จัดตารางเวรล่วงหน้า (เปิด-ปิด, จำนวนเดือน, วันที่เปิดรอบ, เวลาเปิดรอบ, Auth 403) ผ่าน 100%');
+    }
+
+    // =========================================================================
+    // 33. ทดสอบสถาปัตยกรรม Enterprise PostgreSQL 16+ (21-Table DDL, Health Probes,
+    //     Transactional Write-Through, Retry 40001, HTTP 500 ACID Rollback & Cold Hydration)
+    // =========================================================================
+    {
+      const { StorageEngine } = require('../src/db/storageEngine');
+      const { PostgresAdapter, TABLE_SPECS, NOTIFY_CHANNEL } = require('../src/db/postgresAdapter');
+
+      // 33A. ตรวจความครบถ้วนของ TABLE_SPECS ทั้ง 21 ตาราง, DDL 2 ตำแหน่ง, Docker, Migration Script และเอกสารสถาปัตยกรรม
+      assert.strictEqual(TABLE_SPECS.length, 21, 'TABLE_SPECS ของ PostgresAdapter ต้องครอบคลุมครบทั้ง 21 ตาราง');
+
+      const rootDir = path.resolve(__dirname, '..');
+      const schemaPrimaryPath = path.join(rootDir, 'schemas', '001_nurse_roster_postgres.sql');
+      const schemaMirrorPath = path.join(rootDir, 'database', 'schema_postgresql.sql');
+      const dockerPgPath = path.join(rootDir, 'docker-compose.postgres.yml');
+      const migrateScriptPath = path.join(rootDir, 'scripts', 'migrate_to_postgres.js');
+      const archDocPath = path.join(rootDir, 'ARCHITECTURE.md');
+      const workspaceRulePath = path.resolve(rootDir, '..', '.agents', 'rules', 'nurse-appointment-architecture.md');
+
+      assert.ok(fs.existsSync(schemaPrimaryPath), 'ต้องมีไฟล์ schemas/001_nurse_roster_postgres.sql');
+      assert.ok(fs.existsSync(schemaMirrorPath), 'ต้องมีไฟล์ database/schema_postgresql.sql');
+      assert.ok(fs.existsSync(dockerPgPath), 'ต้องมีไฟล์ docker-compose.postgres.yml');
+      assert.ok(fs.existsSync(migrateScriptPath), 'ต้องมีไฟล์ scripts/migrate_to_postgres.js');
+      assert.ok(fs.existsSync(archDocPath), 'ต้องมีไฟล์ ARCHITECTURE.md บันทึกโครงสร้าง 2-Layer Hybrid Persistence');
+      assert.ok(fs.existsSync(workspaceRulePath), 'ต้องมีไฟล์ .agents/rules/nurse-appointment-architecture.md');
+
+      const ddlPrimary = fs.readFileSync(schemaPrimaryPath, 'utf8');
+      const ddlMirror = fs.readFileSync(schemaMirrorPath, 'utf8');
+      assert.strictEqual(
+        ddlPrimary.replace(/\r\n/g, '\n').trim(),
+        ddlMirror.replace(/\r\n/g, '\n').trim(),
+        'ไฟล์ DDL ทั้ง schemas/001_nurse_roster_postgres.sql และ database/schema_postgresql.sql ต้องตรงกัน 100%'
+      );
+      assert.ok(/USING\s+BRIN/i.test(ddlPrimary), 'PostgreSQL DDL ต้องมี BRIN Index สำหรับตารางข้อมูลตามเวลาขนาดใหญ่');
+      assert.ok(/JSONB/i.test(ddlPrimary), 'PostgreSQL DDL ต้องใช้ชนิดข้อมูล JSONB');
+
+      for (const spec of TABLE_SPECS) {
+        const tableBlockMatch = ddlPrimary.match(
+          new RegExp(`CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${spec.table}\\s*\\(([\\s\\S]*?)\\);`, 'i')
+        );
+        assert.ok(tableBlockMatch, `ไม่พบคำสั่ง CREATE TABLE IF NOT EXISTS ${spec.table} ใน PostgreSQL DDL`);
+        const ddlBody = tableBlockMatch[1];
+        for (const col of [...spec.columns, ...spec.conflictCols]) {
+          assert.ok(
+            typeof col === 'string' && col.length > 0 && new RegExp(`^\\s*${col}\\b`, 'im').test(ddlBody),
+            `คอลัมน์ "${col}" ของตาราง ${spec.table} ใน TABLE_SPECS ไม่ตรงกับนิยามใน PostgreSQL DDL`
+          );
+        }
+      }
+
+      // 33B. ตรวจสอบ Health Probes (/api/health/live & /api/health/ready) บนเซิร์ฟเวอร์หลักโดยไม่ต้องแนบ Token
+      const [liveProbe, readyProbe] = await Promise.all([
+        requestJson(baseUrl, '/api/health/live', { noAuth: true }),
+        requestJson(baseUrl, '/api/health/ready', { noAuth: true })
+      ]);
+      assert.strictEqual(liveProbe.status, 200);
+      assert.strictEqual(liveProbe.json.status, 'alive');
+      assert.strictEqual(liveProbe.json.storageDriver, storage.driverName);
+      assert.strictEqual(readyProbe.status, 200);
+      assert.strictEqual(readyProbe.json.status, 'ready');
+      assert.strictEqual(readyProbe.json.database.healthy, true);
+
+      // 33C. สร้าง In-Memory Stateful Mock pg.Pool เพื่อจำลอง Transaction BEGIN / COMMIT / ROLLBACK / Parameterized SQL จริง
+      const specByTable = new Map(TABLE_SPECS.map(s => [s.table, s]));
+      const createStatefulMockPgPool = () => {
+        const committedTables = new Map(TABLE_SPECS.map(s => [s.table, new Map()]));
+        const executedQueries = [];
+        const notifications = [];
+        const state = {
+          totalCount: 2,
+          idleCount: 2,
+          waitingCount: 0,
+          ddlExecutedCount: 0,
+          beginCount: 0,
+          commitCount: 0,
+          rollbackCount: 0,
+          failNextCommitOnceWithCode: null,
+          failNextCommitPermanent: false,
+          committedTables,
+          executedQueries,
+          notifications
+        };
+
+        const cloneTableMaps = (src) => {
+          const copy = new Map();
+          for (const [tbl, rMap] of src.entries()) {
+            const inner = new Map();
+            for (const [k, v] of rMap.entries()) {
+              inner.set(k, { ...v });
+            }
+            copy.set(tbl, inner);
+          }
+          return copy;
+        };
+
+        const makeRowKey = (spec, rowObj) => spec.conflictCols.map(c => String(rowObj[c] ?? '')).join('\u0000');
+
+        const execSql = async (sqlText, values = [], txHolder = null) => {
+          const trimmed = String(sqlText || '').trim();
+          executedQueries.push({ text: trimmed, values: Array.isArray(values) ? [...values] : [] });
+          const targetTables = txHolder && txHolder.inTx ? txHolder.workingTables : committedTables;
+
+          if (/^BEGIN$/i.test(trimmed)) {
+            state.beginCount++;
+            if (txHolder) {
+              txHolder.inTx = true;
+              txHolder.workingTables = cloneTableMaps(committedTables);
+            }
+            return { rows: [], rowCount: 0 };
+          }
+          if (/^COMMIT$/i.test(trimmed)) {
+            if (state.failNextCommitOnceWithCode) {
+              const code = state.failNextCommitOnceWithCode;
+              state.failNextCommitOnceWithCode = null;
+              const err = new Error(`Simulated PostgreSQL transient error (${code})`);
+              err.code = code;
+              throw err;
+            }
+            if (state.failNextCommitPermanent) {
+              const err = new Error('Simulated PostgreSQL connection lost during COMMIT');
+              err.code = '08006';
+              throw err;
+            }
+            state.commitCount++;
+            if (txHolder && txHolder.inTx && txHolder.workingTables) {
+              for (const [tbl, rMap] of txHolder.workingTables.entries()) {
+                committedTables.set(tbl, rMap);
+              }
+              txHolder.inTx = false;
+              txHolder.workingTables = null;
+            }
+            return { rows: [], rowCount: 0 };
+          }
+          if (/^ROLLBACK$/i.test(trimmed)) {
+            state.rollbackCount++;
+            if (txHolder) {
+              txHolder.inTx = false;
+              txHolder.workingTables = null;
+            }
+            return { rows: [], rowCount: 0 };
+          }
+          if (/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS/i.test(trimmed)) {
+            state.ddlExecutedCount++;
+            return { rows: [], rowCount: 0 };
+          }
+          if (/^SELECT\s+1\s+AS\s+ok$/i.test(trimmed)) {
+            return { rows: [{ ok: 1 }], rowCount: 1 };
+          }
+          if (/SELECT\s+pg_notify\(\$1,\s*\$2\)/i.test(trimmed)) {
+            notifications.push({ channel: values[0], payload: values[1] });
+            return { rows: [{ pg_notify: '' }], rowCount: 1 };
+          }
+          if (/pg_get_serial_sequence/i.test(trimmed)) {
+            return { rows: [{ setval: 1 }], rowCount: 1 };
+          }
+          if (/AS\s+settings_cnt/i.test(trimmed)) {
+            return {
+              rows: [{
+                settings_cnt: targetTables.get('m_system_settings').size,
+                shifts_cnt: targetTables.get('nurse_shift_definitions').size,
+                units_cnt: targetTables.get('m_nursing_units').size
+              }],
+              rowCount: 1
+            };
+          }
+
+          const countMatch = trimmed.match(/^SELECT\s+COUNT\(\*\)\s+AS\s+c\s+FROM\s+([a-z0-9_]+)$/i);
+          if (countMatch) {
+            const tbl = countMatch[1].toLowerCase();
+            const cnt = targetTables.has(tbl) ? targetTables.get(tbl).size : 0;
+            return { rows: [{ c: String(cnt) }], rowCount: 1 };
+          }
+
+          const selectMatch = trimmed.match(/^SELECT\s+\*\s+FROM\s+([a-z0-9_]+)/i);
+          if (selectMatch) {
+            const tbl = selectMatch[1].toLowerCase();
+            const rows = targetTables.has(tbl) ? [...targetTables.get(tbl).values()].map(r => ({ ...r })) : [];
+            return { rows, rowCount: rows.length };
+          }
+
+          const insertMatch = trimmed.match(/^INSERT\s+INTO\s+([a-z0-9_]+)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT/i);
+          if (insertMatch) {
+            const tbl = insertMatch[1].toLowerCase();
+            const cols = insertMatch[2].split(',').map(c => c.trim());
+            const spec = specByTable.get(tbl);
+            assert.ok(spec, `Mock PG พบตารางที่ไม่อยู่ใน TABLE_SPECS: ${tbl}`);
+            // ตรวจสอบว่าใช้ Parameterized Query ($1, $2...) ครบทุกคอลัมน์ (ป้องกัน SQL Injection 100%)
+            const placeholders = insertMatch[3].split(',').map(p => p.trim());
+            assert.strictEqual(placeholders.length, cols.length);
+            placeholders.forEach((ph, idx) => {
+              assert.ok(ph.startsWith(`$${idx + 1}`), `Placeholder ลำดับ ${idx + 1} ของตาราง ${tbl} ต้องเป็น $${idx + 1} แต่พบ ${ph}`);
+            });
+
+            const rowObj = {};
+            cols.forEach((col, idx) => {
+              const rawVal = values[idx];
+              if (spec.jsonbCols && spec.jsonbCols.has(col) && typeof rawVal === 'string') {
+                try { rowObj[col] = JSON.parse(rawVal); } catch (e) { rowObj[col] = rawVal; }
+              } else {
+                rowObj[col] = rawVal;
+              }
+            });
+            const rk = makeRowKey(spec, rowObj);
+            const rMap = targetTables.get(tbl);
+            const isDoNothing = /DO\s+NOTHING$/i.test(trimmed);
+            if (!(isDoNothing && rMap.has(rk))) {
+              rMap.set(rk, rowObj);
+            }
+            return { rows: [], rowCount: 1 };
+          }
+
+          const deleteMatch = trimmed.match(/^DELETE\s+FROM\s+([a-z0-9_]+)\s+WHERE\s+(.+)$/i);
+          if (deleteMatch) {
+            const tbl = deleteMatch[1].toLowerCase();
+            const spec = specByTable.get(tbl);
+            assert.ok(spec, `Mock PG DELETE พบตารางที่ไม่อยู่ใน TABLE_SPECS: ${tbl}`);
+            const rk = values.map(v => String(v ?? '')).join('\u0000');
+            const existed = targetTables.get(tbl).delete(rk);
+            return { rows: [], rowCount: existed ? 1 : 0 };
+          }
+
+          throw new Error(`Mock PG ไม่รู้จักคำสั่ง SQL: ${trimmed.slice(0, 120)}`);
+        };
+
+        return {
+          state,
+          get totalCount() { return state.totalCount; },
+          get idleCount() { return state.idleCount; },
+          get waitingCount() { return state.waitingCount; },
+          on() {},
+          async query(text, values) {
+            return execSql(text, values, null);
+          },
+          async connect() {
+            const txHolder = { inTx: false, workingTables: null };
+            return {
+              async query(text, values) {
+                return execSql(text, values, txHolder);
+              },
+              on() {},
+              release() {}
+            };
+          },
+          async end() {}
+        };
+      };
+
+      const mockPgPool = createStatefulMockPgPool();
+      const pgTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nurse-roster-pgtest-'));
+      const pgStorage = new StorageEngine({
+        dataDir: pgTmpDir,
+        mode: 'postgres',
+        seedDemoData: true,
+        pgPool: mockPgPool,
+        pgOptions: { enableListenNotify: false }
+      });
+      const pgServerCtx = createNurseRosterServer({
+        storage: pgStorage,
+        seedDemoData: true
+      });
+
+      await pgServerCtx.ready;
+      await new Promise(resolve => pgServerCtx.server.listen(0, '127.0.0.1', resolve));
+      const pgPort = pgServerCtx.server.address().port;
+      const pgBaseUrl = `http://127.0.0.1:${pgPort}`;
+
+      try {
+        assert.strictEqual(pgStorage.driverName, 'postgres');
+        assert.strictEqual(mockPgPool.state.ddlExecutedCount, 1, 'ต้องรัน DDL สร้างสคีมา 21 ตารางตอนเริ่มต้น');
+        assert.ok(mockPgPool.state.commitCount >= 1, 'ต้อง Commit ข้อมูล Seed เริ่มต้นลง PostgreSQL สำเร็จ');
+        assert.ok(mockPgPool.state.committedTables.get('m_nursing_units').size >= 1);
+        assert.ok(mockPgPool.state.committedTables.get('nurse_shift_definitions').size >= 2);
+        assert.ok(mockPgPool.state.committedTables.get('m_nursing_staff').size >= 10);
+        assert.ok(
+          mockPgPool.state.notifications.some(n => n.channel === NOTIFY_CHANNEL),
+          'ต้องส่งสัญญาณ pg_notify ผ่านช่องทาง snr_table_changed เมื่อ Commit สำเร็จ'
+        );
+
+        // 33D. Readiness Probe บนโหมด PostgreSQL
+        const pgReady = await requestJson(pgBaseUrl, '/api/health/ready', { noAuth: true });
+        assert.strictEqual(pgReady.status, 200);
+        assert.strictEqual(pgReady.json.storageDriver, 'postgres');
+        assert.strictEqual(pgReady.json.database.driver, 'postgres');
+        assert.strictEqual(pgReady.json.database.healthy, true);
+
+        // 33E. Login บนเซิร์ฟเวอร์โหมด PostgreSQL -> Session ถูกเขียนแบบ Write-Through ลงตาราง sys_sessions
+        const pgLogin = await requestJson(pgBaseUrl, '/api/admin/login', {
+          method: 'POST',
+          noAuth: true,
+          body: JSON.stringify({ staff_id: 'ADMIN_MASTER', pin: '1234' })
+        });
+        assert.strictEqual(pgLogin.status, 200);
+        const pgToken = pgLogin.json.session.token;
+        TOKEN_BY_BASE.set(pgBaseUrl, pgToken);
+        assert.strictEqual(mockPgPool.state.committedTables.get('sys_sessions').size, 1);
+
+        // 33F. ทดสอบเขียนค่าผ่าน HTTP PUT /api/settings + POST /api/roster/cell แบบ Parameterized Write-Through
+        const updSetOk = await requestJson(pgBaseUrl, '/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ advance_booking_max_months: 5 })
+        });
+        assert.strictEqual(updSetOk.status, 200);
+        const pgMaxMonthsRow = mockPgPool.state.committedTables.get('m_system_settings').get('advance_booking_max_months');
+        assert.ok(pgMaxMonthsRow);
+        assert.strictEqual(pgMaxMonthsRow.setting_value, '5');
+
+        const cellDate = `${curM}-14`;
+        const cellUpsert = await requestJson(pgBaseUrl, '/api/roster/cell', {
+          method: 'POST',
+          body: JSON.stringify({
+            unit_id: 'WARD-MED',
+            staff_id: 'RN-006',
+            work_date: cellDate,
+            shift_code: 'D',
+            roster_status: 'DRAFT'
+          })
+        });
+        assert.strictEqual(cellUpsert.status, 200);
+        assert.ok(
+          mockPgPool.state.committedTables.get('nurse_roster_schedules').has(`RN-006\u0000${cellDate}`),
+          'การลงเวรผ่าน /api/roster/cell ต้อง Commit แถวลงตาราง nurse_roster_schedules ก่อนตอบ HTTP 200'
+        );
+
+        // 33G. ทดสอบ Transient Serialization Failure (SQLSTATE 40001) -> PostgresAdapter ต้อง ROLLBACK และ Auto-Retry จนสำเร็จ
+        const rollbacksBeforeRetry = mockPgPool.state.rollbackCount;
+        mockPgPool.state.failNextCommitOnceWithCode = '40001';
+        const retryResp = await requestJson(pgBaseUrl, '/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ booking_open_day: 12 })
+        });
+        assert.strictEqual(retryResp.status, 200, 'เมื่อเกิด Transient Error 40001 ครั้งเดียว ระบบต้อง Auto-Retry จนสำเร็จ 200');
+        assert.strictEqual(mockPgPool.state.rollbackCount, rollbacksBeforeRetry + 1, 'ต้องมีการสั่ง ROLLBACK ก่อนทำ Retry');
+        assert.strictEqual(
+          mockPgPool.state.committedTables.get('m_system_settings').get('booking_open_day')?.setting_value,
+          '12'
+        );
+
+        // 33H. ทดสอบ Permanent PostgreSQL Commit Failure -> ต้องตอบ 500 POSTGRES_COMMIT_FAILED + ROLLBACK ทั้ง DB และ L1 Memory!
+        const rollbacksBeforeFail = mockPgPool.state.rollbackCount;
+        mockPgPool.state.failNextCommitPermanent = true;
+        const failResp = await requestJson(pgBaseUrl, '/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ booking_open_day: 25 })
+        });
+        mockPgPool.state.failNextCommitPermanent = false;
+
+        assert.strictEqual(failResp.status, 500, 'เมื่อ Commit ลง PostgreSQL ล้มเหลวถาวร ต้องตอบ HTTP 500');
+        assert.strictEqual(failResp.json.code, 'POSTGRES_COMMIT_FAILED');
+        assert.ok(mockPgPool.state.rollbackCount > rollbacksBeforeFail, 'ต้องยิง ROLLBACK ไปยัง PostgreSQL');
+        assert.strictEqual(
+          mockPgPool.state.committedTables.get('m_system_settings').get('booking_open_day')?.setting_value,
+          '12',
+          'ข้อมูลใน PostgreSQL ต้องไม่ถูกแก้ไขเป็น 25 หลัง ROLLBACK'
+        );
+        assert.strictEqual(
+          String(pgStorage.getSetting('booking_open_day')),
+          '12',
+          'ข้อมูลใน L1 Hot Memory ต้องถูก Rollback กลับเป็น 12 อัตโนมัติ (Zero Data Drift)'
+        );
+        const bootAfterRollback = await requestJson(pgBaseUrl, '/api/bootstrap');
+        assert.strictEqual(bootAfterRollback.status, 200);
+        assert.strictEqual(bootAfterRollback.json.bookingOpenDay, 12);
+
+        // 33I. ทดสอบ Cold Restart Hydration จาก PostgreSQL (จำลองการรีสตาร์ตเซิร์ฟเวอร์แล้วโหลดทั้ง 21 ตารางกลับเข้า L1 Memory)
+        const pgReloadedStorage = new StorageEngine({
+          dataDir: pgTmpDir,
+          mode: 'postgres',
+          seedDemoData: false,
+          pgPool: mockPgPool,
+          pgOptions: { enableListenNotify: false }
+        });
+        await pgReloadedStorage.initAsync();
+        assert.strictEqual(String(pgReloadedStorage.getSetting('advance_booking_max_months')), '5');
+        assert.strictEqual(String(pgReloadedStorage.getSetting('booking_open_day')), '12');
+        const hydratedRoster = pgReloadedStorage.getRosterRange({
+          unitId: 'WARD-MED',
+          startDate: cellDate,
+          endDate: cellDate
+        });
+        assert.ok(
+          hydratedRoster.some(r => r.staff_id === 'RN-006' && r.shift_code === 'D'),
+          'Cold Restart ต้องโหลดตารางเวรที่เคยบันทึกใน PostgreSQL กลับเข้า L1 Memory ได้ครบถ้วน'
+        );
+
+        // 33J. ทดสอบฟังก์ชันรองรับ Migration Script (exportAllMemoryState, getTableRowCounts, syncIdentitySequences)
+        const exportedSnapshot = storage.exportAllMemoryState();
+        assert.ok(exportedSnapshot && typeof exportedSnapshot === 'object');
+        assert.ok(Array.isArray(exportedSnapshot.units) && exportedSnapshot.units.length >= 1);
+        assert.ok(Array.isArray(exportedSnapshot.staff) && exportedSnapshot.staff.length >= 10);
+
+        const rowCounts = await pgStorage.pgAdapter.getTableRowCounts();
+        assert.strictEqual(Object.keys(rowCounts).length, 21);
+        assert.ok(rowCounts.m_nursing_staff >= 10);
+        await pgStorage.pgAdapter.syncIdentitySequences();
+
+        // 33K. (Optional) หากผู้พัฒนาตั้งค่า TEST_DATABASE_URL สำหรับเชื่อมต่อ PostgreSQL จริง ให้ทดสอบ Live Probe ด้วย
+        if (process.env.TEST_DATABASE_URL) {
+          const livePgAdapter = new PostgresAdapter({
+            connectionString: process.env.TEST_DATABASE_URL,
+            enableListenNotify: false
+          });
+          const liveHealth = await livePgAdapter.checkHealth();
+          await livePgAdapter.close();
+          assert.strictEqual(liveHealth.healthy, true, `TEST_DATABASE_URL เชื่อมต่อไม่สำเร็จ: ${liveHealth.error || ''}`);
+        }
+
+        await pgReloadedStorage.close();
+      } finally {
+        TOKEN_BY_BASE.delete(pgBaseUrl);
+        await pgStorage.close();
+        await new Promise(resolve => pgServerCtx.server.close(resolve));
+        try { fs.rmSync(pgTmpDir, { recursive: true, force: true }); } catch (e) {}
+      }
+
+      console.log('✅ 33. ระบบฐานข้อมูล Enterprise PostgreSQL (21-Table DDL, Health Probes, Write-Through, Retry 40001, ACID Memory Rollback & Hydration) ผ่าน 100%');
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 29 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 33 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

@@ -31,7 +31,7 @@
       const codeEsc = deps.esc(sh.shift_code);
       const timeHint = (sh.start_time && sh.end_time) ? `${sh.start_time} – ${sh.end_time} น.` : '';
       return `
-        <div class="rate-section-box" data-extra-shift-rate-code="${codeEsc}" style="padding-top:12px; border-top:1.5px solid #3385ff;">
+        <div class="rate-section-box" data-extra-shift-rate-code="${codeEsc}" style="padding-top:12px;">
           <div class="rate-section-head">
             <span class="rate-shift-title" style="color:${deps.esc(sh.badge_color || '#0369a1')};">เวร ${codeEsc} — ${deps.esc(sh.shift_name_th)}${timeHint ? ` (${deps.esc(timeHint)})` : ''}</span>
             <span class="rate-unit-hint">บาท / กะ (${Number(sh.hours_count || 8)} ชม.)</span>
@@ -75,6 +75,7 @@
     const state = deps.getState();
     const shiftD = (state.shifts || []).find(s => s.shift_code === 'D') || {};
     const shiftN = (state.shifts || []).find(s => s.shift_code === 'N') || {};
+    const defComp = POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const cp = state.compensationPolicy || {};
     const readNum = (id, fallback) => {
       if (!fromFormInputs) return Number(fallback || 0);
@@ -89,18 +90,22 @@
     const nPn = readNum('rate-n-pn', shiftN.pn_allowance_rate ?? 0);
     const nRnOt = readNum('rate-n-rn-ot', shiftN.rn_ot_rate ?? 0);
     const nPnOt = readNum('rate-n-pn-ot', shiftN.pn_ot_rate ?? 0);
-    const rnIc = readNum('comp-rn-incharge', cp.rn_in_charge_rate ?? 150);
-    const pnIc = readNum('comp-pn-incharge', cp.pn_in_charge_rate ?? 0);
-    const stdHrs = Math.max(1, readNum('comp-std-hours', cp.std_hours_per_day ?? 8));
+    const rnIc = readNum('comp-rn-incharge', cp.rn_in_charge_rate ?? defComp.rn_in_charge_rate);
+    const pnIc = readNum('comp-pn-incharge', cp.pn_in_charge_rate ?? defComp.pn_in_charge_rate);
+    const stdHrs = Math.max(1, readNum('comp-std-hours', cp.std_hours_per_day ?? defComp.std_hours_per_day));
     const otStackEl = document.getElementById('comp-ot-stack-mode');
     const holModeEl = document.getElementById('comp-holiday-pay-mode');
+    const otCalcModeEl = document.getElementById('comp-ot-calc-mode');
     const otStack = fromFormInputs && otStackEl
       ? otStackEl.value === '1'
-      : Boolean(cp.ot_stack_shift_allowance);
+      : Boolean(cp.ot_stack_shift_allowance ?? defComp.ot_stack_shift_allowance);
     const holidayPayMode = fromFormInputs && holModeEl
       ? (holModeEl.value === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT')
-      : (cp.holiday_pay_mode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT');
-    return { dRn, dPn, dRnOt, dPnOt, nRn, nPn, nRnOt, nPnOt, rnIc, pnIc, stdHrs, otStack, holidayPayMode };
+      : ((cp.holiday_pay_mode || defComp.holiday_pay_mode) === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT');
+    const otCalcMode = fromFormInputs && otCalcModeEl
+      ? (otCalcModeEl.value === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG')
+      : ((cp.ot_calc_mode || defComp.ot_calc_mode) === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG');
+    return { dRn, dPn, dRnOt, dPnOt, nRn, nPn, nRnOt, nPnOt, rnIc, pnIc, stdHrs, otStack, holidayPayMode, otCalcMode };
   }
 
   function buildCompensationFormulaHtml(snap) {
@@ -125,9 +130,11 @@
       ? mealGroups.slice(0, 2).map(g => `${deps.esc(g.group_name)} (D:${fmt(g.day_rate)} บาท / N:${fmt(g.night_rate)} บาท)`).join('<br>')
       : 'ยังไม่ได้ตั้งกลุ่มค่าอาหาร (ค่าเริ่มต้น 0 บาท — ตั้งค่าได้ที่การ์ดกลุ่มค่าอาหารด้านล่าง)';
 
-    const otFormulaCode = snap.otStack
-      ? 'ค่าเวร OT = ค่า OT พื้นฐาน + ค่าผลัดกะนั้น (บวกซ้ำ)'
-      : 'ค่าเวร OT = ค่า OT พื้นฐาน (จ่ายเรตรวม ไม่บวกผลัดซ้ำ)';
+    const otFormulaCode = snap.otCalcMode === 'HOURLY_NET_EXCESS'
+      ? `ชั่วโมงเกินเกณฑ์ขั้นต่ำสุทธิ × (เรต OT กะ ÷ 12)${snap.otStack ? ' + ค่าผลัด' : ''}`
+      : (snap.otStack
+        ? 'ค่าเวร OT = ค่า OT พื้นฐาน + ค่าผลัดกะนั้น (บวกซ้ำ)'
+        : 'ค่าเวร OT = ค่า OT พื้นฐาน (จ่ายเรตรวม ไม่บวกผลัดซ้ำ)');
 
     const starIconHtml = ICONS.starImg(13, 'vertical-align:-0.16em; margin:0 2px;');
 
@@ -166,9 +173,9 @@
           <div class="formula-item-note">${mealSummaryText}</div>
         </div>
         <div class="formula-item">
-          <div class="formula-item-title"><span>6. ชั่วโมงทำงานมาตรฐานรายเดือน</span></div>
-          <div class="formula-item-code">(วันในเดือน − ส.-อา. − วันหยุด) × ${snap.stdHrs} ชม.</div>
-          <div class="formula-item-note">${stdMonthHint}</div>
+          <div class="formula-item-title"><span>6. ชั่วโมงขั้นต่ำสุทธิรายเดือน (หักวันลาตามสิทธิ์)</span></div>
+          <div class="formula-item-code">((วันทำการ − วันลา V/TRN/SICK) × ${snap.stdHrs} ชม.)</div>
+          <div class="formula-item-note">${stdMonthHint} • ${snap.otCalcMode === 'HOURLY_NET_EXCESS' ? '<strong>คิดเงิน OT จากชม.สุทธิที่เกินเกณฑ์</strong>' : '<strong>คิดเงิน OT ตามป้ายเวร OT รายกะ</strong>'}</div>
         </div>
       </div>
       <div class="formula-example-bar">
@@ -209,7 +216,7 @@
       const modeLabel = snap.holidayPayMode === 'EXPLICIT_OT_ONLY' ? `OT เฉพาะติ๊ก ${thunderIco}` : 'วันหยุดคิด OT อัตโนมัติ';
       const stackLabel = snap.otStack ? 'OT+ค่าผลัด' : 'เรต OT รวม';
       const starIco = ICONS.starImg(13, 'vertical-align:-0.16em; margin:0 2px;');
-      staffSummaryEl.innerHTML = `RN: D <strong>${snap.dRn.toLocaleString()} บาท</strong> / N <strong>${snap.nRn.toLocaleString()} บาท</strong> / OT <strong>${snap.dRnOt.toLocaleString()} บาท</strong> / ${starIco}<strong>${snap.rnIc.toLocaleString()} บาท</strong> &nbsp;|&nbsp; PN: D <strong>${snap.dPn.toLocaleString()} บาท</strong> / N <strong>${snap.nPn.toLocaleString()} บาท</strong> / OT <strong>${snap.dPnOt.toLocaleString()} บาท</strong> &nbsp;•&nbsp; <span style="color:#0369a1; font-weight:700;">${stackLabel} • ${modeLabel}</span>`;
+      staffSummaryEl.innerHTML = `RN: D <strong>${snap.dRn.toLocaleString()} บาท</strong> / N <strong>${snap.nRn.toLocaleString()} บาท</strong> / <span style="color:#ffcc00; font-weight:700;">OT ${snap.dRnOt.toLocaleString()} บาท</span> / ${starIco}<strong>${snap.rnIc.toLocaleString()} บาท</strong> &nbsp;|&nbsp; PN: D <strong>${snap.dPn.toLocaleString()} บาท</strong> / N <strong>${snap.nPn.toLocaleString()} บาท</strong> / <span style="color:#ffcc00; font-weight:700;">OT ${snap.dPnOt.toLocaleString()} บาท</span> &nbsp;•&nbsp; <span style="color:#0369a1; font-weight:700;">${stackLabel} • ${modeLabel}</span>`;
     }
     const staffDetailBody = document.getElementById('staff-formula-detail-body');
     if (staffDetailBody) staffDetailBody.innerHTML = html;
@@ -406,12 +413,14 @@
               pn_ot_rate: Number(box.querySelector('[data-extra-rate-field="pn_ot_rate"]')?.value) || 0
             });
           });
+          const defComp = POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
           const policyPayload = {
             rn_in_charge_rate: Number(document.getElementById('comp-rn-incharge')?.value) || 0,
             pn_in_charge_rate: Number(document.getElementById('comp-pn-incharge')?.value) || 0,
-            std_hours_per_day: Number(document.getElementById('comp-std-hours')?.value) || 8,
+            std_hours_per_day: Number(document.getElementById('comp-std-hours')?.value) || defComp.std_hours_per_day,
             ot_stack_shift_allowance: document.getElementById('comp-ot-stack-mode')?.value === '1',
-            holiday_pay_mode: document.getElementById('comp-holiday-pay-mode')?.value || 'AUTO_HOLIDAY_OT'
+            holiday_pay_mode: document.getElementById('comp-holiday-pay-mode')?.value || defComp.holiday_pay_mode,
+            ot_calc_mode: document.getElementById('comp-ot-calc-mode')?.value || defComp.ot_calc_mode
           };
           const res = await deps.api('/api/compensation-master', {
             method: 'PUT',
@@ -427,32 +436,6 @@
         }
       });
     }
-
-    document.getElementById('btn-apply-hospital-comp-preset')?.addEventListener('click', async () => {
-      const state = deps.getState();
-      const ok = window.confirm(
-        'ต้องการโหลดเรตค่าตอบแทนมาตรฐานโรงพยาบาล (อ้างอิงไฟล์ RN-12 / PN-12) หรือไม่?\n\n'
-        + `• RN: กะ D 160 บาท | กะ N 630 บาท | OT 1,800 บาท (+ค่าผลัดซ้ำ) | ${deps.DUTY_ROLE_LABELS.IN_CHARGE} 150 บาท\n`
-        + `• PN: กะ D 100 บาท | กะ N 380 บาท | OT 1,170 บาท (+ค่าผลัดซ้ำ) | ${deps.DUTY_ROLE_LABELS.IN_CHARGE} 0 บาท\n`
-        + '• กฎวันหยุด: คิด OT เฉพาะช่องที่ติ๊ก OT | ชั่วโมงมาตรฐาน 8 ชม./วัน'
-      );
-      if (!ok) return;
-      try {
-        const res = await deps.api('/api/compensation-master/apply-hospital-preset', { method: 'POST' });
-        if (res.policy) state.compensationPolicy = res.policy;
-        if (Array.isArray(res.mealGroups)) {
-          state.mealGroups = res.mealGroups;
-          renderMealGroupSelectors();
-          renderMealGroupsTable();
-        }
-        deps.syncShiftMasterState(res.shifts || state.shifts, res.allShifts || state.allShifts);
-        deps.showToast('✅ โหลดเรตค่าตอบแทนมาตรฐานโรงพยาบาล (RN/PN-12) เรียบร้อยแล้ว', 'success');
-        await deps.refreshAllCurrentUnitViews();
-        deps.populateStaffAndRuleForms();
-      } catch (err) {
-        deps.showToast(`⛔ ${err.message}`, 'error');
-      }
-    });
 
     document.getElementById('btn-toggle-staff-formula')?.addEventListener('click', () => {
       const body = document.getElementById('staff-formula-detail-body');

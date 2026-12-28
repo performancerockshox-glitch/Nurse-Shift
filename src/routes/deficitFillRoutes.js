@@ -11,6 +11,8 @@
 const { SYSTEM_NOTES } = require('../config/rosterPolicy');
 const {
   savePersistedDayOnlyStaffSet,
+  loadFairTierPolicy,
+  saveFairTierPolicy,
   previewDeficitAndFairnessFill,
   applyDeficitAndFairnessFill,
   undoDeficitAndFairnessFill
@@ -23,7 +25,35 @@ async function handleDeficitFillRoutes(req, res, ctx) {
     checkHorizon, buildFullRosterResponse, MANAGER_ROLES
   } = ctx;
 
-  // 1. POST /api/roster/deficit-fill/preview — จำลองเติมกะสำหรับพยาบาลที่ชั่วโมงไม่ครบเกณฑ์ + เกลี่ย D:N
+  // 0. GET / PUT /api/roster/deficit-fill/tier-policy — อ่าน/บันทึกนโยบายขั้นบันไดการขอเวร (Fair-Request Tier Policy)
+  if (pathname === '/api/roster/deficit-fill/tier-policy') {
+    if (req.method === 'GET') {
+      if (!requireAuth(MANAGER_ROLES)) return true;
+      sendJson(res, 200, {
+        success: true,
+        policy: loadFairTierPolicy(storage)
+      });
+      return true;
+    }
+    if (req.method === 'PUT') {
+      if (!requireAuth(MANAGER_ROLES)) return true;
+      const body = await readJsonBody(req);
+      const payload = body?.policy && typeof body.policy === 'object' ? body.policy : body;
+      const saved = saveFairTierPolicy(storage, payload);
+      const tSummary = (saved.tiers || []).map(t => `${t.min_req}-${t.max_req >= 90 ? '15+' : t.max_req}วัน=${t.target_shifts}เวร`).join(', ');
+      logAudit({
+        action: 'UPDATE_FAIR_TIER_POLICY',
+        detail: `อัปเดตนโยบายขั้นบันไดการขอเวร (${tSummary} • หักวันลา=${saved.deduct_leave_from_min_hours ? 'เปิด' : 'ปิด'} • ปักป้าย OT อัตโนมัติ=${saved.auto_mark_ot_above_min ? 'เปิด' : 'ปิด'})`
+      });
+      sendJson(res, 200, {
+        success: true,
+        policy: saved
+      });
+      return true;
+    }
+  }
+
+  // 1. POST /api/roster/deficit-fill/preview — จำลองเติมกะสำหรับพยาบาลที่ชั่วโมงไม่ครบเกณฑ์ / เกลี่ยขั้นบันไดคำขอ + เกลี่ย D:N
   if (req.method === 'POST' && pathname === '/api/roster/deficit-fill/preview') {
     const body = await readJsonBody(req);
     const unitId = String(body.unitId || body.unit_id || '').trim();
@@ -44,6 +74,10 @@ async function handleDeficitFillRoutes(req, res, ctx) {
       savePersistedDayOnlyStaffSet(storage, body.dayOnlyStaffIds);
     }
 
+    if (body.persistTierPolicy === true && body.tierPolicy && typeof body.tierPolicy === 'object') {
+      saveFairTierPolicy(storage, body.tierPolicy);
+    }
+
     const preview = previewDeficitAndFairnessFill({
       storage,
       unit,
@@ -52,7 +86,9 @@ async function handleDeficitFillRoutes(req, res, ctx) {
       maxDnSpread: body.maxDnSpread,
       respectPendingRequests: body.respectPendingRequests !== false,
       dayOnlyStaffIds: Array.isArray(body.dayOnlyStaffIds) ? body.dayOnlyStaffIds : null,
-      selectedStaffIds: Array.isArray(body.selectedStaffIds) ? body.selectedStaffIds : null
+      selectedStaffIds: Array.isArray(body.selectedStaffIds) ? body.selectedStaffIds : null,
+      tierPolicy: body.tierPolicy && typeof body.tierPolicy === 'object' ? body.tierPolicy : null,
+      autoFitWardQuota: Boolean(body.autoFitWardQuota)
     });
 
     sendJson(res, 200, {
@@ -88,6 +124,10 @@ async function handleDeficitFillRoutes(req, res, ctx) {
       }
     }
 
+    if (body.persistTierPolicy === true && body.tierPolicy && typeof body.tierPolicy === 'object') {
+      saveFairTierPolicy(storage, body.tierPolicy);
+    }
+
     let placements = Array.isArray(body.placements) ? body.placements : null;
     if (!placements) {
       const computed = previewDeficitAndFairnessFill({
@@ -98,13 +138,20 @@ async function handleDeficitFillRoutes(req, res, ctx) {
         maxDnSpread: body.maxDnSpread,
         respectPendingRequests: body.respectPendingRequests !== false,
         dayOnlyStaffIds: Array.isArray(body.dayOnlyStaffIds) ? body.dayOnlyStaffIds : null,
-        selectedStaffIds: Array.isArray(body.selectedStaffIds) ? body.selectedStaffIds : null
+        selectedStaffIds: Array.isArray(body.selectedStaffIds) ? body.selectedStaffIds : null,
+        tierPolicy: body.tierPolicy && typeof body.tierPolicy === 'object' ? body.tierPolicy : null,
+        autoFitWardQuota: Boolean(body.autoFitWardQuota)
       });
       placements = computed.deficit_staff.flatMap(st =>
         (st.proposed_shifts || []).map(sh => ({
           staff_id: st.staff_id,
           work_date: sh.work_date,
           shift_code: sh.shift_code,
+          is_overtime: Boolean(sh.is_overtime),
+          ot_in_quota: Boolean(sh.ot_in_quota),
+          custom_start_time: sh.custom_start_time || '',
+          custom_end_time: sh.custom_end_time || '',
+          assigned_zone: sh.assigned_zone || '',
           reason_th: sh.reason_th
         }))
       );

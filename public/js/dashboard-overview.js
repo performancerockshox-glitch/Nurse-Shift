@@ -111,7 +111,6 @@
     const monthInp = document.getElementById('dash-month-input');
     const refreshBtn = document.getElementById('btn-dash-refresh');
     const printBtn = document.getElementById('btn-dash-print');
-    const gotoAuditsBtn = document.getElementById('btn-dash-goto-audits');
     const tabRoot = document.getElementById('tab-dashboard');
 
     unitSel?.addEventListener('change', () => {
@@ -128,10 +127,6 @@
 
     printBtn?.addEventListener('click', () => {
       window.print();
-    });
-
-    gotoAuditsBtn?.addEventListener('click', () => {
-      deps?.navigateToTarget?.({ tabName: 'audits' });
     });
 
     // Event delegation สำหรับ Action Center และปุ่มเปิดตารางเวรรายหอผู้ป่วย
@@ -286,7 +281,7 @@
         <div class="wf-kpi-value" style="color:#15803d;">${fmtMoney(mainMoneyVal)}</div>
         <div class="wf-kpi-sub">
           ${moneySubParts.join(' • ')}<br>
-          รวม ${fmtInt(pay.total_shifts)} กะ (OT ${fmtInt(pay.total_ot_shifts)} กะ • ${fmtInt(pay.total_hours)} ชม.)
+          รวม ${fmtInt(pay.total_shifts)} กะ (<span style="color:#ffcc00; font-weight:700;">OT ${fmtInt(pay.total_ot_shifts)} กะ</span> • ${fmtInt(pay.total_hours)} ชม.)
         </div>
       </div>
     `;
@@ -537,7 +532,7 @@
             <strong>${deps.esc(w.unit_name)}</strong>
             <div class="tt-row"><span class="tt-label">งบตามตารางรวม</span><strong>${fmtMoney(total)}</strong></div>
             <div class="tt-row"><span class="tt-label"><i class="dash-dot" style="background:#23B3AE;"></i>ค่าผลัดปกติ/อื่นๆ</span><span>${fmtMoney(reg)}</span></div>
-            <div class="tt-row"><span class="tt-label"><i class="dash-dot" style="background:#f59e0b;"></i>ค่า OT (${fmtInt(w.ot_shifts)} กะ)</span><strong>${fmtMoney(ot)} (${fmtPct(w.ot_share_pct)})</strong></div>
+            <div class="tt-row"><span class="tt-label"><i class="dash-dot" style="background:#f59e0b;"></i>ค่า OT (<span style="color:#ffcc00; font-weight:700;">${fmtInt(w.ot_shifts)} กะ</span>)</span><strong>${fmtMoney(ot)} (${fmtPct(w.ot_share_pct)})</strong></div>
             <div class="tt-row"><span class="tt-label">ยอดจ่ายสุทธิจริง</span><strong style="color:#4ade80;">${fmtMoney(w.net_pay)}</strong></div>
           `;
           return `
@@ -785,35 +780,12 @@
           <td>${attHtml}</td>
           <td class="text-right">
             <div style="font-weight:700; color:#0f172a;">${fmtMoney(w.net_pay)}</div>
-            <div style="font-size:11px; color:#475569;">OT ${fmtMoney(w.ot_pay)} (${fmtPct(w.ot_share_pct)})</div>
+            <div style="font-size:11px; color:#ffcc00; font-weight:700;">OT ${fmtMoney(w.ot_pay)} (${fmtPct(w.ot_share_pct)})</div>
           </td>
           <td class="text-center no-print">
             <button type="button" class="btn btn-outline btn-xs" data-dash-open-unit="${deps.esc(w.unit_id)}" data-dash-open-tab="matrix">เปิดตารางเวร</button>
           </td>
         </tr>
-      `;
-    }).join('');
-  }
-
-  function renderRecentAudits(data) {
-    const el = document.getElementById('dash-recent-audits');
-    if (!el) return;
-    const logs = Array.isArray(data.recent_audits) ? data.recent_audits : [];
-    if (logs.length === 0) {
-      el.innerHTML = `<div class="dash-muted-sub" style="padding:10px 0;">ยังไม่มีประวัติการเปลี่ยนแปลงในขอบเขตนี้</div>`;
-      return;
-    }
-
-    el.innerHTML = logs.map(log => {
-      const tsLabel = deps.formatDateTimeDMY ? deps.formatDateTimeDMY(log.created_at) : (log.created_at || '-');
-      return `
-        <div class="dash-audit-item">
-          <div class="dash-audit-head">
-            <strong class="dash-audit-action">${deps.esc(log.action || 'ACTIVITY')}</strong>
-            <span class="dash-audit-meta">${deps.esc(log.actor || 'ระบบ')} • ${deps.esc(tsLabel)}</span>
-          </div>
-          <div class="dash-audit-detail">${deps.esc(log.detail || '-')}</div>
-        </div>
       `;
     }).join('');
   }
@@ -861,7 +833,6 @@
       renderAnalytics(data);
       renderActionCenter(data);
       renderWardTable(data);
-      renderRecentAudits(data);
 
       if (options.forceToast) {
         deps.showToast('อัปเดตข้อมูลภาพรวม Command Dashboard เรียบร้อยแล้ว', 'success');

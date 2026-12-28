@@ -28,7 +28,7 @@ const adminState = {
   directory: null,
   profile: null,
   authToken: '',
-  unitId: 'WARD-MED',
+  unitId: '',
   currentMonth: '',
   dashboard: null,
   activeTab: 'pending', // pending | history | daily
@@ -71,27 +71,13 @@ function formatCreatedTime(iso) {
   return `${d} ${t} น.`;
 }
 
-async function adminApi(url, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (adminState.authToken && !headers.Authorization) {
-    headers.Authorization = `Bearer ${adminState.authToken}`;
-  }
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-    headers
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.success === false) {
-    if (res.status === 401 && !url.includes('/login')) {
-      redirectAdminToLogin('expired');
-    }
-    const err = new Error(data.message || `เกิดข้อผิดพลาด (${res.status})`);
-    err.code = data.code || '';
-    throw err;
-  }
-  return data;
-}
+const adminApi = window.SmartNurseUI.createApiClient({
+  getToken: () => adminState.authToken,
+  checkSuccessFlag: true,
+  isUnauthorized: (res, _data, url) => res.status === 401 && !url.includes('/login'),
+  onUnauthorized: () => redirectAdminToLogin('expired'),
+  buildErrorMessage: (res, data) => data.message || `เกิดข้อผิดพลาด (${res.status})`
+});
 
 // ==================== INITIALIZATION & LOGIN ====================
 async function initAdminPortal() {
@@ -270,6 +256,7 @@ function renderHeaderAndKpis() {
   if (monthInp) {
     monthInp.value = d.month;
     if (d.horizon?.maxAllowedMonth) monthInp.max = d.horizon.maxAllowedMonth;
+    else monthInp.removeAttribute('max');
   }
 
   const unitSel = document.getElementById('admin-unit-select');
@@ -646,12 +633,56 @@ async function confirmRejectSubmit() {
   }
 }
 
+function openAdminConfirmDialog({ title, bodyHtml, confirmLabel = 'ยืนยัน' }) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('modal-admin-confirm');
+    const titleEl = document.getElementById('admin-confirm-title');
+    const bodyEl = document.getElementById('admin-confirm-body');
+    const okBtn = document.getElementById('btn-ok-admin-confirm');
+    const cancelBtn = document.getElementById('btn-cancel-admin-confirm');
+    const closeBtn = document.getElementById('btn-close-admin-confirm');
+    if (!modal || !okBtn) {
+      resolve(false);
+      return;
+    }
+    if (titleEl) titleEl.textContent = title || 'ยืนยันการดำเนินการ';
+    if (bodyEl) bodyEl.innerHTML = bodyHtml || '';
+    okBtn.textContent = confirmLabel;
+
+    const cleanup = (ans) => {
+      modal.style.display = 'none';
+      okBtn.removeEventListener('click', onYes);
+      cancelBtn?.removeEventListener('click', onNo);
+      closeBtn?.removeEventListener('click', onNo);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onEsc);
+      resolve(ans);
+    };
+    const onYes = () => cleanup(true);
+    const onNo = () => cleanup(false);
+    const onBackdrop = (e) => { if (e.target === modal) cleanup(false); };
+    const onEsc = (e) => { if (e.key === 'Escape') cleanup(false); };
+
+    okBtn.addEventListener('click', onYes);
+    cancelBtn?.addEventListener('click', onNo);
+    closeBtn?.addEventListener('click', onNo);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onEsc);
+    modal.style.display = 'flex';
+  });
+}
+
 async function handleBatchApprove() {
   const d = adminState.dashboard;
   if (!d) return;
   const safeCount = (d.swaps || []).filter(s => s.status === 'PENDING' && s.can_approve).length;
   if (safeCount === 0) return;
-  if (!window.confirm(`ยืนยันคำนวณและอนุมัติคำขอตามลำดับคิว (FIFO) ในแผนก ${d.unit.unit_name} ใช่หรือไม่?`)) return;
+  const ok = await openAdminConfirmDialog({
+    title: 'ยืนยันอนุมัติคำขอในโควตา (FIFO)',
+    bodyHtml: `ยืนยันอนุมัติคำขอที่ผ่านเกณฑ์ในโควตาจำนวน <strong>${safeCount} รายการ</strong> ของแผนก <strong>${esc(d.unit.unit_name)}</strong> (${esc(formatMonthLabel(d.month))}) ลงตารางเวรจริงตามลำดับคิว FIFO ใช่หรือไม่?`,
+    confirmLabel: `ยืนยันอนุมัติ ${safeCount} รายการ`
+  });
+  if (!ok) return;
 
   const btn = document.getElementById('btn-batch-approve');
   btn.disabled = true;
@@ -660,6 +691,7 @@ async function handleBatchApprove() {
       method: 'POST',
       body: JSON.stringify({
         unitId: d.unit.unit_id,
+        month: d.month,
         reviewed_by: adminState.profile?.full_name || 'หัวหน้าพยาบาล (Mobile)'
       })
     });
@@ -676,15 +708,50 @@ async function handleBatchApprove() {
 async function handlePublishMonth() {
   const d = adminState.dashboard;
   if (!d) return;
-  if (!window.confirm(`ยืนยันอนุมัติและประกาศใช้ตารางเวร ${formatMonthLabel(d.month)} ของ ${d.unit.unit_name}?`)) return;
   const btn = document.getElementById('btn-admin-publish-month');
   btn.disabled = true;
   try {
-    const res = await adminApi('/api/roster/publish', {
+    const preview = await adminApi('/api/roster/publish/preview', {
       method: 'POST',
       body: JSON.stringify({ unitId: d.unit.unit_id, month: d.month })
     });
-    showToast(`ประกาศใช้ตารางเวรสำเร็จ (${res.updatedCount} รายการ)`, 'success');
+    if (!preview.safety?.isSafeToPublish) {
+      showToast(`ไม่สามารถประกาศตารางได้ พบจุดวิกฤต ${preview.safety?.afterCriticalCount || 0} จุด`, 'error');
+      return;
+    }
+    const hasPending = Number(preview.totalPendingCount || 0) > 0;
+    const rejectableCnt = (preview.blockedItems || []).filter(i => i.request_type !== 'SWAP').length;
+    const pendingHtml = hasPending
+      ? `<div style="margin-top:8px; font-size:12.5px; line-height:1.5;">
+           • อนุมัติคำขอค้างในโควตาอัตโนมัติ (FIFO): <strong>${preview.eligibleCount} รายการ</strong><br>
+           • ปฏิเสธคำขอเกินโควตา/ขัดตารางพร้อมแจ้งเหตุผล: <strong>${rejectableCnt} รายการ</strong>
+         </div>`
+      : '<div style="margin-top:6px; font-size:12px; color:#15803d;">(ไม่มีคำขอรออนุมัติค้างในเดือนนี้)</div>';
+    const ok = await openAdminConfirmDialog({
+      title: 'ยืนยันอนุมัติประกาศตารางเวร',
+      bodyHtml: `ยืนยันอนุมัติและประกาศใช้ตารางเวร <strong>${esc(formatMonthLabel(d.month))}</strong> ของ <strong>${esc(d.unit.unit_name)}</strong> อย่างเป็นทางการ?${pendingHtml}`,
+      confirmLabel: hasPending && preview.eligibleCount > 0
+        ? `ยืนยันอนุมัติ ${preview.eligibleCount} คำขอ & ประกาศ`
+        : 'ยืนยันประกาศตารางเวร'
+    });
+    if (!ok) {
+      return;
+    }
+
+    const res = await adminApi('/api/roster/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        unitId: d.unit.unit_id,
+        month: d.month,
+        autoApprovePending: hasPending,
+        unapprovedAction: hasPending ? 'REJECT_WITH_REASON' : 'KEEP_PENDING',
+        rejectReason: preview.defaultRejectReason || window.SmartNurseUI?.getRuntimePolicy?.()?.systemNotes?.publishAutoRejectReason || '',
+        rejectIncludeSwaps: false
+      })
+    });
+    const sync = res.publishSyncSummary;
+    const syncTxt = sync ? ` • อนุมัติคำขอ ${sync.approvedCount} รายการ` : '';
+    showToast(`ประกาศใช้ตารางเวรสำเร็จ (${res.updatedCount} รายการ${syncTxt})`, 'success');
     await loadAdminDashboard();
   } catch (err) {
     showToast(err.message, 'error');

@@ -93,6 +93,7 @@ function createNurseRosterServer(options = {}) {
   const hospitalName = options.hospitalName || resolveHospitalName(storage);
   const apiHandler = createApiHandler(storage, { hospitalName, seedDemoData: Boolean(storage.seedDemoData) });
   const publicDir = path.join(__dirname, 'public');
+  const ready = storage.initAsync();
 
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -109,6 +110,45 @@ function createNurseRosterServer(options = {}) {
     const query = Object.fromEntries(parsedUrl.searchParams.entries());
 
     if (pathname.startsWith('/api/')) {
+      if (storage.pgAdapter) {
+        try {
+          await ready;
+        } catch (initErr) {
+          console.error('[PostgreSQL Init Error]', initErr);
+          return sendJson(res, 503, {
+            success: false,
+            code: 'POSTGRES_UNAVAILABLE',
+            message: `ไม่สามารถเชื่อมต่อฐานข้อมูล PostgreSQL ได้: ${initErr.message || initErr}`
+          });
+        }
+
+        let bufferedJson = null;
+        const deferredSendJson = (targetRes, statusCode, payload, extraHeaders = {}) => {
+          bufferedJson = { targetRes, statusCode, payload, extraHeaders };
+        };
+
+        await apiHandler(req, res, { pathname, query, readJsonBody, sendJson: deferredSendJson });
+
+        try {
+          if (storage.pgAdapter && storage.pgAdapter.dirty) {
+            await storage.flushWrites();
+          }
+          if (bufferedJson && !res.writableEnded) {
+            sendJson(bufferedJson.targetRes, bufferedJson.statusCode, bufferedJson.payload, bufferedJson.extraHeaders);
+          }
+        } catch (commitErr) {
+          console.error('[PostgreSQL Commit Error]', commitErr);
+          if (!res.headersSent && !res.writableEnded) {
+            sendJson(res, 500, {
+              success: false,
+              code: 'POSTGRES_COMMIT_FAILED',
+              message: `บันทึกข้อมูลลงฐานข้อมูล PostgreSQL ไม่สำเร็จ (ระบบ Rollback อัตโนมัติแล้ว): ${commitErr.message || commitErr}`
+            });
+          }
+        }
+        return;
+      }
+
       return apiHandler(req, res, { pathname, query, readJsonBody, sendJson });
     }
 
@@ -151,19 +191,36 @@ function createNurseRosterServer(options = {}) {
     }
   });
 
-  return { server, storage };
+  return { server, storage, ready };
 }
 
 if (require.main === module) {
   const PORT = Number(process.env.PORT || 3210);
-  const { server, storage } = createNurseRosterServer();
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log('==================================================================');
-    console.log('🏥 Smart Nurse Roster System (RN & PN | D 07:00-19:00, N 19:00-07:00)');
-    console.log(`🗄️  Storage Engine : ${storage.driverName}`);
-    console.log(`🌐 Web Application: http://localhost:${PORT}`);
-    console.log('==================================================================');
-  });
+  const { server, storage, ready } = createNurseRosterServer();
+  ready
+    .then(() => {
+      server.listen(PORT, '0.0.0.0', () => {
+        console.log('==================================================================');
+        console.log('🏥 Smart Nurse Roster System (RN & PN | D 07:00-19:00, N 19:00-07:00)');
+        console.log(`🗄️  Storage Engine : ${storage.driverName}`);
+        console.log(`🌐 Web Application: http://localhost:${PORT}`);
+        console.log('==================================================================');
+      });
+    })
+    .catch((err) => {
+      console.error('❌ [Startup Failed] ไม่สามารถเริ่มต้นระบบฐานข้อมูลได้:', err?.message || err);
+      process.exit(1);
+    });
+
+  const gracefulShutdown = async (signal) => {
+    console.log(`\n🛑 ได้รับสัญญาณ ${signal} กำลังปิดการเชื่อมต่อฐานข้อมูลอย่างปลอดภัย...`);
+    try {
+      await storage.close();
+    } catch (e) {}
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 }
 
 module.exports = {

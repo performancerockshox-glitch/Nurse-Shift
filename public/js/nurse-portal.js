@@ -34,6 +34,7 @@ const {
   VAC_V_ICON_SVG: npVacVIconSvg,
   ICONS,
   syncRuntimePolicy,
+  resolveStaffMinHours,
   isAutoFillNote,
   esc,
   formatDMY,
@@ -50,27 +51,13 @@ const {
 const npMoney3dSvg = ICONS.money3dSvg;
 const showToast = createToast({ containerId: 'np-toast-container', toastClass: 'np-toast', durationMs: 4200 });
 
-async function npApi(url, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (npState.authToken && !headers.Authorization) {
-    headers.Authorization = `Bearer ${npState.authToken}`;
-  }
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-    headers
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401 && !url.includes('/login')) {
-      showLoginScreen('expired');
-    }
-    const err = new Error(data.message || `เกิดข้อผิดพลาด (${res.status})`);
-    err.code = data.code;
-    throw err;
-  }
-  return data;
-}
+const npApi = window.SmartNurseUI.createApiClient({
+  getToken: () => npState.authToken,
+  checkSuccessFlag: false,
+  isUnauthorized: (res, _data, url) => res.status === 401 && !url.includes('/login'),
+  onUnauthorized: () => showLoginScreen('expired'),
+  buildErrorMessage: (res, data) => data.message || `เกิดข้อผิดพลาด (${res.status})`
+});
 
 const formatThaiMonth = formatThaiMonthLabel;
 
@@ -81,6 +68,7 @@ function isMobileViewport() {
 // ==================== LOGIN SCREEN ====================
 async function loadDirectory() {
   const dir = await npApi('/api/nurse/directory');
+  syncRuntimePolicy(dir);
   npState.directory = dir;
   npState.currentMonth = npState.currentMonth || dir.currentMonth;
 
@@ -216,17 +204,24 @@ function renderHeader() {
     mRoleDot.textContent = p.staff_type;
   }
 
+  const limitEnabled = r.policy?.advanceBookingLimitEnabled !== false && r.advanceBookingLimitEnabled !== false && Boolean(r.maxAllowedMonth);
+  const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || 2);
+  const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
+
   const monthInp = document.getElementById('np-input-month');
   if (monthInp) {
     monthInp.value = r.month;
-    if (r.maxAllowedMonth) monthInp.max = r.maxAllowedMonth;
+    if (limitEnabled && r.maxAllowedMonth) monthInp.max = r.maxAllowedMonth;
+    else monthInp.removeAttribute('max');
   }
 
   const hBar = document.getElementById('np-horizon-bar');
   if (hBar) {
-    const horizonTxt = r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
-      ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น. (ขณะนี้จองได้ถึง ${formatThaiMonth(r.maxAllowedMonth)})`
-      : `จองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ 1 เวลา ${r.bookingOpenTime} น.)`;
+    const horizonTxt = !limitEnabled
+      ? 'เปิดจองเวรล่วงหน้าไม่จำกัดเดือน (Admin ปิดกติกาจำกัดรอบ)'
+      : (r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
+        ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น. (ขณะนี้จองได้ถึง ${formatThaiMonth(r.maxAllowedMonth)})`
+        : `จองล่วงหน้าไม่เกิน ${maxMonths} เดือน ได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime} น.)`);
     const ruleTxt = 'ขอเวรได้: DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN (≤ 5 เวรติด) • ห้ามกดขอ ND, N_D และ 6 เวรติด (DDDNNN) • D/N ≤ 3 วันติด • หยุด ≤ 9 วันติด';
     hBar.innerHTML = `<span>${esc(horizonTxt)}</span><span style="color:#64748b;">${esc(ruleTxt)}</span>`;
   }
@@ -247,7 +242,8 @@ function renderMiniKpis() {
   if (!st) return;
   const totalShifts = Number(st.count_d || 0) + Number(st.count_n || 0);
   document.getElementById('kpi-dn-val').textContent = `${st.count_d} / ${st.count_n}`;
-  document.getElementById('kpi-hours-sub').textContent = `รวม ${totalShifts} กะ${st.count_ot ? ` (+${st.count_ot} OT)` : ''}`;
+  const otSubHtml = st.count_ot ? ` <span style="color:#ffcc00; font-weight:700;">(+${Number(st.count_ot)} OT)</span>` : '';
+  document.getElementById('kpi-hours-sub').innerHTML = `รวม ${totalShifts} กะ${otSubHtml}`;
 
   document.getElementById('kpi-off-val').textContent = `${st.used_off_total} / ${st.off_quota}`;
   const rem = Number(st.remaining_off_quota ?? (st.off_quota - st.used_off_total));
@@ -256,22 +252,25 @@ function renderMiniKpis() {
   remEl.style.color = rem < 0 ? '#dc2626' : '#047857';
 
   const actualHrs = Number(st.total_hours || 0);
-  const stdHrs = Number(r.standardMonthlyHours || 0);
+  const baseStdHrs = Number(r.standardMonthlyHours || 0);
+  const effMinHrs = resolveStaffMinHours(st, baseStdHrs);
+  const leaveDeductHrs = Number(st.leave_deduction_hours || 0);
   const valEl = document.getElementById('kpi-std-hours-val');
   const subEl = document.getElementById('kpi-std-hours-sub');
   if (valEl) {
-    valEl.textContent = stdHrs > 0
-      ? `${actualHrs.toLocaleString()} / ${stdHrs.toLocaleString()} ชม.`
+    valEl.textContent = effMinHrs > 0
+      ? `${actualHrs.toLocaleString()} / ${effMinHrs.toLocaleString()} ชม.`
       : `${actualHrs.toLocaleString()} ชม.`;
   }
   if (subEl) {
-    if (stdHrs > 0) {
-      const diff = actualHrs - stdHrs;
+    if (effMinHrs > 0 || baseStdHrs > 0) {
+      const diff = actualHrs - effMinHrs;
+      const leaveNote = leaveDeductHrs > 0 ? ` • หักวันลา −${leaveDeductHrs} ชม.` : '';
       if (diff >= 0) {
-        subEl.textContent = diff > 0 ? `ครบเกณฑ์ (+${diff.toLocaleString()} ชม.)` : 'ครบเกณฑ์เดือนนี้แล้ว';
+        subEl.textContent = (diff > 0 ? `ครบเกณฑ์ (+${diff.toLocaleString()} ชม.)` : 'ครบเกณฑ์เดือนนี้แล้ว') + leaveNote;
         subEl.style.color = '#047857';
       } else {
-        subEl.textContent = `ยังขาด ${Math.abs(diff).toLocaleString()} ชม.`;
+        subEl.textContent = `ยังขาด ${Math.abs(diff).toLocaleString()} ชม.${leaveNote}`;
         subEl.style.color = '#ea580c';
       }
     } else {
@@ -308,6 +307,7 @@ function renderCalendar() {
     const dow = dt.getDay();
     const isWeekend = dow === 0 || dow === 6;
     const isToday = iso === r.todayDate;
+    const isPast = Boolean(r.todayDate && iso < r.todayDate);
     const isSelected = iso === npState.selectedDate;
     const av = r.dayAvailability[iso] || {};
     const code = av.myShift || '';
@@ -320,7 +320,7 @@ function renderCalendar() {
       ? (openSlots >= 2 ? 'open' : 'limited')
       : 'full';
 
-    let mobileDotClass = 'mdot-full';
+    let mobileDotClass = isPast ? 'mdot-past' : 'mdot-full';
     if (hasPending) mobileDotClass = 'mdot-pend';
     else if (code === 'D') mobileDotClass = 'mdot-d';
     else if (code === 'N') mobileDotClass = 'mdot-n';
@@ -328,23 +328,25 @@ function renderCalendar() {
     else if (code === 'TRN' || code === 'EDU') mobileDotClass = 'mdot-trn';
     else if (code === 'V' || code === 'VAC' || code === 'SICK') mobileDotClass = 'mdot-leave';
     else if (hasHol) mobileDotClass = 'mdot-hol';
-    else if (av.canBookD || av.canBookN) mobileDotClass = 'mdot-open';
+    else if (!isPast && (av.canBookD || av.canBookN)) mobileDotClass = 'mdot-open';
 
     const npStarSvg = '<svg class="cal-star-svg" viewBox="0 0 36 36" aria-hidden="true"><polygon points="18,3 22.94,12 33.03,13.92 25.99,21.4 27.29,31.58 18,27.2 8.71,31.58 10.01,21.4 2.97,13.92 13.06,12" fill="var(--star-fill, #0284c7)" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>';
     const chipHtml = code
       ? (isInCharge
-        ? `<span class="cal-shift-badge s-${esc(code)} is-incharge-star" title="หัวหน้าเวร (In-Charge)">${npStarSvg}<span class="cal-star-label">${esc(code)}</span>${av.myIsOt ? '<small class="cal-star-ot">OT</small>' : ''}</span>`
-        : `<span class="cal-shift-badge s-${esc(code)}">${esc(code)}${av.myIsOt ? '<small style="font-size:8px;color:#ea580c;">OT</small>' : ''}</span>`)
+        ? `<span class="cal-shift-badge s-${esc(code)} is-incharge-star" title="หัวหน้าเวร (In-Charge)">${npStarSvg}<span class="cal-star-label">${esc(code)}</span>${av.myIsOt ? ICONS.otBadgeHtml('cal-star-ot') : ''}</span>`
+        : `<span class="cal-shift-badge s-${esc(code)}${av.myIsOt ? ' is-ot-badge' : ''}">${esc(code)}${av.myIsOt ? ICONS.otBadgeHtml('cal-ot-pill') : ''}</span>`)
       : `<span class="cal-shift-badge s-EMPTY">·</span>`;
 
     const calClockSvg = '<svg class="cal-pend-clock" width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.8 13.9A9 9 0 1 1 18.4 5.6" stroke="#1e2c3a" stroke-width="2.5" stroke-linecap="round"/><path d="M19.8 2.8L20.5 7.2L16.1 6.5Z" fill="#1e2c3a" stroke="#1e2c3a" stroke-width="1" stroke-linejoin="round"/><g stroke="#1e2c3a" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.2" x2="12" y2="6.6"/><line x1="12" y1="17.4" x2="12" y2="18.8"/><line x1="5.2" y1="12" x2="6.6" y2="12"/><line x1="17.4" y1="12" x2="18.8" y2="12"/></g><polyline points="9.2 7.2 12 12.2 15.6 10.2" stroke="#d6303c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const footHtml = hasPending
       ? `<span class="cal-pend-tag">${calClockSvg}${esc(av.pendingReq.shift_code)}</span><i class="cal-mobile-dot ${mobileDotClass}"></i>`
-      : `<i class="avail-dot ${availClass}" title="${(av.canBookD || av.canBookN) ? 'มีโควตากะว่าง' : 'เต็มหรือไม่เข้าเงื่อนไข'}"></i><i class="cal-mobile-dot ${mobileDotClass}"></i>`;
+      : (isPast
+        ? `<i class="cal-mobile-dot ${mobileDotClass}"></i>`
+        : `<i class="avail-dot ${availClass}" title="${(av.canBookD || av.canBookN) ? 'มีโควตากะว่าง' : 'เต็มหรือไม่เข้าเงื่อนไข'}"></i><i class="cal-mobile-dot ${mobileDotClass}"></i>`);
 
     html += `
       <button type="button"
-        class="cal-day-btn ${isWeekend ? 'is-weekend' : ''} ${hasHol ? 'is-holiday' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}"
+        class="cal-day-btn ${isWeekend ? 'is-weekend' : ''} ${hasHol ? 'is-holiday' : ''} ${isPast ? 'is-past' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}"
         data-cal-date="${esc(iso)}">
         <div class="cal-day-top">
           <span class="cal-day-num">${dayNum}</span>
@@ -392,8 +394,11 @@ function renderActionPanel(iso) {
   }
 
   const role = r.profile.staff_type;
+  const isPast = Boolean(r.todayDate && iso < r.todayDate);
   titleEl.textContent = formatThaiFullDate(iso);
-  subEl.textContent = `โควตากะสายวิชาชีพ ${role} • ${r.unit.unit_name}`;
+  subEl.textContent = isPast
+    ? `ประวัติย้อนหลัง (ดูได้อย่างเดียว) • ${r.unit.unit_name}`
+    : `โควตากะสายวิชาชีพ ${role} • ${r.unit.unit_name}`;
 
   let html = '';
 
@@ -437,13 +442,38 @@ function renderActionPanel(iso) {
         <div style="font-size:14px; font-weight:700; margin-top:2px;">
           ${curShiftIcon}${esc(curShiftText)}
           ${av.myRole === 'IN_CHARGE' ? ` <span style="color:#d97706;">${ICONS.starImg(14)}${esc(DUTY_ROLE_LABELS.IN_CHARGE)}</span>` : ''}
-          ${av.myIsOt ? ` <span style="color:#ea580c;">${ICONS.thunderImg(14)}OT</span>` : ''}
+          ${av.myIsOt ? ' <span style="color:#ffcc00; font-weight:800;">OT</span>' : ''}
         </div>
         ${av.myZone ? `<div style="font-size:11.5px; color:#475569;">โซน/ห้อง: <strong>${esc(av.myZone)}</strong></div>` : ''}
         ${(av.myShift && isAutoFillNote(av.myNote)) ? '<div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:600;">จัดเติมอัตโนมัติโดยระบบเพื่อให้ครบชั่วโมงทำงานและสมดุล D:N</div>' : ''}
       </div>
     </div>
   `;
+
+  if (isPast) {
+    if (av.pendingReq) {
+      html += `
+        <div class="ap-pending-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong style="color:#92400e;">⏳ มีคำขอรออนุมัติในวันนี้</strong>
+            <span class="req-status-pill PENDING">#${esc(av.pendingReq.swap_id)}</span>
+          </div>
+          <div style="font-size:13px;">
+            รายการที่ยื่นไว้: <strong>${esc(av.pendingReq.shift_code)}</strong> (${esc(av.pendingReq.request_type === 'SHIFT_BOOKING' ? 'จองเวรล่วงหน้า' : (av.pendingReq.request_type === 'PRE_OFF_REQUEST' ? 'ขอหยุด/ลาล่วงหน้า' : 'ขอแลกเวร'))})
+          </div>
+          <div style="font-size:12px; color:#64748b;">เหตุผล: ${esc(av.pendingReq.reason)}</div>
+        </div>
+      `;
+    }
+    html += `
+      <div class="ap-past-readonly-box">
+        <strong>วันที่ผ่านมาแล้ว — ดูข้อมูลย้อนหลังได้อย่างเดียว</strong>
+        <span>ไม่สามารถจองเวร ขอหยุด หรือขอแลกเวรย้อนหลังได้ หากต้องการแก้ไขข้อมูล (เช่น ลาป่วยย้อนหลัง) กรุณาติดต่อหัวหน้าหอผู้ป่วย</span>
+      </div>
+    `;
+    bodyEl.innerHTML = html;
+    return;
+  }
 
   html += `
     <div class="ap-quota-grid">
@@ -687,6 +717,10 @@ function renderActionPanel(iso) {
 async function submitBookingAction(iso) {
   const r = npState.roster;
   if (!r) return;
+  if (r.todayDate && iso < r.todayDate) {
+    showToast('วันที่ผ่านมาแล้วไม่สามารถจองเวร ขอหยุด หรือขอแลกเวรย้อนหลังได้', 'error');
+    return;
+  }
   const reason = String(document.getElementById('np-reason')?.value || '').trim() || 'ดำเนินการผ่านหน้าจองกะพยาบาล';
   let payload;
 
@@ -698,7 +732,8 @@ async function submitBookingAction(iso) {
       requester_date: iso,
       requester_end_date: iso,
       requester_shift_code: npState.selectedBookShift,
-      reason
+      reason,
+      source: 'NURSE_PORTAL'
     };
   } else if (npState.actionMode === 'PRE_OFF_REQUEST') {
     const endD = document.getElementById('np-off-end-date')?.value || iso;
@@ -710,7 +745,8 @@ async function submitBookingAction(iso) {
       requester_date: iso,
       requester_end_date: endD,
       requester_shift_code: leaveCode,
-      reason
+      reason,
+      source: 'NURSE_PORTAL'
     };
   } else {
     payload = {
@@ -720,7 +756,8 @@ async function submitBookingAction(iso) {
       requester_date: iso,
       target_staff_id: document.getElementById('np-swap-peer')?.value,
       target_date: document.getElementById('np-swap-target-date')?.value || iso,
-      reason
+      reason,
+      source: 'NURSE_PORTAL'
     };
   }
 
@@ -816,10 +853,10 @@ function renderRequestsList() {
       ? `<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;${fq.queue_status === 'IN_QUOTA' ? 'background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;' : 'background:#fffbeb;color:#b45309;border:1px solid #fde68a;'}">${esc(fq.queue_label)}</span>`
       : '';
     const replyHtml = (sw.review_note || sw.status === 'REJECTED')
-      ? `<div style="margin-top:6px; padding:6px 10px; border-radius:8px; font-size:12px; line-height:1.45; ${
+      ? `<div style="margin-top:6px; font-size:12px; line-height:1.45; ${
           sw.status === 'REJECTED'
-            ? 'background:#fef2f2; border:1px solid #fecaca; color:#991b1b;'
-            : 'background:#f0fdf4; border:1px solid #bbf7d0; color:#166534;'
+            ? 'padding:0; background:transparent; border:none; color:#dc2626;'
+            : 'padding:6px 10px; border-radius:8px; background:#f0fdf4; border:1px solid #bbf7d0; color:#166534;'
         }">
            <strong>${sw.status === 'REJECTED' ? 'เหตุผลตอบกลับ (ปฏิเสธ):' : 'หมายเหตุผู้พิจารณา:'}</strong>
            ${esc(sw.review_note || 'ไม่ได้ระบุเหตุผลเพิ่มเติม')}
@@ -870,7 +907,7 @@ function renderPersonalSummary() {
         <div class="summary-row"><span>${NIGHT_ICON_SVG}เวรกลางคืน (N: 19:00–07:00)</span><strong>${st.count_n} กะ</strong></div>
         <div class="summary-row"><span>🇹🇭 เวรตรงวันหยุดราชการไทย</span><strong style="color:#dc2626;">${st.count_holiday_work || 0} กะ</strong></div>
         <div class="summary-row"><span>วันที่ขึ้นเวรตรงวันหยุดไทย</span><small style="color:#475569; text-align:right;">${esc(holDatesTxt)}</small></div>
-        <div class="summary-row"><span>${ICONS.thunderImg(15, 'vertical-align:-0.2em; margin-right:5px;')}เวรเสริมล่วงเวลา (OT)</span><strong>${st.count_ot || 0} กะ</strong></div>
+        <div class="summary-row"><span>${ICONS.thunderImg(15, 'vertical-align:-0.2em; margin-right:5px;')}เวรเสริมล่วงเวลา (OT)</span><strong style="color:#ffcc00;">${st.count_ot || 0} กะ</strong></div>
         <div class="summary-row"><span>${npVacVIconSvg}วันหยุดใช้ไป / โควตาเดือนนี้</span><strong>${st.used_off_total} / ${st.off_quota} วัน</strong></div>
         <div class="summary-row total"><span><img src="/assets/vecteezy_clock-icon-illustration-clock-with-blue-style-flat-icon_83072746.png" alt="" width="18" height="18" style="vertical-align:-0.24em; margin-right:5px;">ชั่วโมงทำงานรวม</span><span>${Number(st.total_hours || 0).toLocaleString()} ชม.</span></div>
       </div>
@@ -886,9 +923,13 @@ function renderAccountPanel() {
 
   const p = r.profile;
   const isManager = npState.currentUser && NP_MANAGER_ROLES.has(npState.currentUser.rbac_role);
-  const horizonTxt = r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
-    ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น.`
-    : `เปิดจองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ 1 เวลา ${r.bookingOpenTime} น.)`;
+  const limitEnabled = r.policy?.advanceBookingLimitEnabled !== false && r.advanceBookingLimitEnabled !== false && Boolean(r.maxAllowedMonth);
+  const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
+  const horizonTxt = !limitEnabled
+    ? 'เปิดจองล่วงหน้าได้ไม่จำกัดเดือน'
+    : (r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
+      ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น.`
+      : `เปิดจองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime} น.)`);
 
   container.innerHTML = `
     <div class="account-profile-banner">
@@ -906,7 +947,7 @@ function renderAccountPanel() {
     </div>
 
     <div class="account-menu-list">
-      <button type="button" class="account-action-btn primary" id="np-acc-refresh">
+      <button type="button" class="account-action-btn btn btn-float-blue" id="np-acc-refresh">
         <span>↻ อัปเดตข้อมูลตารางเวรล่าสุด</span>
         <span>›</span>
       </button>
@@ -916,7 +957,7 @@ function renderAccountPanel() {
           <span>›</span>
         </a>
       ` : ''}
-      <button type="button" class="account-action-btn danger" id="np-acc-logout">
+      <button type="button" class="account-action-btn btn q-step-minus" id="np-acc-logout">
         <span>ออกจากระบบ</span>
         <span>›</span>
       </button>
@@ -951,8 +992,12 @@ async function shiftNpMonth(delta) {
   const [y, m] = npState.currentMonth.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
   const nextMonth = dt.toISOString().slice(0, 7);
-  if (delta > 0 && npState.roster?.maxAllowedMonth && nextMonth > npState.roster.maxAllowedMonth) {
-    showToast(`🔒 ห้ามจองล่วงหน้าเกิน 2 เดือน (เปิดรอบเดือนใหม่วันที่ 1 เวลา ${npState.roster.bookingOpenTime || '08:00'} น.)`, 'error');
+  const r = npState.roster;
+  const limitEnabled = r?.policy?.advanceBookingLimitEnabled !== false && r?.advanceBookingLimitEnabled !== false;
+  if (delta > 0 && limitEnabled && r?.maxAllowedMonth && nextMonth > r.maxAllowedMonth) {
+    const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || 2);
+    const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
+    showToast(`🔒 ห้ามจองล่วงหน้าเกิน ${maxMonths} เดือน (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime || '08:00'} น.)`, 'error');
     return;
   }
   npState.currentMonth = nextMonth;
@@ -1027,9 +1072,13 @@ function bindEvents() {
   document.getElementById('np-input-month')?.addEventListener('change', async (e) => {
     const chosen = String(e.target.value || '').trim();
     if (!chosen) return;
-    if (npState.roster?.maxAllowedMonth && chosen > npState.roster.maxAllowedMonth) {
+    const r = npState.roster;
+    const limitEnabled = r?.policy?.advanceBookingLimitEnabled !== false && r?.advanceBookingLimitEnabled !== false;
+    if (limitEnabled && r?.maxAllowedMonth && chosen > r.maxAllowedMonth) {
       e.target.value = npState.currentMonth;
-      showToast(`🔒 ห้ามจองล่วงหน้าเกิน 2 เดือน (เปิดรอบเดือนใหม่วันที่ 1 เวลา ${npState.roster.bookingOpenTime || '08:00'} น.)`, 'error');
+      const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || 2);
+      const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
+      showToast(`🔒 ห้ามจองล่วงหน้าเกิน ${maxMonths} เดือน (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime || '08:00'} น.)`, 'error');
       return;
     }
     npState.currentMonth = chosen;

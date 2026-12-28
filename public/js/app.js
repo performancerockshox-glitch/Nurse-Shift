@@ -60,6 +60,9 @@ const state = {
     ? localStorage.getItem('snr_matrix_role_view')
     : 'ALL',
   maxAllowedMonth: '',
+  advanceBookingLimitEnabled: true,
+  maxAdvanceMonths: 2,
+  bookingOpenDay: 1,
   bookingOpenTime: '08:00',
   isWaitingFor0800OnDay1: false,
   nextUnlockMonth: '',
@@ -94,43 +97,30 @@ function syncAllHolidaysState(holidaysList) {
   if (typeof renderHolidaysModalTable === 'function') renderHolidaysModalTable();
 }
 
-async function api(url, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (state.authToken && !headers.Authorization) {
-    headers.Authorization = `Bearer ${state.authToken}`;
-  }
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-    headers
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.success === false) {
-    if (res.status === 401 && data.code === 'AUTH_REQUIRED' && !url.startsWith('/api/auth/')) {
-      handleSessionExpired();
-    }
-    const err = new Error(data.message || `HTTP ${res.status}`);
-    err.code = data.code;
-    err.payload = data;
-    throw err;
-  }
-  return data;
-}
+const api = window.SmartNurseUI.createApiClient({
+  getToken: () => state.authToken,
+  checkSuccessFlag: true,
+  isUnauthorized: (res, data, url) => res.status === 401 && data.code === 'AUTH_REQUIRED' && !url.startsWith('/api/auth/'),
+  onUnauthorized: () => handleSessionExpired(),
+  buildErrorMessage: (res, data) => data.message || `HTTP ${res.status}`
+});
 
 function buildAdvanceLimitToastMessage(attemptedMonth) {
   const openTime = state.bookingOpenTime || '08:00';
+  const maxMonths = Number(state.maxAdvanceMonths || 2);
+  const openDay = Number(state.bookingOpenDay || 1);
   if (state.isWaitingFor0800OnDay1 && state.nextUnlockMonth && attemptedMonth === state.nextUnlockMonth) {
     return `⏰ ระบบยังไม่เปิดให้จองตารางเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)}: เริ่มเปิดให้จองตั้งแต่วันนี้ (${formatDMY(state.todayDate)}) เวลา ${openTime} น. เป็นต้นไป (ขณะนี้จองได้สูงสุดถึงเดือน ${formatMonthMMYYYY(state.maxAllowedMonth)})`;
   }
   const nextHint = state.nextUnlockMonth && state.nextUnlockDate
-    ? ` — รอบเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} เริ่มเปิดวันที่ ${formatDMY(state.nextUnlockDate)} เวลา ${openTime} น. เป็นต้นไป`
+    ? ` — รอบเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} เริ่มเปิดวันที่ ${formatDMY(state.nextUnlockDate)} เวลา ${openTime} น. เป็นต้นไป (เปิดรอบใหม่วันที่ ${openDay})`
     : '';
-  return `⛔ ห้ามจองหรือจัดตารางเวรล่วงหน้าเกิน 2 เดือน (ขณะนี้สูงสุดถึงเดือน ${formatMonthMMYYYY(state.maxAllowedMonth)}${nextHint})`;
+  return `⛔ ห้ามจองหรือจัดตารางเวรล่วงหน้าเกิน ${maxMonths} เดือน (ขณะนี้สูงสุดถึงเดือน ${formatMonthMMYYYY(state.maxAllowedMonth)}${nextHint})`;
 }
 
 async function refreshHorizonAt0800IfNeeded() {
   if (!state.isWaitingFor0800OnDay1 || state._autoUnlockRefreshing) return;
-  const thaiNow = new Date(Date.now() + 7 * 3600 * 1000);
+  const thaiNow = window.SmartNurseUI.getCurrentThaiDateObj();
   const thaiHour = thaiNow.getUTCHours();
   const openHourNum = Number(String(state.bookingOpenTime || '08:00').split(':')[0]) || 8;
   if (thaiHour < openHourNum) return;
@@ -140,7 +130,10 @@ async function refreshHorizonAt0800IfNeeded() {
     const boot = await api('/api/bootstrap');
     syncRuntimePolicy(boot);
     const prevMax = state.maxAllowedMonth;
-    state.maxAllowedMonth = boot.maxAllowedMonth || state.maxAllowedMonth;
+    state.advanceBookingLimitEnabled = boot.advanceBookingLimitEnabled !== false;
+    state.maxAdvanceMonths = Number(boot.maxAdvanceMonths || 2);
+    state.bookingOpenDay = Number(boot.bookingOpenDay || 1);
+    state.maxAllowedMonth = boot.maxAllowedMonth || '';
     state.bookingOpenTime = boot.bookingOpenTime || '08:00';
     state.isWaitingFor0800OnDay1 = Boolean(boot.isWaitingFor0800OnDay1);
     state.nextUnlockMonth = boot.nextUnlockMonth || '';
@@ -172,35 +165,54 @@ function updateLiveClock() {
 }
 
 function applyAdvanceHorizonBounds() {
-  if (!state.maxAllowedMonth) return;
+  const isLimitEnabled = state.advanceBookingLimitEnabled !== false && Boolean(state.maxAllowedMonth);
+  const maxMonths = Number(state.maxAdvanceMonths || 2);
+  const openDay = Number(state.bookingOpenDay || 1);
+  const openTime = state.bookingOpenTime || '08:00';
+  const isAdminUser = ['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role);
+  const editableCls = isAdminUser ? ' horizon-pill-editable' : '';
+  const adminHint = isAdminUser ? ' (คลิกเพื่อตั้งค่ากติกา)' : '';
+
   const monthInput = document.getElementById('input-month');
   if (monthInput) {
-    monthInput.max = state.maxAllowedMonth;
+    if (isLimitEnabled) monthInput.max = state.maxAllowedMonth;
+    else monthInput.removeAttribute('max');
   }
   const pill = document.getElementById('horizon-limit-pill');
   if (pill) {
-    const openTime = state.bookingOpenTime || '08:00';
-    if (state.isWaitingFor0800OnDay1 && state.nextUnlockMonth) {
-      pill.className = 'kpi-pill warn';
+    if (!isLimitEnabled) {
+      pill.className = `kpi-pill unrestricted${editableCls}`;
+      pill.textContent = 'จองและจัดตารางเวรล่วงหน้าได้ไม่จำกัดเดือน (ปิดกติกาจำกัดรอบ)';
+      pill.title = `ผู้ดูแลระบบเปิดให้จองและจัดตารางเวรล่วงหน้าได้โดยไม่จำกัดจำนวนเดือน${adminHint}`;
+    } else if (state.isWaitingFor0800OnDay1 && state.nextUnlockMonth) {
+      pill.className = `kpi-pill warn${editableCls}`;
       pill.textContent = `รอบเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} เปิดจองวันนี้ ${openTime} น. (ขณะนี้ถึง ${formatMonthMMYYYY(state.maxAllowedMonth)})`;
-      pill.title = `วันที่ 1 ก่อนเวลา ${openTime} น. ยังไม่เปิดรอบเดือนใหม่ — เริ่มเปิดให้จองเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} ตั้งแต่เวลา ${openTime} น. เป็นต้นไป`;
+      pill.title = `วันที่ ${openDay} ก่อนเวลา ${openTime} น. ยังไม่เปิดรอบเดือนใหม่ — เริ่มเปิดให้จองเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} ตั้งแต่เวลา ${openTime} น. เป็นต้นไป${adminHint}`;
     } else {
-      pill.className = 'kpi-pill';
-      pill.textContent = `จองล่วงหน้าไม่เกิน 2 เดือน (ถึง ${formatMonthMMYYYY(state.maxAllowedMonth)} • เปิดรอบใหม่วันที่ 1 เวลา ${openTime} น.)`;
+      pill.className = `kpi-pill${editableCls}`;
+      pill.textContent = `จองล่วงหน้าไม่เกิน ${maxMonths} เดือน (ถึง ${formatMonthMMYYYY(state.maxAllowedMonth)} • เปิดรอบใหม่วันที่ ${openDay} เวลา ${openTime} น.)`;
       pill.title = state.nextUnlockMonth && state.nextUnlockDate
-        ? `รอบเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} จะเริ่มเปิดให้จองตั้งแต่วันที่ ${formatDMY(state.nextUnlockDate)} เวลา ${openTime} น. เป็นต้นไป`
-        : `ห้ามจองเวรล่วงหน้าเกิน 2 เดือน โดยเริ่มเปิดให้จองตั้งแต่วันที่ 1 เวลา ${openTime} น. เป็นต้นไป`;
+        ? `รอบเดือน ${formatMonthMMYYYY(state.nextUnlockMonth)} จะเริ่มเปิดให้จองตั้งแต่วันที่ ${formatDMY(state.nextUnlockDate)} เวลา ${openTime} น. เป็นต้นไป${adminHint}`
+        : `ห้ามจองเวรล่วงหน้าเกิน ${maxMonths} เดือน โดยเริ่มเปิดให้จองตั้งแต่วันที่ ${openDay} เวลา ${openTime} น. เป็นต้นไป${adminHint}`;
     }
   }
-  const maxDateIso = getLastDayOfMonthIso(state.maxAllowedMonth);
+  const maxDateIso = isLimitEnabled ? getLastDayOfMonthIso(state.maxAllowedMonth) : '';
   for (const id of ['swap-requester-date', 'swap-requester-end-date', 'swap-target-date']) {
     const el = document.getElementById(id);
-    if (el && maxDateIso) {
-      el.max = maxDateIso;
+    if (el) {
+      if (isLimitEnabled && maxDateIso) el.max = maxDateIso;
+      else el.removeAttribute('max');
       if (el._shadcnDatePicker && el._shadcnDatePicker.isOpen) {
         el._shadcnDatePicker.renderDaysGrid();
       }
     }
+  }
+  const rulesHintEl = document.getElementById('swap-create-rules-hint');
+  if (rulesHintEl) {
+    const horizonTxt = isLimitEnabled
+      ? `ห้ามจองเกิน ${maxMonths} เดือนล่วงหน้า (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${openTime} น.)`
+      : 'เปิดจองล่วงหน้าไม่จำกัดเดือน (Admin ปิดการจำกัดรอบ)';
+    rulesHintEl.textContent = `กฎระบบ: ${horizonTxt} • รองรับ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN • ห้ามกดขอเวร N_D หรือ 6 เวรติด (DDDNNN) • ห้ามหยุดต่อเนื่องเกิน 9 วัน • ตรวจโควตาการหยุดและโควตากะ • ห้าม D/N เกิน 3 วันติด`;
   }
 }
 
@@ -235,8 +247,14 @@ async function bootstrapApp() {
   if (boot.autoApprovePolicy && typeof boot.autoApprovePolicy === 'object') {
     state.autoApprovePolicy = { ...boot.autoApprovePolicy };
   }
+  if (boot.fairTierPolicy && typeof boot.fairTierPolicy === 'object') {
+    state.fairTierPolicy = JSON.parse(JSON.stringify(boot.fairTierPolicy));
+  }
   renderAutoApprovePolicyCard();
   renderMealGroupSelectors();
+  state.advanceBookingLimitEnabled = boot.advanceBookingLimitEnabled !== false;
+  state.maxAdvanceMonths = Number(boot.maxAdvanceMonths || 2);
+  state.bookingOpenDay = Number(boot.bookingOpenDay || 1);
   state.maxAllowedMonth = boot.maxAllowedMonth || '';
   state.bookingOpenTime = boot.bookingOpenTime || '08:00';
   state.isWaitingFor0800OnDay1 = Boolean(boot.isWaitingFor0800OnDay1);
@@ -249,8 +267,8 @@ async function bootstrapApp() {
   const hasPreferred = preferredUnitId && state.units.some(u => u.unit_id === preferredUnitId);
   state.currentUnitId = hasPreferred ? preferredUnitId : (state.units[0]?.unit_id || '');
 
-  document.getElementById('hospital-title').textContent = state.hospitalName;
-  document.getElementById('print-hospital-title').textContent = state.hospitalName;
+  const printHospEl = document.getElementById('print-hospital-title');
+  if (printHospEl) printHospEl.textContent = state.hospitalName;
   document.getElementById('storage-driver-badge').textContent = `DB: ${state.storageDriver}`;
   document.getElementById('input-month').value = state.currentMonth;
   document.getElementById('input-daily-date').value = state.dailyBoardDate;
@@ -515,6 +533,7 @@ function switchMainTab(tabName) {
     renderCompensationFormulaGuides(false);
     window.AttendanceReconcileModule?.loadReconcileTab().catch(() => { });
   } else if (tabName === 'attendance-master') {
+    loadHorizonPolicyCard().catch(() => { });
     window.AttendanceReconcileModule?.loadMasterTab().catch(() => { });
   } else if (tabName === 'workforce') {
     window.WorkforcePlannerModule?.loadTab().catch(() => { });
@@ -1013,429 +1032,34 @@ function getContrastTextColor(hex) {
   return yiq >= 150 ? '#0f172a' : '#ffffff';
 }
 
+// ==================== SHIFT & UNIT MASTER DELEGATORS (units-shifts-master-ui.js) ====================
 function syncShiftMasterState(activeShifts, allShifts) {
-  const activeList = Array.isArray(activeShifts) ? activeShifts : [];
-  const allList = Array.isArray(allShifts) && allShifts.length > 0 ? allShifts : activeList;
-  state.shifts = activeList;
-  state.allShifts = allList;
-  const map = {};
-  for (const s of allList) {
-    if (!s || !s.shift_code) continue;
-    map[s.shift_code] = s;
-    BRUSH_DISPLAY_LABELS[s.shift_code] = s.short_label || s.shift_code;
-  }
-  state.shiftMap = map;
-  renderDynamicShiftUi();
+  window.UnitsShiftsMasterUiModule?.syncShiftMasterState(activeShifts, allShifts);
 }
 
 function renderDynamicShiftUi() {
-  const activeList = state.shifts || [];
-
-  // Dynamic #swap-leave-code (ฟอร์มขอหยุด / ลาล่วงหน้า)
-  const swapLeaveSel = document.getElementById('swap-leave-code');
-  if (swapLeaveSel && activeList.length > 0) {
-    const leaveList = activeList.filter(s => s.shift_category === 'OFF' || s.shift_category === 'LEAVE');
-    if (leaveList.length > 0) {
-      const prevVal = swapLeaveSel.value;
-      swapLeaveSel.innerHTML = leaveList.map(s =>
-        `<option value="${esc(s.shift_code)}">${esc(s.shift_code)} — ${esc(s.shift_name_th || s.sub_label || s.shift_code)}</option>`
-      ).join('');
-      if (prevVal && leaveList.some(s => s.shift_code === prevVal)) {
-        swapLeaveSel.value = prevVal;
-      }
-    }
-  }
-
-  // 4. Master Table ใน #tab-staff
-  renderShiftMasterTable();
+  window.UnitsShiftsMasterUiModule?.renderDynamicShiftUi();
 }
 
 function renderShiftMasterTable() {
-  const tbody = document.getElementById('shift-master-tbody');
-  if (!tbody) return;
-  const list = state.allShifts || state.shifts || [];
-  const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
-  const addBtn = document.getElementById('btn-open-add-shift-master');
-  if (addBtn) addBtn.style.display = canAdmin ? '' : 'none';
-
-  if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding:18px; color:#94a3b8;">ยังไม่มีข้อมูลรหัสเวร/การลาใน Master</td></tr>`;
-    return;
-  }
-
-  const catLabels = {
-    WORK: { text: 'เวรปฏิบัติงาน (WORK)', cls: 'cat-work' },
-    OFF: { text: 'วันหยุด (OFF)', cls: 'cat-off' },
-    LEAVE: { text: 'วันลา (LEAVE)', cls: 'cat-leave' }
-  };
-
-  tbody.innerHTML = list.map(s => {
-    const cat = catLabels[s.shift_category] || { text: s.shift_category, cls: 'cat-off' };
-    const isLocked = Boolean(s.is_system_locked);
-    const isActive = s.is_active !== false;
-    const timeStr = (s.shift_category === 'WORK' && s.start_time && s.end_time)
-      ? `${s.start_time}–${s.end_time} (${Number(s.hours_count || 12)} ชม.)`
-      : '-';
-    const subPreview = s.sub_label ? ` <small style="color:#64748b;">(${esc(s.sub_label)})</small>` : '';
-    const statusHtml = canAdmin
-      ? `<button type="button" class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" ${isLocked ? 'disabled title="รหัสแกนหลักของระบบ (D, N, OFF) ถูกล็อกให้เปิดใช้งานเสมอ"' : `onclick="window.toggleShiftMasterStatus('${esc(s.shift_code)}', ${isActive ? 'false' : 'true'})" title="${isActive ? 'คลิกเพื่อปิดใช้งาน (Inactive)' : 'คลิกเพื่อเปิดใช้งาน (Active)'}"`}><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</button>`
-      : `<span class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" style="cursor:default;"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
-
-    const actionsHtml = canAdmin
-      ? `<div style="display:inline-flex; gap:6px; align-items:center; justify-content:center;">
-          <button type="button" class="btn btn-xs btn-float-blue" onclick="window.openEditShiftMaster('${esc(s.shift_code)}')">แก้ไข</button>
-          ${!isLocked ? `<button type="button" class="btn btn-xs q-step-minus" onclick="window.deleteShiftMaster('${esc(s.shift_code)}')">ลบ</button>` : ''}
-        </div>`
-      : '<span style="color:#94a3b8; font-size:11.5px;">อ่านอย่างเดียว</span>';
-
-    return `
-      <tr style="${!isActive ? 'opacity:0.65; background:#f8fafc;' : ''}">
-        <td class="text-center" style="font-weight:700; color:#475569;">${esc(s.sort_order ?? 10)}</td>
-        <td>
-          <span class="shift-master-code-pill" style="background:${esc(s.badge_color || '#0d9488')};">${esc(s.shift_code)}</span>
-          ${isLocked ? '<span class="shift-lock-tag" title="รหัสแกนหลักที่ผูกกับกฎความปลอดภัย NXD">ล็อกระบบ</span>' : ''}
-        </td>
-        <td><strong>${esc(s.shift_name_th || s.shift_code)}</strong></td>
-        <td>${esc(s.short_label || s.shift_code)}${subPreview}</td>
-        <td><span class="shift-cat-badge ${cat.cls}">${esc(cat.text)}</span></td>
-        <td class="text-center" style="font-size:12px; color:#334155;">${esc(timeStr)}</td>
-        <td class="text-center">${statusHtml}</td>
-        <td class="text-center">${actionsHtml}</td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function setShiftMasterStatusToggle(isActive, { disabled = false, title = '' } = {}) {
-  const hiddenEl = document.getElementById('sm-is-active');
-  const btnEl = document.getElementById('btn-sm-status-toggle');
-  const activeBool = Boolean(isActive);
-  if (hiddenEl) hiddenEl.value = activeBool ? 'true' : 'false';
-  if (btnEl) {
-    btnEl.classList.toggle('is-active', activeBool);
-    btnEl.classList.toggle('is-inactive', !activeBool);
-    btnEl.disabled = Boolean(disabled);
-    btnEl.setAttribute('aria-pressed', activeBool ? 'true' : 'false');
-    btnEl.innerHTML = `<span class="status-dot"></span>${activeBool ? 'Active' : 'Inactive'}`;
-    btnEl.title = title || (activeBool
-      ? 'สถานะ Active (คลิกเพื่อเปลี่ยนเป็น Inactive)'
-      : 'สถานะ Inactive (คลิกเพื่อเปิดใช้งาน Active)');
-  }
-}
-
-function syncShiftMasterCategoryFields() {
-  const catEl = document.getElementById('sm-category');
-  const workWrap = document.getElementById('sm-work-fields');
-  if (!catEl || !workWrap) return;
-  const isWork = catEl.value === 'WORK';
-  workWrap.style.display = isWork ? '' : 'none';
-  ['sm-start-time', 'sm-end-time', 'sm-hours', 'sm-overnight'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = !isWork;
-  });
+  window.UnitsShiftsMasterUiModule?.renderShiftMasterTable();
 }
 
 function openShiftMasterModal(shiftObj = null) {
-  const isEdit = Boolean(shiftObj);
-  const isLocked = Boolean(shiftObj?.is_system_locked);
-  const titleEl = document.getElementById('modal-shift-master-title');
-  const submitBtn = document.getElementById('btn-sm-submit');
-  if (titleEl) {
-    titleEl.textContent = isEdit
-      ? `แก้ไขรหัส Master: ${shiftObj.shift_code}`
-      : 'เพิ่มรหัสเวร / ประเภทการลาใหม่ (Master)';
-  }
-  if (submitBtn) {
-    submitBtn.textContent = isEdit ? 'อัปเดตข้อมูล Master' : 'บันทึกข้อมูล Master';
-  }
-
-  document.getElementById('sm-orig-code').value = shiftObj?.shift_code || '';
-  const codeEl = document.getElementById('sm-code');
-  codeEl.value = shiftObj?.shift_code || '';
-  codeEl.disabled = isEdit;
-
-  const catEl = document.getElementById('sm-category');
-  catEl.value = shiftObj?.shift_category || 'LEAVE';
-  catEl.disabled = isLocked;
-
-  document.getElementById('sm-name').value = shiftObj?.shift_name_th || '';
-  document.getElementById('sm-short-label').value = shiftObj?.short_label || '';
-  document.getElementById('sm-sub-label').value = shiftObj?.sub_label || '';
-
-  const colorVal = shiftObj?.badge_color || '#0d9488';
-  document.getElementById('sm-color').value = /^#[0-9a-fA-F]{6}$/.test(colorVal) ? colorVal : '#0d9488';
-  const hexLbl = document.getElementById('sm-color-hex');
-  if (hexLbl) hexLbl.textContent = document.getElementById('sm-color').value;
-
-  const nextSort = isEdit
-    ? Number(shiftObj.sort_order ?? 10)
-    : (Math.max(0, ...(state.allShifts || []).map(x => Number(x.sort_order || 0))) + 1);
-  document.getElementById('sm-sort-order').value = nextSort;
-
-  document.getElementById('sm-start-time').value = shiftObj?.start_time || '07:00';
-  document.getElementById('sm-end-time').value = shiftObj?.end_time || '19:00';
-  document.getElementById('sm-hours').value = Number(shiftObj?.hours_count) > 0 ? Number(shiftObj.hours_count) : 12;
-  document.getElementById('sm-overnight').checked = Boolean(shiftObj?.is_overnight);
-
-  setShiftMasterStatusToggle(shiftObj ? shiftObj.is_active !== false : true, {
-    disabled: isLocked,
-    title: isLocked ? 'รหัสแกนหลักของระบบ (D, N, OFF) ถูกล็อกให้เปิดใช้งานเสมอ' : ''
-  });
-  syncShiftMasterCategoryFields();
-
-  document.getElementById('modal-shift-master').style.display = 'flex';
+  window.UnitsShiftsMasterUiModule?.openShiftMasterModal(shiftObj);
 }
 
-window.openEditShiftMaster = function (shiftCode) {
-  const item = (state.allShifts || state.shifts || []).find(s => s.shift_code === shiftCode);
-  if (!item) return;
-  openShiftMasterModal(item);
-};
-
-window.toggleShiftMasterStatus = async function (shiftCode, nextActive) {
-  try {
-    const res = await api(`/api/shifts/${encodeURIComponent(shiftCode)}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ is_active: Boolean(nextActive) })
-    });
-    syncShiftMasterState(res.shifts || state.shifts, res.allShifts || state.allShifts);
-    showToast(`เปลี่ยนสถานะรหัส ${shiftCode} เป็น ${nextActive ? 'Active' : 'Inactive'} เรียบร้อยแล้ว`, 'success');
-    if (state.currentUnitId) await refreshAllCurrentUnitViews();
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
-
-window.deleteShiftMaster = async function (shiftCode) {
-  if (!confirm(`ต้องการลบรหัส "${shiftCode}" ออกจากฐานข้อมูล Master ใช่หรือไม่?\n(หากรหัสนี้เคยถูกใช้ในตารางเวรแล้ว ระบบจะป้องกันไม่ให้ลบ และแนะนำให้เปลี่ยนเป็น Inactive แทน)`)) return;
-  try {
-    const res = await api(`/api/shifts/${encodeURIComponent(shiftCode)}`, { method: 'DELETE' });
-    syncShiftMasterState(res.shifts || state.shifts, res.allShifts || state.allShifts);
-    showToast(`ลบรหัส ${shiftCode} ออกจาก Master เรียบร้อยแล้ว`, 'warning');
-    if (state.currentUnitId) await refreshAllCurrentUnitViews();
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
-
-// ==================== UNIT / WARD MASTER (SSOT) ====================
 function syncUnitsMasterState(activeUnits, allUnits) {
-  const uScope = state.currentUser?.rbac_role === 'HEAD_NURSE' ? (state.currentUser?.abac_unit_scope || []) : [];
-  if (Array.isArray(activeUnits)) {
-    state.units = uScope.length > 0 ? activeUnits.filter(u => uScope.includes(u.unit_id)) : activeUnits;
-  }
-  if (Array.isArray(allUnits)) {
-    state.allUnits = uScope.length > 0 ? allUnits.filter(u => uScope.includes(u.unit_id)) : allUnits;
-  } else if (Array.isArray(activeUnits)) {
-    state.allUnits = [...state.units];
-  }
-  if (!state.units.some(u => u.unit_id === state.currentUnitId)) {
-    state.currentUnitId = state.units[0]?.unit_id || '';
-  }
-  renderUnitSelectors();
-  renderUnitMasterTable();
+  window.UnitsShiftsMasterUiModule?.syncUnitsMasterState(activeUnits, allUnits);
 }
-
-window.toggleUnitMasterSort = function (key) {
-  if (!key) return;
-  const cur = state.unitMasterSort || { key: 'unit_code', dir: 'asc' };
-  if (cur.key === key) {
-    state.unitMasterSort = { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' };
-  } else {
-    state.unitMasterSort = { key, dir: 'asc' };
-  }
-  renderUnitMasterTable();
-};
 
 function renderUnitMasterTable() {
-  const tbody = document.getElementById('unit-master-tbody');
-  if (!tbody) return;
-  const rawList = (state.allUnits && state.allUnits.length > 0) ? state.allUnits : (state.units || []);
-  const sortCfg = state.unitMasterSort || { key: 'unit_code', dir: 'asc' };
-  document.querySelectorAll('#unit-master-table thead th.th-sortable[data-sort-key]').forEach(th => {
-    const k = th.dataset.sortKey;
-    th.setAttribute('aria-sort', k === sortCfg.key ? (sortCfg.dir === 'asc' ? 'ascending' : 'descending') : 'none');
-  });
-
-  const mult = sortCfg.dir === 'desc' ? -1 : 1;
-  const list = [...rawList].sort((a, b) => {
-    let cmp = 0;
-    if (sortCfg.key === 'bed_or_room_count') {
-      cmp = Number(a.bed_or_room_count ?? 0) - Number(b.bed_or_room_count ?? 0);
-    } else if (sortCfg.key === 'staff_count') {
-      cmp = Number(state.unitStaffCounts?.[a.unit_id] ?? 0) - Number(state.unitStaffCounts?.[b.unit_id] ?? 0);
-    } else if (sortCfg.key === 'is_active') {
-      cmp = (a.is_active !== false ? 0 : 1) - (b.is_active !== false ? 0 : 1);
-    } else if (sortCfg.key === 'unit_name') {
-      cmp = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
-    } else if (sortCfg.key === 'unit_type') {
-      cmp = String(a.unit_type || '').localeCompare(String(b.unit_type || ''), 'en', { numeric: true, sensitivity: 'base' });
-    } else {
-      cmp = String(a.unit_code || a.unit_id || '').localeCompare(String(b.unit_code || b.unit_id || ''), 'th', { numeric: true, sensitivity: 'base' });
-    }
-    if (cmp !== 0) return cmp * mult;
-    return String(a.unit_code || a.unit_id || '').localeCompare(String(b.unit_code || b.unit_id || ''), 'th', { numeric: true, sensitivity: 'base' });
-  });
-
-  const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
-  const addBtn = document.getElementById('btn-open-add-unit-master');
-  if (addBtn) addBtn.style.display = canAdmin ? '' : 'none';
-
-  if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding:18px; color:#94a3b8;">ยังไม่มีข้อมูลหอผู้ป่วย / แผนกใน Master — กด "+ เพิ่มหอผู้ป่วย / แผนก" เพื่อเริ่มต้น</td></tr>`;
-    return;
-  }
-
-  const typeMeta = {
-    WARD: { label: 'IPD Ward', cls: 'type-ward' },
-    ICU: { label: 'ICU', cls: 'type-icu' },
-    ER: { label: 'ER', cls: 'type-er' },
-    OPD: { label: 'OPD', cls: 'type-opd' }
-  };
-
-  tbody.innerHTML = list.map(u => {
-    const t = typeMeta[String(u.unit_type || 'WARD').toUpperCase()] || { label: u.unit_type || 'WARD', cls: 'type-ward' };
-    const { pastelClass } = getUnitVisualMeta(u);
-    const dotClass = pastelClass.replace('pastel-', 'dot-');
-    const isActive = u.is_active !== false;
-    const staffCount = state.unitStaffCounts?.[u.unit_id] ?? 0;
-    const zonesTxt = Array.isArray(u.zones_list) && u.zones_list.length > 0
-      ? u.zones_list.join(' • ')
-      : '';
-    const rnD = fmtRange(u.min_rn_day, u.max_rn_day);
-    const pnD = fmtRange(u.min_pn_day, u.max_pn_day);
-    const rnN = fmtRange(u.min_rn_night, u.max_rn_night);
-    const pnN = fmtRange(u.min_pn_night, u.max_pn_night);
-
-    const statusHtml = canAdmin
-      ? `<button type="button" class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" onclick="window.toggleUnitMasterStatus('${esc(u.unit_id)}', ${isActive ? 'false' : 'true'})" title="${isActive ? 'คลิกเพื่อปิดใช้งาน (Inactive)' : 'คลิกเพื่อเปิดใช้งาน (Active)'}"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</button>`
-      : `<span class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" style="cursor:default;"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
-
-    const actionsHtml = canAdmin
-      ? `<div style="display:inline-flex; gap:6px; align-items:center; justify-content:center;">
-          <button type="button" class="btn btn-xs btn-float-blue" onclick="window.openEditUnitMaster('${esc(u.unit_id)}')">แก้ไข</button>
-          <button type="button" class="btn btn-xs q-step-minus" onclick="window.deleteUnitMaster('${esc(u.unit_id)}')">ลบ</button>
-        </div>`
-      : '<span style="color:#94a3b8; font-size:11.5px;">อ่านอย่างเดียว</span>';
-
-    return `
-      <tr style="${!isActive ? 'opacity:0.65; background:#f8fafc;' : ''}">
-        <td>
-          <span style="display:inline-flex; align-items:center; gap:7px; font-weight:700; color:#0f172a;">
-            <span class="unit-color-dot ${dotClass}" aria-hidden="true"></span>
-            ${esc(u.unit_code || u.unit_id)}
-          </span>
-        </td>
-        <td>
-          <strong>${esc(u.unit_name)}</strong>
-          ${zonesTxt ? `<div class="unit-zones-sub">โซน: ${esc(zonesTxt)}</div>` : ''}
-        </td>
-        <td class="text-center"><span class="unit-type-badge ${t.cls}">${esc(t.label)}</span></td>
-        <td class="text-center" style="font-weight:600; color:#334155;">${esc(u.bed_or_room_count ?? 0)}</td>
-        <td class="text-center" style="font-weight:700; color:#0369a1;">${esc(staffCount)} คน</td>
-        <td style="font-size:12px; color:#334155;">
-          <div>D: <strong style="color:#3730a3;">RN ${esc(rnD)}</strong> • <strong style="color:#047857;">PN ${esc(pnD)}</strong></div>
-          <div>N: <strong style="color:#3730a3;">RN ${esc(rnN)}</strong> • <strong style="color:#047857;">PN ${esc(pnN)}</strong></div>
-        </td>
-        <td class="text-center">${statusHtml}</td>
-        <td class="text-center">${actionsHtml}</td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function setUnitModalStatusToggle(isActive) {
-  const hiddenEl = document.getElementById('unit-is-active');
-  const btnEl = document.getElementById('btn-unit-status-toggle');
-  const activeBool = Boolean(isActive);
-  if (hiddenEl) hiddenEl.value = activeBool ? 'true' : 'false';
-  if (btnEl) {
-    btnEl.classList.toggle('is-active', activeBool);
-    btnEl.classList.toggle('is-inactive', !activeBool);
-    btnEl.setAttribute('aria-pressed', activeBool ? 'true' : 'false');
-    btnEl.innerHTML = `<span class="status-dot"></span>${activeBool ? 'Active' : 'Inactive'}`;
-    btnEl.title = activeBool
-      ? 'สถานะ Active (คลิกเพื่อเปลี่ยนเป็น Inactive)'
-      : 'สถานะ Inactive (คลิกเพื่อเปิดใช้งาน Active)';
-  }
+  window.UnitsShiftsMasterUiModule?.renderUnitMasterTable();
 }
 
 function openUnitMasterModal(unitObj = null) {
-  const isEdit = Boolean(unitObj);
-  const titleEl = document.getElementById('modal-unit-title');
-  const submitBtn = document.getElementById('btn-unit-modal-submit');
-  if (titleEl) {
-    titleEl.textContent = isEdit
-      ? `แก้ไขหอผู้ป่วย / แผนก (${unitObj.unit_code || unitObj.unit_id})`
-      : 'เพิ่มหอผู้ป่วย / แผนกใหม่';
-  }
-  if (submitBtn) {
-    submitBtn.textContent = isEdit ? 'อัปเดตข้อมูลแผนก' : 'สร้างแผนก';
-  }
-
-  document.getElementById('unit-orig-id').value = unitObj?.unit_id || '';
-  const codeEl = document.getElementById('new-unit-code');
-  codeEl.value = unitObj?.unit_code || unitObj?.unit_id || '';
-  codeEl.disabled = false;
-
-  document.getElementById('new-unit-type').value = unitObj?.unit_type || 'WARD';
-  document.getElementById('new-unit-name').value = unitObj?.unit_name || '';
-  document.getElementById('new-unit-beds').value = Number(unitObj?.bed_or_room_count ?? 20);
-  document.getElementById('new-unit-default-off').value = Number(unitObj?.default_off_quota ?? 15);
-  document.getElementById('new-unit-zones').value = Array.isArray(unitObj?.zones_list) ? unitObj.zones_list.join(', ') : '';
-
-  document.getElementById('new-min-rn-d').value = Number(unitObj?.min_rn_day ?? 7);
-  document.getElementById('new-max-rn-d').value = Number(unitObj?.max_rn_day ?? unitObj?.min_rn_day ?? 8);
-  document.getElementById('new-min-pn-d').value = Number(unitObj?.min_pn_day ?? 4);
-  const maxPnDEl = document.getElementById('new-max-pn-d');
-  if (maxPnDEl) maxPnDEl.value = Number(unitObj?.max_pn_day ?? unitObj?.min_pn_day ?? 4);
-  document.getElementById('new-min-rn-n').value = Number(unitObj?.min_rn_night ?? 6);
-  const maxRnNEl = document.getElementById('new-max-rn-n');
-  if (maxRnNEl) maxRnNEl.value = Number(unitObj?.max_rn_night ?? unitObj?.min_rn_night ?? 6);
-  document.getElementById('new-min-pn-n').value = Number(unitObj?.min_pn_night ?? 4);
-  const maxPnNEl = document.getElementById('new-max-pn-n');
-  if (maxPnNEl) maxPnNEl.value = Number(unitObj?.max_pn_night ?? unitObj?.min_pn_night ?? 4);
-  const maxConsecEl = document.getElementById('new-unit-max-consecutive');
-  if (maxConsecEl) maxConsecEl.value = Number(unitObj?.max_consecutive_shifts ?? 4);
-  const maxConsecOffEl = document.getElementById('new-unit-max-consecutive-off');
-  if (maxConsecOffEl) maxConsecOffEl.value = Number(unitObj?.max_consecutive_off_days ?? 9);
-
-  setUnitModalStatusToggle(unitObj ? unitObj.is_active !== false : true);
-  document.getElementById('modal-unit').style.display = 'flex';
+  window.UnitsShiftsMasterUiModule?.openUnitMasterModal(unitObj);
 }
-
-window.openEditUnitMaster = function (unitId) {
-  const target = (state.allUnits || state.units || []).find(u => u.unit_id === unitId);
-  if (!target) return;
-  openUnitMasterModal(target);
-};
-
-window.toggleUnitMasterStatus = async function (unitId, nextActive) {
-  try {
-    const res = await api(`/api/units/${encodeURIComponent(unitId)}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ is_active: Boolean(nextActive) })
-    });
-    syncUnitsMasterState(res.units, res.allUnits);
-    showToast(`เปลี่ยนสถานะแผนก ${res.data?.unit_name || unitId} เป็น ${nextActive ? 'Active' : 'Inactive'} เรียบร้อยแล้ว`, 'success');
-    if (state.currentUnitId) await refreshAllCurrentUnitViews();
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
-
-window.deleteUnitMaster = async function (unitId) {
-  const target = (state.allUnits || state.units || []).find(u => u.unit_id === unitId);
-  if (!confirm(`ต้องการลบหอผู้ป่วย/แผนก "${target?.unit_name || unitId}" ออกจาก Master ใช่หรือไม่?\n(หากแผนกมีบุคลากรสังกัด ตารางเวร หรือประวัติคำขออยู่ ระบบจะป้องกันไม่ให้ลบ และแนะนำให้เปลี่ยนเป็น Inactive แทน)`)) return;
-  try {
-    const res = await api(`/api/units/${encodeURIComponent(unitId)}`, { method: 'DELETE' });
-    syncUnitsMasterState(res.units, res.allUnits);
-    showToast(`ลบแผนก ${target?.unit_name || unitId} ออกจาก Master เรียบร้อยแล้ว`, 'warning');
-    if (state.currentUnitId) await refreshAllCurrentUnitViews();
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
 
 function clearAlertFocusHighlights() {
   if (state._focusHighlightTimer) {
@@ -1738,6 +1362,8 @@ function renderRosterMatrix() {
   const simActive = Boolean(state.simulatePendingMode);
   const rowSummaryMap = {};
   state._rowSummaryMap = rowSummaryMap;
+  const cellTooltipMap = {};
+  state._cellTooltipMap = cellTooltipMap;
   const simToggleBtn = document.getElementById('btn-toggle-simulate-pending');
   const simCountBadge = document.getElementById('sim-pending-count-badge');
   if (simCountBadge) simCountBadge.textContent = String(pendingSim.totalPendingRequests || 0);
@@ -1807,18 +1433,17 @@ function renderRosterMatrix() {
     const isWeekend = dow === 0 || dow === 6;
     const isToday = iso === state.todayDate;
     const hol = (isLookback ? lookbackHolidayMap[iso] : monthHolidayMap[iso]) || null;
-    const mShort = isLookback ? `${THAI_MONTHS[dt.getMonth()].slice(0, 3)}.` : '';
     const isDividerEnd = isLookback && iso === lookbackLastIso;
-    const thTip = isLookback
-      ? ` title="${esc(`รอยต่อเดือนก่อน (${formatDMY(iso)})${hol ? ` • 🇹🇭 ${hol.holiday_name_th}` : ''} — ใช้ตรวจสอบเวรต่อเนื่องข้ามเดือนและรอยต่อกะ D/N`)}"`
-      : (hol
-        ? ` title="${esc(`🇹🇭 ${hol.holiday_name_th} (${formatDMY(iso)}) — ผู้ขึ้นเวร D/N ในวันนี้ได้รับเรตค่าเวรพิเศษ/OT อัตโนมัติ (คงโควตากะปกติ)`)}"`
-        : '');
-    return `<th class="day-th ${isLookback ? 'lookback-th' : ''} ${isDividerEnd ? 'lookback-divider-end' : ''} ${isWeekend ? 'weekend' : ''} ${hol ? 'thai-holiday' : ''} ${isToday ? 'today' : ''}" data-th-date="${esc(iso)}"${thTip}>
-      ${isLookback ? `<div style="font-size:8.5px; font-weight:700; color:#64748b; line-height:1;">${esc(mShort)}</div>` : ''}
+    const thTip = (isLookback && !hol)
+      ? ` title="${esc(`รอยต่อเดือนก่อน (${formatDMY(iso)}) — ใช้ตรวจสอบเวรต่อเนื่องข้ามเดือนและรอยต่อกะ D/N`)}"`
+      : '';
+    const holAttrs = hol
+      ? ` data-holiday-name="${esc(hol.holiday_name_th || 'วันหยุดราชการ')}"${isLookback ? ' data-holiday-lookback="1"' : ''}`
+      : '';
+    return `<th class="day-th ${isLookback ? 'lookback-th' : ''} ${isDividerEnd ? 'lookback-divider-end' : ''} ${isWeekend ? 'weekend' : ''} ${hol ? 'thai-holiday' : ''} ${isToday ? 'today' : ''}" data-th-date="${esc(iso)}"${thTip}${holAttrs}>
       <div>${dayNum}</div>
       <div style="font-size:10px; font-weight:500;">${THAI_DOW_SHORT[dow]}</div>
-      ${hol ? `<span class="hol-dot-badge" title="${esc(hol.holiday_name_th)}">🇹🇭</span>` : ''}
+      ${hol ? `<span class="hol-dot-badge">🇹🇭</span>` : ''}
     </th>`;
   };
 
@@ -1848,13 +1473,48 @@ function renderRosterMatrix() {
   const totalCols = allDisplayDays.length + 6;
   const dateSpanCols = allDisplayDays.length + 1;
 
-  const resultSubColsHtml = `
-      <th class="sum-col sum-subcol-th" title="จำนวนเวร D (07:00-19:00)">D</th>
-      <th class="sum-col sum-subcol-th" title="จำนวนเวร N (19:00-07:00)">N</th>
-      <th class="sum-col sum-subcol-th" title="จำนวนเวรล่วงเวลา OT">OT</th>
-      <th class="sum-col sum-subcol-th" style="min-width:48px;" title="วันหยุดใช้ไป / โควตาการหยุด (คลิกตัวเลขเพื่อไฮไลต์วันหยุด)">หยุด/โควตา</th>
-      <th class="sum-col sum-subcol-th" style="min-width:36px;" title="ชั่วโมงทำงานรวม (กะละ 12 ชม.)">ชม.</th>
+  const buildResultSubColsHtml = (rowspanAttr = '') => `
+      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวร D (07:00-19:00)">D</th>
+      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวร N (19:00-07:00)">N</th>
+      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวรล่วงเวลา OT">OT</th>
+      <th${rowspanAttr} class="sum-col sum-subcol-th" style="min-width:48px;" title="วันหยุดใช้ไป / โควตาการหยุด (คลิกตัวเลขเพื่อไฮไลต์วันหยุด)">หยุด/โควตา</th>
+      <th${rowspanAttr} class="sum-col sum-subcol-th" style="min-width:36px;" title="ชั่วโมงทำงานรวม (กะละ 12 ชม.)">ชม.</th>
   `;
+
+  const hasLookbackCols = lookbackDays.length > 0;
+  const lookbackMonthLabel = hasLookbackCols
+    ? (window.SmartNurseUI?.formatThaiMonthLabel
+      ? window.SmartNurseUI.formatThaiMonthLabel(lookbackDays[0].slice(0, 7))
+      : THAI_MONTHS[new Date(`${lookbackDays[0]}T00:00:00`).getMonth()])
+    : '';
+  const currentMonthLabel = days.length > 0
+    ? (window.SmartNurseUI?.formatThaiMonthLabel
+      ? window.SmartNurseUI.formatThaiMonthLabel(days[0].slice(0, 7))
+      : THAI_MONTHS[new Date(`${days[0]}T00:00:00`).getMonth()])
+    : '';
+
+  const buildDateHeaderRowsHtml = (staffLabel, { isPnSubhead = false } = {}) => {
+    const staffCls = isPnSubhead ? 'sticky-col-staff pn-subhead-staff' : 'sticky-col-staff';
+    const rowClsAttr = isPnSubhead ? ' class="pn-date-header-row"' : '';
+    if (!hasLookbackCols) {
+      return `
+      <tr${rowClsAttr}>
+        <th class="${staffCls}">${staffLabel}</th>
+        ${dayHeaders}
+        ${buildResultSubColsHtml('')}
+      </tr>`;
+    }
+    return `
+      <tr class="lookback-month-banner-row${isPnSubhead ? ' pn-date-header-row' : ''}">
+        <th rowspan="2" class="${staffCls}">${staffLabel}</th>
+        <th colspan="${lookbackDays.length}" class="lookback-month-th lookback-divider-end" title="รอยต่อ 6 วันสุดท้ายของเดือน${esc(lookbackMonthLabel)}">${esc(lookbackMonthLabel)}</th>
+        <th colspan="${days.length}" class="current-month-th">${esc(currentMonthLabel)}</th>
+        ${buildResultSubColsHtml(' rowspan="2"')}
+      </tr>
+      <tr class="lookback-days-subrow${isPnSubhead ? ' pn-date-header-row' : ''}">
+        ${dayHeaders}
+      </tr>`;
+  };
 
   thead.innerHTML = showRn
     ? `
@@ -1862,22 +1522,14 @@ function renderRosterMatrix() {
         <td colspan="${dateSpanCols}"><div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;"><span>กลุ่มพยาบาลวิชาชีพ (<span style="color:#3730a3;">RN — Registered Nurse</span>) • จำนวน ${rnStaff.length} คน</span><button type="button" class="roster-rules-trigger-btn no-print" data-open-roster-rules="1" title="ดูกฎรูปแบบการลงกะ (คลิกเปิดและลากย้ายหน้าต่างได้)" aria-label="ดูกฎรูปแบบการลงกะ">${ICONS.clipboardImg(16)}</button></div></td>
         <th colspan="5" class="sum-col sum-group-th" title="สรุปผลจำนวนเวร วันหยุด และชั่วโมงทำงานประจำเดือน">Result</th>
       </tr>
-      <tr>
-        <th class="sticky-col-staff">รายชื่อพยาบาลวิชาชีพ (RN)</th>
-        ${dayHeaders}
-        ${resultSubColsHtml}
-      </tr>
+      ${buildDateHeaderRowsHtml('รายชื่อพยาบาลวิชาชีพ (RN)')}
     `
     : `
       <tr class="group-divider-row pn-group">
         <td colspan="${dateSpanCols}"><div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;"><span>กลุ่มผู้ช่วยพยาบาล (<span style="color:#047857;">PN — Practical Nurse</span>) • จำนวน ${pnStaff.length} คน</span><button type="button" class="roster-rules-trigger-btn no-print" data-open-roster-rules="1" title="ดูกฎรูปแบบการลงกะ (คลิกเปิดและลากย้ายหน้าต่างได้)" aria-label="ดูกฎรูปแบบการลงกะ">${ICONS.clipboardImg(16)}</button></div></td>
         <th colspan="5" class="sum-col sum-group-th" title="สรุปผลจำนวนเวร วันหยุด และชั่วโมงทำงานประจำเดือน">Result</th>
       </tr>
-      <tr class="pn-date-header-row">
-        <th class="sticky-col-staff pn-subhead-staff">รายชื่อผู้ช่วยพยาบาล (PN)</th>
-        ${dayHeaders}
-        ${resultSubColsHtml}
-      </tr>
+      ${buildDateHeaderRowsHtml('รายชื่อผู้ช่วยพยาบาล (PN)', { isPnSubhead: true })}
     `;
 
   const renderStaffRows = (list) => list.map(st => {
@@ -1905,8 +1557,13 @@ function renderRosterMatrix() {
       const isOt = Boolean(cell?.is_overtime);
 
       const shiftDef = code ? state.shiftMap?.[code] : null;
-      const tooltipParts = [`${st.full_name} (${st.staff_type}) • ${formatDMY(iso)}${isLookback ? ' (รอยต่อเดือนก่อน)' : ''}`];
-      if (hol) tooltipParts.push(`🇹🇭 วันหยุด: ${hol.holiday_name_th}`);
+      const tipTitleText = `${st.full_name} (${st.staff_type}) • ${formatDMY(iso)}${isLookback ? ' (รอยต่อเดือนก่อน)' : ''}`;
+      const tooltipParts = [tipTitleText];
+      const tipMetaRows = [];
+      if (hol) {
+        tooltipParts.push(`🇹🇭 วันหยุด: ${hol.holiday_name_th}`);
+        tipMetaRows.push({ icon: '🇹🇭', text: `วันหยุด: ${hol.holiday_name_th}`, tone: 'highlight' });
+      }
       const simDisplayCode = (simCell && simCell.shift_code && simCell.shift_code !== 'SWAP')
         ? simCell.shift_code
         : '';
@@ -1919,7 +1576,7 @@ function renderRosterMatrix() {
       const customWindowHrs = customWin ? customWin.hours : null;
       const rawZoneText = (!simDisplayCode && cell?.assigned_zone) ? String(cell.assigned_zone).trim() : '';
       const rawNoteText = (!simDisplayCode && cell?.note) ? String(cell.note).trim() : '';
-      const isAutoFilledCell = Boolean(!isLookback && !simDisplayCode && cell && isAutoFillNote(rawNoteText));
+      const isAutoFilledCell = Boolean(!simDisplayCode && cell && isAutoFillNote(rawNoteText));
       const isSystemNote = rawNoteText.startsWith('นำเข้า') || rawNoteText.startsWith('อนุมัติ') || isAutoFilledCell;
       const isInChargeDefaultZone = rawZoneText === DUTY_ROLE_LABELS.IN_CHARGE_ZONE || rawZoneText === 'หัวหน้าเวรรวม (In-Charge)';
       const cellCustomColor = (!simDisplayCode && cell?.badge_color && /^#[0-9a-fA-F]{6}$/.test(cell.badge_color))
@@ -1944,41 +1601,100 @@ function renderRosterMatrix() {
         else if (cell?.is_adhoc && rawZoneText && !isInChargeDefaultZone) chipLabelText = rawZoneText;
       }
 
+      let tipSeriesLabel = '';
+      let tipSeriesValue = '';
       if (isAdhocCell) {
         const activityLabel = rawZoneText && !isInChargeDefaultZone ? rawZoneText : chipLabelText;
+        tipSeriesLabel = 'กิจกรรม (Ad-Hoc)';
+        tipSeriesValue = activityLabel || displayCode || '-';
         if (activityLabel) tooltipParts.push(`📌 กิจกรรม (Ad-Hoc): ${activityLabel}`);
         if (hasCustomWindow) {
-          tooltipParts.push(`🕒 ช่วงเวลา (Ad-Hoc): ${cell.custom_start_time}–${cell.custom_end_time} น. (${customWindowHrs} ชม. • ฐานกะ ${code})`);
+          const winText = `ช่วงเวลา (Ad-Hoc): ${cell.custom_start_time}–${cell.custom_end_time} น. (${customWindowHrs} ชม. • ฐานกะ ${code})`;
+          tooltipParts.push(`🕒 ${winText}`);
+          tipMetaRows.push({ icon: '🕒', text: winText, tone: 'default' });
         } else if (code) {
           const shiftDesc = shiftDef
             ? `${shiftDef.shift_name_th || code}${(shiftDef.start_time && shiftDef.end_time) ? ` (${shiftDef.start_time}-${shiftDef.end_time})` : ''}`
             : `${code}${code === 'D' ? ' (07:00-19:00)' : (code === 'N' ? ' (19:00-07:00)' : '')}`;
-          tooltipParts.push(`ฐานกะ (Ad-Hoc): ${code} — ${shiftDesc}`);
+          const baseText = `ฐานกะ (Ad-Hoc): ${code} — ${shiftDesc}`;
+          tooltipParts.push(baseText);
+          tipMetaRows.push({ icon: '📌', text: baseText, tone: 'default' });
         }
       } else if (code) {
         const shiftDesc = shiftDef
           ? `${shiftDef.shift_name_th || code}${(shiftDef.start_time && shiftDef.end_time) ? ` (${shiftDef.start_time}-${shiftDef.end_time})` : ''}`
           : `${code}${code === 'D' ? ' (07:00-19:00)' : (code === 'N' ? ' (19:00-07:00)' : '')}`;
+        tipSeriesLabel = `เวร ${code}`;
+        tipSeriesValue = shiftDesc;
         tooltipParts.push(`เวร: ${code} — ${shiftDesc}`);
+      } else if (simDisplayCode) {
+        const simDesc = displayShiftDef
+          ? `${displayShiftDef.shift_name_th || simDisplayCode}${(displayShiftDef.start_time && displayShiftDef.end_time) ? ` (${displayShiftDef.start_time}-${displayShiftDef.end_time})` : ''}`
+          : simDisplayCode;
+        tipSeriesLabel = `จำลองคำขอ ${simDisplayCode}`;
+        tipSeriesValue = simDesc;
       }
       if (simCell) {
         const simStatusText = simCell.queue_status === 'WAITLIST'
           ? `คิวสำรอง/เกินโควตา (${simCell.queue_label})`
           : `อยู่ในโควตา (${simCell.queue_label})`;
-        tooltipParts.push(`[จำลองคำขอรออนุมัติ] ขอลง "${simCell.shift_code}" • ${simStatusText}${simCell.reason ? ` • เหตุผล: ${simCell.reason}` : ''}`);
+        const simMsg = `[จำลองคำขอรออนุมัติ] ขอลง "${simCell.shift_code}" • ${simStatusText}${simCell.reason ? ` • เหตุผล: ${simCell.reason}` : ''}`;
+        tooltipParts.push(simMsg);
+        if (!tipSeriesLabel) {
+          tipSeriesLabel = 'จำลองคำขอรออนุมัติ';
+          tipSeriesValue = `ขอลง "${simCell.shift_code}" (${simStatusText})`;
+        } else {
+          tipMetaRows.push({ icon: '🕒', text: simMsg, tone: 'sim' });
+        }
       }
-      if (extCell) tooltipParts.push(`📌 ติดเวร "${extCell.shift_code}" ที่แผนก ${extCell.unit_name} (ห้ามลงซ้อนข้ามแผนก)`);
-      if (!isLookback && hol && (code === 'D' || code === 'N')) tooltipParts.push('คิดค่าเวรเรตวันหยุดพิเศษ/OT อัตโนมัติ');
-      if (isInCharge) tooltipParts.push(`${DUTY_ROLE_LABELS.IN_CHARGE} (RN)`);
-      if (!isAdhocCell && rawZoneText) tooltipParts.push(`กิจกรรม/โซน: ${rawZoneText}`);
-      if (isOt) tooltipParts.push('เวรล่วงเวลา (OT)');
+      if (extCell) {
+        const extMsg = `ติดเวร "${extCell.shift_code}" ที่แผนก ${extCell.unit_name} (ห้ามลงซ้อนข้ามแผนก)`;
+        tooltipParts.push(`📌 ${extMsg}`);
+        if (!tipSeriesLabel) {
+          tipSeriesLabel = `ติดเวร ${extCell.shift_code} ต่างแผนก`;
+          tipSeriesValue = `${extCell.unit_name} (ห้ามลงซ้อนข้ามแผนก)`;
+        } else {
+          tipMetaRows.push({ icon: '📌', text: extMsg, tone: 'warn' });
+        }
+      }
+      if (!isLookback && hol && (code === 'D' || code === 'N')) {
+        const holPayMsg = 'คิดค่าเวรเรตวันหยุดพิเศษ/OT อัตโนมัติ';
+        tooltipParts.push(holPayMsg);
+        tipMetaRows.push({ icon: '💰', text: holPayMsg, tone: 'highlight' });
+      }
+      if (isInCharge) {
+        const icMsg = `${DUTY_ROLE_LABELS.IN_CHARGE} (RN)`;
+        tooltipParts.push(icMsg);
+        tipMetaRows.push({ icon: '⭐', text: icMsg, tone: 'highlight' });
+      }
+      if (!isAdhocCell && rawZoneText) {
+        const zoneMsg = `กิจกรรม/โซน: ${rawZoneText}`;
+        tooltipParts.push(zoneMsg);
+        tipMetaRows.push({ icon: '📍', text: zoneMsg, tone: 'default' });
+      }
+      if (isOt) {
+        const otMsg = 'เวรล่วงเวลา (OT)';
+        tooltipParts.push(otMsg);
+        tipMetaRows.push({ icon: '⚡', text: otMsg, tone: 'warn' });
+      }
       if (isAutoFilledCell) {
         const cleanAutoReason = stripAutoFillPrefix(rawNoteText) || 'เติมกะให้ครบเกณฑ์ชั่วโมงและสมดุล D:N';
         tooltipParts.push(`✦ จัดเติมอัตโนมัติโดยระบบ: ${cleanAutoReason}`);
+        tipMetaRows.push({ icon: '✦', text: `จัดเติมอัตโนมัติโดยระบบ: ${cleanAutoReason}`, tone: 'autofill' });
       } else if (rawNoteText) {
-        tooltipParts.push(`${isAdhocCell ? 'ตัวย่อ/รายละเอียด' : 'ตัวย่อ/หมายเหตุ'}: ${rawNoteText}`);
+        const noteMsg = `${isAdhocCell ? 'ตัวย่อ/รายละเอียด' : 'ตัวย่อ/หมายเหตุ'}: ${rawNoteText}`;
+        tooltipParts.push(noteMsg);
+        tipMetaRows.push({ icon: '📝', text: noteMsg, tone: 'default' });
       }
-      warns.forEach(w => tooltipParts.push(`⚠️ ${formatDisplayTextDates(w.message)}`));
+      warns.forEach(w => {
+        const wMsg = formatDisplayTextDates(w.message);
+        tooltipParts.push(`⚠️ ${wMsg}`);
+        tipMetaRows.push({
+          icon: '⚠️',
+          text: wMsg,
+          tone: w.severity === 'CRITICAL' ? 'crit' : 'warn'
+        });
+      });
 
       const isCustomCode = Boolean(cellCustomColor) || (displayCode && !BUILTIN_SHIFT_CHIP_CODES.has(displayCode));
       const pillVisual = displayCode ? getShiftPillVisual(displayCode, cellCustomColor) : null;
@@ -1986,6 +1702,20 @@ function renderRosterMatrix() {
         ? ` style="--chip-bg:${esc(pillVisual.bg)}; --chip-color:${esc(pillVisual.fg)};"`
         : '';
       const showActualMarks = Boolean(code && displayCode === code);
+
+      if (!tipSeriesLabel) {
+        tipSeriesLabel = 'สถานะ';
+        tipSeriesValue = isLookback ? 'รอยต่อเดือนก่อน (ไม่มีเวร)' : 'ยังไม่ได้จัดเวร (ดับเบิลคลิกเพื่อลงเวร)';
+      }
+      const tipSwatchColor = pillVisual?.bg
+        || (simCell ? '#7c3aed' : (extCell ? '#64748b' : '#cbd5e1'));
+      cellTooltipMap[`${st.staff_id}|${iso}`] = {
+        title: tipTitleText,
+        swatchColor: tipSwatchColor,
+        seriesLabel: tipSeriesLabel,
+        seriesValue: tipSeriesValue,
+        metaRows: tipMetaRows
+      };
 
       const simClockHtml = simCell
         ? `<span class="sim-clock-mark" aria-hidden="true">${ICONS.simClockSvg()}</span>`
@@ -2001,22 +1731,22 @@ function renderRosterMatrix() {
 
       const chipHtml = displayCode
         ? (useInChargeStarChip
-          ? `<span class="shift-chip ${isCustomCode ? 's-custom' : `s-${esc(displayCode)}`} is-incharge-star"${customStyleAttr} title="${esc(DUTY_ROLE_LABELS.IN_CHARGE)} (RN)">
+          ? `<span class="shift-chip ${isCustomCode ? 's-custom' : `s-${esc(displayCode)}`} is-incharge-star${showActualMarks && isOt ? ' is-ot-chip' : ''}"${customStyleAttr}>
               ${simClockHtml}
               ${inChargeStarSvg}
               <span class="incharge-star-label">${esc(chipLabelText)}</span>
-              ${showActualMarks && isOt ? '<span class="ot-dot">OT</span>' : ''}
+              ${showActualMarks && isOt ? ICONS.otBadgeHtml('ot-dot', 14, false) : ''}
             </span>`
-          : `<span class="shift-chip ${isCustomCode ? 's-custom' : `s-${esc(displayCode)}`} ${isAdhocCell ? 's-adhoc' : ''}"${customStyleAttr}>
+          : `<span class="shift-chip ${isCustomCode ? 's-custom' : `s-${esc(displayCode)}`} ${isAdhocCell ? 's-adhoc' : ''}${showActualMarks && isOt ? ' is-ot-chip' : ''}"${customStyleAttr}>
               ${simClockHtml}
               ${esc(chipLabelText)}
-              ${showActualMarks && isInCharge ? `<span class="star-mark" title="${esc(DUTY_ROLE_LABELS.IN_CHARGE)} (RN)">${ICONS.starImg(11, 'display:block;')}</span>` : ''}
-              ${showActualMarks && isOt ? '<span class="ot-dot">OT</span>' : ''}
+              ${showActualMarks && isInCharge ? `<span class="star-mark">${ICONS.starImg(11, 'display:block;')}</span>` : ''}
+              ${showActualMarks && isOt ? ICONS.otBadgeHtml('ot-dot', 14, false) : ''}
             </span>`)
         : (simCell
           ? `<span class="shift-chip s-custom" style="--chip-bg:#7c3aed; --chip-color:#ffffff;">${simClockHtml}⇄</span>`
           : (extCell
-            ? `<span class="cross-unit-badge" title="${esc(extCell.unit_name)}">${esc(extCell.shift_code)}<small>${esc(extCell.unit_name)}</small></span>`
+            ? `<span class="cross-unit-badge">${esc(extCell.shift_code)}<small>${esc(extCell.unit_name)}</small></span>`
             : `<span style="color:#cbd5e1;">·</span>`));
 
       const autoFillCornerHtml = isAutoFilledCell
@@ -2030,12 +1760,8 @@ function renderRosterMatrix() {
         data-ot="${showActualMarks && isOt ? '1' : '0'}"
         data-adhoc="${isAdhocCell ? '1' : '0'}"
         data-autofill="${isAutoFilledCell ? '1' : '0'}"
-        title="${esc(tooltipParts.join(' | '))}">${autoFillCornerHtml}${chipHtml}</td>`;
+        aria-label="${esc(tooltipParts.join(' | '))}">${autoFillCornerHtml}${chipHtml}</td>`;
     }).join('');
-
-    const subText = st.staff_type === 'RN'
-      ? `${st.clinical_ladder} • ${st.license_no || 'ไม่ระบุใบอนุญาต'}`
-      : `${st.clinical_ladder} • ผู้ช่วยพยาบาล`;
 
     const overQuota = stStat.used_off_total > stStat.off_quota;
     const quotaColor = overQuota ? '#dc2626' : '#0f172a';
@@ -2085,15 +1811,17 @@ function renderRosterMatrix() {
     const fmtDelta = fmtSigned;
 
     const stdMonthlyHours = Number(d.evaluation?.standardMonthlyHours || 0);
+    const personalMinHours = window.SmartNurseUI.resolveStaffMinHours(stStat, stdMonthlyHours);
+    const leaveDeductionHours = Number(stStat.leave_deduction_hours || 0);
     const stdWorkdays = Number(d.evaluation?.standardWorkdays || 0);
-    const isShortHours = stdMonthlyHours > 0 && stStat.total_hours < stdMonthlyHours;
+    const isShortHours = personalMinHours > 0 && stStat.total_hours < personalMinHours;
     const dnDiff = Number(stStat.count_d || 0) - Number(stStat.count_n || 0);
     const absDnDiff = Math.abs(dnDiff);
     const totalDnShifts = Number(stStat.count_d || 0) + Number(stStat.count_n || 0);
     const dnDiffText = fmtSigned(dnDiff);
     const showDnDelta = totalDnShifts >= 4 && absDnDiff >= 4;
     const dnDeltaColor = absDnDiff >= 5 ? '#dc2626' : '#b45309';
-    const hoursColor = isShortHours ? '#c2410c' : '#0f172a';
+    const hoursColor = isShortHours ? '#dc2626' : '#16a34a';
 
     // เก็บข้อมูลสรุปรายบุคคลไว้เป็น SSOT สำหรับหน้าต่างดับเบิลคลิกดูรายละเอียด (#sum-detail-popover)
     rowSummaryMap[st.staff_id] = {
@@ -2106,10 +1834,13 @@ function renderRosterMatrix() {
       count_ot: Number(stStat.count_ot || 0),
       count_in_charge: Number(stStat.count_in_charge || 0),
       count_holiday_work: Number(stStat.count_holiday_work || 0),
+      count_leave: Number(stStat.count_leave || 0),
+      leave_deduction_hours: leaveDeductionHours,
       used_off_total: Number(stStat.used_off_total || 0),
       off_quota: Number(stStat.off_quota || 0),
       total_hours: Number(stStat.total_hours || 0),
       std_monthly_hours: stdMonthlyHours,
+      personal_min_hours: personalMinHours,
       std_workdays: stdWorkdays,
       dn_diff: dnDiff,
       row_sim_count: rowSimCount,
@@ -2137,14 +1868,13 @@ function renderRosterMatrix() {
           <div class="staff-cell-meta">
             <div style="min-width:0;">
               <div class="staff-name-line" title="${esc(st.full_name)}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
-              <div class="staff-sub-line">${esc(subText)}${st.is_float_pool ? ' • 🔄 Float' : ''}</div>
             </div>
           </div>
         </td>
         ${dayTds}
         <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="D" style="color:#0369a1;" title="${esc(dTitle)}"><div>${stStat.count_d}</div>${simActive && simDeltaD !== 0 ? `<div class="sum-sim-delta no-print">${esc(fmtDelta(simDeltaD))}</div>` : ''}</td>
         <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="N" style="color:#3730a3;" title="${esc(nTitle)}"><div>${stStat.count_n}</div>${simActive && simDeltaN !== 0 ? `<div class="sum-sim-delta no-print">${esc(fmtDelta(simDeltaN))}</div>` : ''}</td>
-        <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="OT" style="color:#d97706;" title="${esc(sumCellHint)}">${stStat.count_ot}</td>
+        <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="OT" style="color:#ffcc00;" title="${esc(sumCellHint)}">${stStat.count_ot}</td>
         <td class="sum-col sum-filter-cell" data-quota-staff="${esc(st.staff_id)}" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="OFF" style="color:${quotaColor};" title="${esc(offTitle)}"><div>${stStat.used_off_total}/${stStat.off_quota}</div>${simActive && simDeltaOff !== 0 ? `<div class="sum-sim-delta no-print ${simTotalOff > stStat.off_quota ? 'is-over' : ''}">${esc(fmtDelta(simDeltaOff))}</div>` : ''}</td>
         <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="HOURS" style="color:${hoursColor};" title="${esc(hoursTitle)}"><div>${stStat.total_hours}</div>${simActive && simDeltaHours !== 0 ? `<div class="sum-sim-delta no-print ${stdMonthlyHours > 0 && simTotalHours >= stdMonthlyHours ? 'is-ok' : ''}">→${simTotalHours}</div>` : (showDnDelta ? `<div class="sum-dn-delta" style="color:${dnDeltaColor};">Δ${esc(dnDiffText)}</div>` : '')}</td>
       </tr>
@@ -2158,11 +1888,7 @@ function renderRosterMatrix() {
         <td colspan="${dateSpanCols}"><div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;"><span>กลุ่มผู้ช่วยพยาบาล (<span style="color:#047857;">PN — Practical Nurse</span>) • จำนวน ${pnStaff.length} คน</span><button type="button" class="roster-rules-trigger-btn no-print" data-open-roster-rules="1" title="ดูกฎรูปแบบการลงกะ (คลิกเปิดและลากย้ายหน้าต่างได้)" aria-label="ดูกฎรูปแบบการลงกะ">${ICONS.clipboardImg(16)}</button></div></td>
         <th colspan="5" class="sum-col sum-group-th" title="สรุปผลจำนวนเวร วันหยุด และชั่วโมงทำงานประจำเดือน">Result</th>
       </tr>
-      <tr class="pn-date-header-row">
-        <th class="sticky-col-staff pn-subhead-staff">รายชื่อผู้ช่วยพยาบาล (PN)</th>
-        ${dayHeaders}
-        ${resultSubColsHtml}
-      </tr>
+      ${buildDateHeaderRowsHtml('รายชื่อผู้ช่วยพยาบาล (PN)', { isPnSubhead: true })}
       ${renderStaffRows(pnStaff)}
     `;
   } else if (showRn) {
@@ -2363,7 +2089,7 @@ function renderRosterMatrix() {
   applyColGreenHighlight();
   window.DeficitAutoFillModule?.updateToolbarBadge(d);
 
-  // อัปเดตตัวเลขจำนวนช่องที่ระบบเติมอัตโนมัติในคู่มือสัญลักษณ์ (หน้าต่าง clipboard.png)
+  // อัปเดตตัวเลขจำนวนช่องที่ระบบเติมอัตโนมัติในคู่มือสัญลักษณ์ (หน้าต่าง schedule.png)
   const autoFillCntEl = document.getElementById('autofill-legend-count');
   if (autoFillCntEl) {
     let autoFillCount = 0;
@@ -2376,7 +2102,7 @@ function renderRosterMatrix() {
     autoFillCntEl.textContent = String(autoFillCount);
   }
 
-  // อัปเดตสัญลักษณ์และจำนวนช่องคำขอรออนุมัติ (นาฬิกา) ในคู่มือสัญลักษณ์ (หน้าต่าง clipboard.png)
+  // อัปเดตสัญลักษณ์และจำนวนช่องคำขอรออนุมัติ (นาฬิกา) ในคู่มือสัญลักษณ์ (หน้าต่าง schedule.png)
   const simClockLegendIconEl = document.getElementById('sim-clock-legend-icon');
   if (simClockLegendIconEl && !simClockLegendIconEl.dataset.ssotBound) {
     simClockLegendIconEl.innerHTML = ICONS.simClockSvg(15);
@@ -2390,6 +2116,7 @@ function renderRosterMatrix() {
     }
     simClockCntEl.textContent = String(totalPendingCells);
   }
+  updateRulesPopoverMonthlyHours(d);
   // ซิงก์หน้าต่างสรุปรายบุคคล (#sum-detail-popover) ให้ตรงกับข้อมูลล่าสุดเสมอหากเปิดค้างอยู่
   if (typeof refreshOpenSumDetailPopover === 'function') {
     refreshOpenSumDetailPopover();
@@ -2483,7 +2210,16 @@ function clearEmptyBrushHintTimer() {
   }
 }
 
+function hideCellHoverTooltip() {
+  window.RosterPopoversModule?.hideCellHoverTooltip();
+}
+
+function showCellHoverTooltip(tdEl) {
+  window.RosterPopoversModule?.showCellHoverTooltip(tdEl);
+}
+
 function closeCellContextMenu() {
+  hideCellHoverTooltip();
   const menuEl = document.getElementById('cell-context-menu');
   if (menuEl) {
     menuEl.style.display = 'none';
@@ -2725,6 +2461,7 @@ async function applyBrushToCell(staffId, dateStr, overrideBrush = null) {
         ? DUTY_ROLE_LABELS.IN_CHARGE_ZONE
         : ((existing.assigned_zone === DUTY_ROLE_LABELS.IN_CHARGE_ZONE || existing.assigned_zone === 'หัวหน้าเวรรวม (In-Charge)') ? '' : (existing.assigned_zone || '')),
       is_overtime: existing.is_overtime,
+      ot_in_quota: Boolean(existing.ot_in_quota),
       note: existing.note || '',
       badge_color: existing.badge_color || '',
       custom_start_time: existing.custom_start_time || '',
@@ -2944,17 +2681,6 @@ async function loadDailyDutyBoard() {
   const dateStr = state.dailyBoardDate || state.todayDate;
   const res = await api(`/api/roster/on-duty?unitId=${encodeURIComponent(state.currentUnitId)}&date=${encodeURIComponent(dateStr)}`);
 
-  const holBanner = document.getElementById('daily-holiday-banner');
-  if (holBanner) {
-    if (res.holiday) {
-      holBanner.style.display = 'block';
-      holBanner.innerHTML = `🇹🇭 <strong>วันหยุดราชการ/นักขัตฤกษ์ (${esc(formatDMY(res.targetDate))}): ${esc(res.holiday.holiday_name_th)}</strong> — บุคลากรที่ขึ้นเวร D และเวร N ในวันนี้ถูกดึงไปคำนวณค่าเวรเรตพิเศษ/OT โดยอัตโนมัติ (คงเกณฑ์โควตากะปกติ)`;
-    } else {
-      holBanner.style.display = 'none';
-      holBanner.innerHTML = '';
-    }
-  }
-
   const liveEl = document.getElementById('live-on-duty-banner');
   const live = res.liveNow;
   const inChargeTxt = live.inCharge
@@ -2989,7 +2715,7 @@ async function loadDailyDutyBoard() {
           <div style="font-weight:700; font-size:13px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
             <span>${item.duty_role === 'IN_CHARGE' ? ICONS.starImg(14, 'vertical-align:-0.18em; margin-right:4px;') : ''}${esc(item.full_name)}</span>
             <small style="color:#64748b; font-weight:600;">(${esc(item.clinical_ladder)})</small>
-            ${item.is_overtime ? '<span style="background:#f97316;color:#fff;font-size:10px;padding:1px 5px;border-radius:4px;">OT</span>' : ''}
+            ${item.is_overtime ? '<span style="color:#ffcc00;font-size:11px;font-weight:800;">OT</span>' : ''}
           </div>
           <div style="font-size:11.5px; color:#475569; margin-top:2px;">
             บทบาท: <strong>${esc(item.duty_role)}</strong>
@@ -3008,435 +2734,37 @@ async function loadDailyDutyBoard() {
   renderShiftColumn(res.nightShiftRoster, 'daily-n-counts', 'daily-n-list');
 }
 
-// ==================== TAB 3: SHIFT BOOKING, PRE-OFF (<=9 DAYS) & SWAPS ====================
+// ==================== TAB 3 & TAB 4 DELEGATORS (swap-queue-ui.js & staff-accounts-ui.js) ====================
 function populateSwapFormSelects() {
-  const d = state.rosterData;
-  if (!d) return;
-  const reqSel = document.getElementById('swap-requester-id');
-  if (!reqSel) return;
-
-  const unitNameMap = {};
-  for (const u of (state.units || [])) unitNameMap[u.unit_id] = u.unit_name;
-  const poolList = (d.allPoolStaff && d.allPoolStaff.length > 0) ? d.allPoolStaff : (d.staff || []);
-
-  const prevVal = reqSel.value;
-  if (poolList.length === 0) {
-    reqSel.innerHTML = `<option value="">-- ยังไม่มีรายชื่อพยาบาลในระบบ --</option>`;
-  } else {
-    reqSel.innerHTML = poolList.map(s => {
-      const uid = s.assigned_units?.[0] || s.primary_unit_id || '';
-      const uLbl = uid ? ` • ${unitNameMap[uid] || uid}` : ' • ยังไม่สังกัดแผนก';
-      return `<option value="${esc(s.staff_id)}">[${esc(s.staff_type)}] ${esc(s.full_name)} (${esc(s.clinical_ladder)}${esc(uLbl)})</option>`;
-    }).join('');
-  }
-  if (prevVal && poolList.some(s => s.staff_id === prevVal)) {
-    reqSel.value = prevVal;
-  }
-
-  const reqDateEl = document.getElementById('swap-requester-date');
-  const reqEndEl = document.getElementById('swap-requester-end-date');
-  const tgtDateEl = document.getElementById('swap-target-date');
-  if (reqDateEl && !reqDateEl.value) reqDateEl.value = state.todayDate;
-  if (reqEndEl && !reqEndEl.value) reqEndEl.value = reqDateEl?.value || state.todayDate;
-  if (tgtDateEl && !tgtDateEl.value) tgtDateEl.value = state.todayDate;
-
-  syncSwapTargetPeers();
-  renderRequesterInlineQuota();
-  renderDateShiftQuotaBar();
-  updateOffRangeHint();
+  window.SwapQueueUiModule?.populateSwapFormSelects();
 }
 
 function renderDateShiftQuotaBar() {
-  const bar = document.getElementById('swap-date-shift-quota-bar');
-  const d = state.rosterData;
-  if (!bar || !d) return;
-  const selDate = document.getElementById('swap-requester-date')?.value;
-  if (!selDate) {
-    bar.innerHTML = '';
-    return;
-  }
-
-  const poolList = (d.allPoolStaff && d.allPoolStaff.length > 0) ? d.allPoolStaff : (d.staff || []);
-  const reqId = document.getElementById('swap-requester-id')?.value;
-  const requester = poolList.find(s => s.staff_id === reqId);
-  const role = requester?.staff_type || 'RN';
-  const reqUnitId = requester?.assigned_units?.[0] || requester?.primary_unit_id || '';
-  const reqUnit = state.units.find(u => u.unit_id === reqUnitId) || d.unit;
-  if (!reqUnit) {
-    bar.innerHTML = '';
-    return;
-  }
-
-  const hm = (reqUnit.unit_id === d.unit?.unit_id) ? d.evaluation.dailyHeatmap?.[selDate] : null;
-  if (!hm) {
-    const dLbl = role === 'RN' ? fmtRange(reqUnit.min_rn_day, reqUnit.max_rn_day) : fmtRange(reqUnit.min_pn_day, reqUnit.max_pn_day);
-    const nLbl = role === 'RN' ? fmtRange(reqUnit.min_rn_night, reqUnit.max_rn_night) : fmtRange(reqUnit.min_pn_night, reqUnit.max_pn_night);
-    bar.innerHTML = `<div style="color:#475569;">เกณฑ์แผนก <strong>${esc(reqUnit.unit_name)}</strong> (${esc(role)}): ${DAY_ICON_SVG}${esc(role)} Day <strong>${dLbl}</strong> คน • ${NIGHT_ICON_SVG}${esc(role)} Night <strong>${nLbl}</strong> คน</div>`;
-    return;
-  }
-
-  const dCur = role === 'RN' ? hm.D.regularRn : hm.D.regularPn;
-  const dMax = role === 'RN' ? hm.D.maxRn : hm.D.maxPn;
-  const dLbl = role === 'RN' ? hm.D.rnLabel : hm.D.pnLabel;
-  const nCur = role === 'RN' ? hm.N.regularRn : hm.N.regularPn;
-  const nMax = role === 'RN' ? hm.N.maxRn : hm.N.maxPn;
-  const nLbl = role === 'RN' ? hm.N.rnLabel : hm.N.pnLabel;
-
-  const offCur = role === 'RN' ? hm.OFF.rn : hm.OFF.pn;
-  const offMax = role === 'RN' ? hm.OFF.maxRnOffToday : hm.OFF.maxPnOffToday;
-  const remOff = Math.max(0, offMax - offCur);
-
-  bar.innerHTML = `
-    <div>
-      <strong>โควตา ${esc(reqUnit.unit_name)} (${esc(role)}) วันที่ ${esc(formatDMY(selDate))}:</strong>
-      ${DAY_ICON_SVG}${esc(role)} Day <strong>${dCur}/${esc(dLbl)}</strong> (จองเพิ่มได้ ${Math.max(0, dMax - dCur)}) •
-      ${NIGHT_ICON_SVG}${esc(role)} Night <strong>${nCur}/${esc(nLbl)}</strong> (จองเพิ่มได้ ${Math.max(0, nMax - nCur)}) •
-      ${VAC_V_ICON_SVG}โควตาหยุด ${esc(role)} วันนี้ <strong>${offCur}/${offMax}</strong>
-      (<span style="color:${remOff > 0 ? '#047857' : '#dc2626'}; font-weight:700;">หยุดเพิ่มได้อีก ${remOff} คน</span>)
-    </div>
-    <button type="button" class="btn btn-outline btn-sm" onclick="window.openDailyQuotaModal('${esc(selDate)}')">⚙️ ปรับโควตาวันนี้ (-/+)</button>
-  `;
+  window.SwapQueueUiModule?.renderDateShiftQuotaBar();
 }
 
 function renderRequesterInlineQuota() {
-  const bar = document.getElementById('swap-requester-quota-bar');
-  const d = state.rosterData;
-  if (!bar || !d) return;
-  const reqId = document.getElementById('swap-requester-id')?.value;
-  const statsSrc = (d.allPoolStats && d.allPoolStats.length > 0) ? d.allPoolStats : (d.evaluation.staffStats || []);
-  const stat = statsSrc.find(s => s.staff_id === reqId);
-  if (!stat) {
-    bar.innerHTML = '';
-    return;
-  }
-  const remColor = stat.remaining_off_quota >= 0 ? '#047857' : '#dc2626';
-  bar.innerHTML = `
-    <div>
-      โควตาการหยุดเดือน <strong>${esc(formatMonthMMYYYY(state.currentMonth))}</strong>:
-      ใช้ไปแล้ว <strong>${stat.used_off_total}</strong> / โควตา <strong>${stat.off_quota}</strong> วัน
-      (<span style="color:${remColor}; font-weight:700;">คงเหลือ ${stat.remaining_off_quota} วัน</span>)
-    </div>
-    <div style="display:flex; align-items:center; gap:4px;">
-      <span style="font-size:11.5px; color:#475569;">ปรับโควตา:</span>
-      <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustStaffOffQuota('${esc(stat.staff_id)}', -1)">-</button>
-      <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustStaffOffQuota('${esc(stat.staff_id)}', 1)">+</button>
-    </div>
-  `;
-}
-
-function updateOffRangeHint() {
-  const hint = document.getElementById('swap-off-range-hint');
-  if (!hint) return;
-  const s = document.getElementById('swap-requester-date')?.value;
-  const e = document.getElementById('swap-requester-end-date')?.value || s;
-  if (!s || !e) {
-    hint.textContent = '';
-    return;
-  }
-  const daysDiff = Math.round((new Date(`${e}T00:00:00Z`) - new Date(`${s}T00:00:00Z`)) / 86400000) + 1;
-  const maxOff = state.rosterData?.unit?.max_consecutive_off_days || 9;
-  if (daysDiff <= 0) {
-    hint.style.color = '#dc2626';
-    hint.textContent = '⚠️ วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น';
-  } else if (daysDiff > maxOff) {
-    hint.style.color = '#dc2626';
-    hint.textContent = `⛔ เลือก ${daysDiff} วันต่อเนื่อง (ห้ามเกิน ${maxOff} วันติด!)`;
-  } else {
-    hint.style.color = '#047857';
-    hint.textContent = `✅ รวมขอหยุด ${daysDiff} วันต่อเนื่อง (ไม่เกินเพดาน ${maxOff} วัน)`;
-  }
-}
-
-function syncSwapRequestTypeFields() {
-  const reqType = document.getElementById('swap-req-type').value;
-  document.getElementById('swap-leave-fields').style.display = reqType === 'PRE_OFF_REQUEST' ? 'block' : 'none';
-  document.getElementById('swap-end-date-wrap').style.display = reqType === 'PRE_OFF_REQUEST' ? 'flex' : 'none';
-  document.getElementById('swap-booking-fields').style.display = reqType === 'SHIFT_BOOKING' ? 'block' : 'none';
-  document.getElementById('swap-peer-fields').style.display = reqType === 'SWAP' ? 'block' : 'none';
-  document.getElementById('lbl-swap-start-date').innerHTML =
-    reqType === 'PRE_OFF_REQUEST'
-      ? 'ตั้งแต่วันที่ขอหยุด <span class="req-star">*</span>'
-      : (reqType === 'SHIFT_BOOKING'
-        ? 'วันที่ต้องการจองเวร <span class="req-star">*</span>'
-        : 'วันที่เวรของผู้ยื่น <span class="req-star">*</span>');
-}
-
-function syncSwapTargetPeers() {
-  const d = state.rosterData;
-  if (!d) return;
-  const poolList = (d.allPoolStaff && d.allPoolStaff.length > 0) ? d.allPoolStaff : (d.staff || []);
-  const reqId = document.getElementById('swap-requester-id')?.value;
-  const requester = poolList.find(s => s.staff_id === reqId);
-  const tgtSel = document.getElementById('swap-target-id');
-  if (!tgtSel || !requester) return;
-
-  const reqUnitId = requester.assigned_units?.[0] || requester.primary_unit_id || '';
-  const peers = poolList.filter(s => {
-    if (s.staff_id === requester.staff_id || s.staff_type !== requester.staff_type) return false;
-    if (!reqUnitId) return true;
-    const pUnitId = s.assigned_units?.[0] || s.primary_unit_id || '';
-    return pUnitId === reqUnitId;
-  });
-  tgtSel.innerHTML = peers.length > 0
-    ? peers.map(p => `<option value="${esc(p.staff_id)}">[${esc(p.staff_type)}] ${esc(p.full_name)} (${esc(p.clinical_ladder)})</option>`).join('')
-    : `<option value="">-- ไม่มีเพื่อนร่วมสายวิชาชีพในแผนกเดียวกัน --</option>`;
+  window.SwapQueueUiModule?.renderRequesterInlineQuota();
 }
 
 async function loadSwapsList() {
-  const res = await api('/api/swaps');
-  state.swapsList = res.data || [];
-
-  const pendingCount = state.swapsList.filter(x => x.status === 'PENDING').length;
-  const badge = document.getElementById('pending-swap-badge');
-  if (badge) {
-    badge.style.display = pendingCount > 0 ? 'inline-flex' : 'none';
-    badge.textContent = String(pendingCount);
-  }
-
-  renderSwapsListView();
+  return window.SwapQueueUiModule?.loadSwapsList();
 }
 
 function renderAutoApprovePolicyCard() {
-  const pol = state.autoApprovePolicy || {
-    enabled: false,
-    auto_shift_booking: true,
-    auto_pre_off_only: true,
-    auto_other_leaves: false,
-    enforce_dn_fairness_guard: true,
-    max_dn_spread_for_auto: 4,
-    draft_only: true,
-    allow_self_cancel_draft: true
-  };
-  const enabledEl = document.getElementById('aa-enabled-toggle');
-  const pillEl = document.getElementById('aa-status-pill');
-  const lblEl = document.getElementById('aa-switch-label');
-  const shiftBookEl = document.getElementById('aa-shift-booking');
-  const preOffEl = document.getElementById('aa-pre-off-only');
-  const dnGuardEl = document.getElementById('aa-dn-guard');
-  const spreadEl = document.getElementById('aa-max-dn-spread');
-  const draftOnlyEl = document.getElementById('aa-draft-only');
-  const selfCancelEl = document.getElementById('aa-self-cancel');
-  const optsRow = document.getElementById('aa-policy-options-row');
-
-  if (enabledEl) enabledEl.checked = Boolean(pol.enabled);
-  if (pillEl) {
-    pillEl.className = `aa-status-pill ${pol.enabled ? 'is-on' : 'is-off'}`;
-    pillEl.textContent = pol.enabled ? 'เปิดใช้งาน (อนุมัติทันทีเมื่อมีโควตา)' : 'ปิด (รอหัวหน้าอนุมัติ FIFO)';
-  }
-  if (lblEl) lblEl.textContent = pol.enabled ? 'เปิดใช้งาน' : 'ปิดใช้งาน';
-  if (shiftBookEl) shiftBookEl.checked = pol.auto_shift_booking !== false;
-  if (preOffEl) preOffEl.checked = pol.auto_pre_off_only !== false;
-  if (dnGuardEl) dnGuardEl.checked = pol.enforce_dn_fairness_guard !== false;
-  if (spreadEl) {
-    spreadEl.value = String(pol.max_dn_spread_for_auto || 4);
-    spreadEl.disabled = !pol.enforce_dn_fairness_guard;
-  }
-  if (draftOnlyEl) draftOnlyEl.checked = pol.draft_only !== false;
-  if (selfCancelEl) selfCancelEl.checked = pol.allow_self_cancel_draft !== false;
-  if (optsRow) optsRow.classList.toggle('is-dimmed', !pol.enabled);
+  window.SwapQueueUiModule?.renderAutoApprovePolicyCard();
 }
 
-async function saveAutoApprovePolicyFromUi() {
-  const payload = {
-    enabled: Boolean(document.getElementById('aa-enabled-toggle')?.checked),
-    auto_shift_booking: Boolean(document.getElementById('aa-shift-booking')?.checked),
-    auto_pre_off_only: Boolean(document.getElementById('aa-pre-off-only')?.checked),
-    enforce_dn_fairness_guard: Boolean(document.getElementById('aa-dn-guard')?.checked),
-    max_dn_spread_for_auto: Number(document.getElementById('aa-max-dn-spread')?.value || 4),
-    draft_only: Boolean(document.getElementById('aa-draft-only')?.checked),
-    allow_self_cancel_draft: Boolean(document.getElementById('aa-self-cancel')?.checked)
-  };
-  try {
-    const res = await api('/api/settings/auto-approve', {
-      method: 'PUT',
-      body: JSON.stringify({ policy: payload })
-    });
-    state.autoApprovePolicy = res.policy;
-    renderAutoApprovePolicyCard();
-    showToast(
-      res.policy.enabled
-        ? `เปิดระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือเรียบร้อยแล้ว (กรอบกันเหมาเวร N: ±${res.policy.max_dn_spread_for_auto} เวร)`
-        : 'ปิดระบบอนุมัติอัตโนมัติแล้ว (คำขอใหม่จะเข้าคิวรอหัวหน้าอนุมัติ)',
-      'success'
-    );
-    loadAuditLogs();
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-    renderAutoApprovePolicyCard();
-  }
+function openSwapCreateModal() {
+  window.SwapQueueUiModule?.openSwapCreateModal();
 }
 
-function renderSwapsListView() {
-  const container = document.getElementById('swap-requests-list');
-  if (!container) return;
-  const filterUnitId = document.getElementById('swap-filter-unit')?.value || '';
-  const list = filterUnitId
-    ? (state.swapsList || []).filter(sw => sw.unit_id === filterUnitId)
-    : (state.swapsList || []);
-
-  if (list.length === 0) {
-    container.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:24px;">ยังไม่มีรายการจองเวร ขอหยุด หรือขอแลกเวร</div>`;
-    return;
-  }
-
-  container.innerHTML = list.map(sw => {
-    const isAutoApproved = isAutoApproveRecord(sw);
-    const statusBadge = sw.status === 'PENDING'
-      ? `<span class="kpi-pill warn">รอหัวหน้าพยาบาลอนุมัติ</span>`
-      : (sw.status === 'APPROVED'
-        ? (isAutoApproved
-          ? `<span class="kpi-pill ok" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">อนุมัติอัตโนมัติ (ในโควตา)</span>`
-          : `<span class="kpi-pill ok">✅ อนุมัติแล้ว</span>`)
-        : (sw.status === 'CANCELLED'
-          ? `<span class="kpi-pill" style="background:transparent; border:none; color:#475569; padding:0;">🚫 ยกเลิกโดยผู้ยื่น</span>`
-          : `<span class="kpi-pill crit">❌ ปฏิเสธ</span>`));
-
-    const getShiftIcon = (code) => ICONS.shiftIconSvg(code, 15);
-    let detailHtml = '';
-    if (sw.request_type === 'PRE_OFF_REQUEST') {
-      const endD = sw.requester_end_date || sw.requester_date;
-      const rangeTxt = endD !== sw.requester_date ? `${formatDMY(sw.requester_date)} ถึง ${formatDMY(endD)}` : formatDMY(sw.requester_date);
-      detailHtml = `<div><strong>${VAC_V_ICON_SVG}ขอหยุด/ลาล่วงหน้า:</strong> ${esc(sw.requester_name)} (${esc(sw.requester_type)}) ขอ <strong>${esc(sw.requester_shift_code)}</strong> ช่วงวันที่ <strong>${esc(rangeTxt)}</strong></div>`;
-    } else if (sw.request_type === 'SHIFT_BOOKING') {
-      detailHtml = `<div><strong>${ICONS.bookingImg(15)}ขอจองเวรล่วงหน้า:</strong> ${esc(sw.requester_name)} (${esc(sw.requester_type)}) จองเวร <strong>${getShiftIcon(sw.requester_shift_code)}${esc(sw.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(sw.requester_date))}</strong></div>`;
-    } else {
-      detailHtml = `<div><strong>${ICONS.swapArrowsImg(15)}ขอแลกเวร [${esc(sw.requester_type)}↔${esc(sw.target_type)}]:</strong> ${esc(sw.requester_name)} (วันที่ ${esc(formatDMY(sw.requester_date))} เวร <strong>${getShiftIcon(sw.requester_shift_code)}${esc(sw.requester_shift_code)}</strong>) ↔ ${esc(sw.target_name)} (วันที่ ${esc(formatDMY(sw.target_date))} เวร <strong>${getShiftIcon(sw.target_shift_code)}${esc(sw.target_shift_code)}</strong>)</div>`;
-    }
-
-    const actionBtns = sw.status === 'PENDING'
-      ? `<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
-          <button type="button" class="btn btn-success btn-sm btn-float-green" onclick="window.reviewSwap('${esc(sw.swap_id)}', 'APPROVED')">อนุมัติและลงตารางอัตโนมัติ</button>
-          <button type="button" class="btn btn-danger btn-sm btn-float-red" onclick="window.reviewSwap('${esc(sw.swap_id)}', 'REJECTED')">ปฏิเสธ</button>
-        </div>`
-      : '';
-
-    const unitPill = sw.unit_name ? `<span style="font-size:11px; font-weight:700; color:#0369a1; padding:2px 4px;">${esc(sw.unit_name)}</span>` : '';
-    const replyHtml = (sw.review_note || sw.status === 'REJECTED' || (sw.status === 'APPROVED' && sw.reviewed_by))
-      ? `<div class="swap-reply-note ${sw.status === 'REJECTED' ? 'is-rejected' : (sw.status === 'APPROVED' ? 'is-approved' : '')}">
-           <strong>${sw.status === 'REJECTED' ? 'เหตุผลตอบกลับผู้สร้างคำขอ:' : 'บันทึกการพิจารณา:'}</strong>
-           <span>${esc(sw.review_note || (sw.status === 'REJECTED' ? 'ไม่ได้ระบุเหตุผลเพิ่มเติม' : 'อนุมัติตามคำขอ'))}</span>
-           ${sw.reviewed_by ? `<small>• โดย ${esc(sw.reviewed_by)}</small>` : ''}
-         </div>`
-      : '';
-
-    return `
-      <div class="swap-item-card">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
-          <div style="display:flex; align-items:center; gap:6px;">
-            <strong style="font-size:12px; color:#475569;">#${esc(sw.swap_id)}</strong>
-            ${unitPill}
-          </div>
-          ${statusBadge}
-        </div>
-        ${detailHtml}
-        <div style="font-size:12px; color:#64748b; margin-top:3px;">เหตุผล: ${esc(sw.reason)}</div>
-        ${replyHtml}
-        ${actionBtns}
-      </div>
-    `;
-  }).join('');
+function openSwapRejectModal(swapId) {
+  window.SwapQueueUiModule?.openSwapRejectModal(swapId);
 }
 
-window.openSwapRejectModal = function (swapId) {
-  const sw = (state.swapsList || []).find(item => item.swap_id === swapId);
-  const modal = document.getElementById('modal-swap-reject');
-  const idInput = document.getElementById('swap-reject-id');
-  const summaryEl = document.getElementById('swap-reject-summary');
-  const noteEl = document.getElementById('swap-reject-note');
-  if (!modal || !idInput || !noteEl) return;
-
-  idInput.value = swapId;
-  noteEl.value = '';
-  if (summaryEl) {
-    if (sw) {
-      const typeLabel = sw.request_type === 'PRE_OFF_REQUEST'
-        ? `ขอหยุด/ลาล่วงหน้า (${sw.requester_shift_code || 'OFF'})`
-        : (sw.request_type === 'SHIFT_BOOKING'
-          ? `ขอจองเวรล่วงหน้า (${sw.requester_shift_code || ''})`
-          : 'ขอแลกเวร');
-      const endD = sw.requester_end_date || sw.requester_date;
-      const dateTxt = sw.request_type === 'PRE_OFF_REQUEST' && endD !== sw.requester_date
-        ? `${formatDMY(sw.requester_date)} ถึง ${formatDMY(endD)}`
-        : formatDMY(sw.requester_date);
-      summaryEl.innerHTML = `
-        <div><strong>#${esc(sw.swap_id)}</strong> • <strong>${esc(sw.requester_name)}</strong> (${esc(sw.requester_type || '')})</div>
-        <div style="margin-top:3px; color:#475569;">${esc(typeLabel)} • วันที่ ${esc(dateTxt)}</div>
-        ${sw.reason ? `<div style="margin-top:3px; color:#64748b; font-size:12px;">เหตุผลที่ยื่น: ${esc(sw.reason)}</div>` : ''}
-      `;
-    } else {
-      summaryEl.innerHTML = `<strong>คำขอ #${esc(swapId)}</strong>`;
-    }
-  }
-  modal.style.display = 'flex';
-  setTimeout(() => noteEl.focus(), 40);
-};
-
-window.reviewSwap = async function (swapId, decision, reviewNote) {
-  if (decision === 'REJECTED' && reviewNote === undefined) {
-    window.openSwapRejectModal(swapId);
-    return;
-  }
-  try {
-    await api(`/api/swaps/${encodeURIComponent(swapId)}/review`, {
-      method: 'POST',
-      body: JSON.stringify({
-        decision,
-        review_note: reviewNote !== undefined ? String(reviewNote).trim() : '',
-        reviewed_by: state.authUser?.displayName || 'หัวหน้าพยาบาล'
-      })
-    });
-    showToast(
-      decision === 'APPROVED'
-        ? '✅ อนุมัติและอัปเดตตารางเวรเรียบร้อยแล้ว'
-        : 'บันทึกการปฏิเสธและส่งเหตุผลตอบกลับผู้สร้างคำขอเรียบร้อยแล้ว',
-      'success'
-    );
-    await refreshAllCurrentUnitViews();
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
-
-// ==================== TAB 4: STAFF, UNIT RULES, QUOTAS & PAYROLL ====================
 function populateStaffAndRuleForms() {
-  const d = state.rosterData;
-  const chosenRuleUnitId = state.ruleSelectedUnitId || state.currentUnitId;
-  const u = state.units.find(x => x.unit_id === chosenRuleUnitId) || d?.unit;
-  if (u) {
-    state.ruleSelectedUnitId = u.unit_id;
-    const ruleNameEl = document.getElementById('rule-unit-name');
-    if (ruleNameEl) ruleNameEl.textContent = u.unit_name;
-  }
-
-  const shiftD = state.shifts.find(s => s.shift_code === 'D');
-  const shiftN = state.shifts.find(s => s.shift_code === 'N');
-  if (shiftD) {
-    document.getElementById('rate-d-rn').value = shiftD.rn_allowance_rate;
-    document.getElementById('rate-d-pn').value = shiftD.pn_allowance_rate;
-    document.getElementById('rate-d-rn-ot').value = shiftD.rn_ot_rate;
-    document.getElementById('rate-d-pn-ot').value = shiftD.pn_ot_rate;
-  }
-  if (shiftN) {
-    document.getElementById('rate-n-rn').value = shiftN.rn_allowance_rate;
-    document.getElementById('rate-n-pn').value = shiftN.pn_allowance_rate;
-    document.getElementById('rate-n-rn-ot').value = shiftN.rn_ot_rate;
-    document.getElementById('rate-n-pn-ot').value = shiftN.pn_ot_rate;
-  }
-  const cp = state.compensationPolicy || {};
-  const rnIcEl = document.getElementById('comp-rn-incharge');
-  const pnIcEl = document.getElementById('comp-pn-incharge');
-  const stdHrsEl = document.getElementById('comp-std-hours');
-  const otStackEl = document.getElementById('comp-ot-stack-mode');
-  const holModeEl = document.getElementById('comp-holiday-pay-mode');
-  if (rnIcEl) rnIcEl.value = Number(cp.rn_in_charge_rate ?? 150);
-  if (pnIcEl) pnIcEl.value = Number(cp.pn_in_charge_rate ?? 0);
-  if (stdHrsEl) stdHrsEl.value = Number(cp.std_hours_per_day ?? 8);
-  if (otStackEl) otStackEl.value = cp.ot_stack_shift_allowance ? '1' : '0';
-  if (holModeEl) holModeEl.value = cp.holiday_pay_mode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
-
-  renderExtraWorkShiftRateInputs();
-  renderCompensationFormulaGuides(false);
-  renderShiftMasterTable();
+  window.StaffAccountsUiModule?.populateStaffAndRuleForms();
 }
 
 function renderExtraWorkShiftRateInputs() {
@@ -3448,190 +2776,11 @@ function renderCompensationFormulaGuides(fromFormInputs = false) {
 }
 
 function syncStaffFilterTriggerUi() {
-  const activeFilter = state.staffTypeFilter || 'ALL';
-  const toggleBtn = document.getElementById('btn-staff-filter-toggle');
-  const activeLabelEl = document.getElementById('staff-filter-active-label');
-  const countMap = {
-    ALL: document.getElementById('staff-filter-count-all')?.textContent ?? '0',
-    RN: document.getElementById('staff-filter-count-rn')?.textContent ?? '0',
-    PN: document.getElementById('staff-filter-count-pn')?.textContent ?? '0',
-    INACTIVE: document.getElementById('staff-filter-count-inactive')?.textContent ?? '0'
-  };
-  const labelMap = {
-    ALL: `ทั้งหมด (${countMap.ALL})`,
-    RN: `RN (${countMap.RN})`,
-    PN: `PN (${countMap.PN})`,
-    INACTIVE: `Inactive (${countMap.INACTIVE})`
-  };
-
-  if (activeLabelEl) {
-    activeLabelEl.textContent = labelMap[activeFilter] || labelMap.ALL;
-  }
-  if (toggleBtn) {
-    toggleBtn.classList.toggle('is-filtered-rn', activeFilter === 'RN');
-    toggleBtn.classList.toggle('is-filtered-pn', activeFilter === 'PN');
-    toggleBtn.classList.toggle('is-filtered-inactive', activeFilter === 'INACTIVE');
-  }
-  document.querySelectorAll('[data-staff-filter]').forEach(opt => {
-    const isCurrent = (opt.dataset.staffFilter || 'ALL') === activeFilter;
-    opt.classList.toggle('is-active', isCurrent);
-    opt.setAttribute('aria-checked', isCurrent ? 'true' : 'false');
-  });
+  window.StaffAccountsUiModule?.syncStaffFilterTriggerUi();
 }
 
 function renderStaffPayrollTable() {
-  const d = state.rosterData;
-  if (!d) return;
-  const tbody = document.getElementById('staff-payroll-tbody');
-  const tfoot = document.getElementById('staff-payroll-tfoot');
-  if (!tbody || !tfoot) return;
-
-  const statsMap = {};
-  const statsSource = (d.allPoolStats && d.allPoolStats.length > 0) ? d.allPoolStats : (d.evaluation.staffStats || []);
-  for (const s of statsSource) statsMap[s.staff_id] = s;
-  const staffRowsSource = (d.allPoolStaff && d.allPoolStaff.length > 0) ? d.allPoolStaff : (d.allUnitStaff || []);
-  const inactiveRowsSource = Array.isArray(d.inactivePoolStaff) ? d.inactivePoolStaff : [];
-  const totalRn = staffRowsSource.filter(s => s.staff_type === 'RN').length;
-  const totalPn = staffRowsSource.filter(s => s.staff_type === 'PN').length;
-  const countAllEl = document.getElementById('staff-filter-count-all');
-  const countRnEl = document.getElementById('staff-filter-count-rn');
-  const countPnEl = document.getElementById('staff-filter-count-pn');
-  const countInactiveEl = document.getElementById('staff-filter-count-inactive');
-  if (countAllEl) countAllEl.textContent = staffRowsSource.length;
-  if (countRnEl) countRnEl.textContent = totalRn;
-  if (countPnEl) countPnEl.textContent = totalPn;
-  if (countInactiveEl) countInactiveEl.textContent = inactiveRowsSource.length;
-  syncStaffFilterTriggerUi();
-
-  const unitNameMap = {};
-  for (const u of (state.units || [])) unitNameMap[u.unit_id] = u.unit_name;
-
-  const activeFilter = state.staffTypeFilter || 'ALL';
-  const rawSearch = String(state.staffSearchQuery || '').trim();
-  const searchTokens = rawSearch ? rawSearch.toLowerCase().split(/\s+/).filter(Boolean) : [];
-  const matchesStaffSearch = (st) => {
-    if (searchTokens.length === 0) return true;
-    const assignedIds = Array.isArray(st.assigned_units) && st.assigned_units.length > 0
-      ? st.assigned_units
-      : (st.primary_unit_id ? [st.primary_unit_id] : []);
-    const wardNames = assignedIds.map(id => `${id} ${unitNameMap[id] || ''}`).join(' ');
-    const haystack = [
-      st.staff_id,
-      st.employee_code,
-      st.sap_id,
-      st.full_name,
-      st.nickname,
-      st.staff_type,
-      st.clinical_ladder,
-      st.license_no,
-      st.phone,
-      wardNames,
-      Array.isArray(st.skills) ? st.skills.join(' ') : '',
-      st.is_float_pool ? 'float pool' : ''
-    ].filter(Boolean).join(' ').toLowerCase();
-    return searchTokens.every(tok => haystack.includes(tok));
-  };
-
-  const baseStaffRows = activeFilter === 'INACTIVE'
-    ? inactiveRowsSource
-    : (activeFilter === 'ALL'
-      ? staffRowsSource
-      : staffRowsSource.filter(s => s.staff_type === activeFilter));
-  const filteredStaffRows = searchTokens.length > 0
-    ? baseStaffRows.filter(matchesStaffSearch)
-    : baseStaffRows;
-
-  let sumD = 0;
-  let sumN = 0;
-  let sumHolWork = 0;
-  let sumOT = 0;
-  let sumHours = 0;
-
-  if (filteredStaffRows.length === 0) {
-    const emptyMsg = rawSearch
-      ? `ไม่พบบุคลากรที่ตรงกับคำค้นหา <strong>"${esc(rawSearch)}"</strong>${activeFilter !== 'ALL' ? ` ในหมวด <strong>${esc(activeFilter)}</strong>` : ''}`
-      : (activeFilter === 'INACTIVE'
-        ? 'ไม่มีบุคลากรที่ถูกปิดการใช้งาน (Inactive)'
-        : (staffRowsSource.length === 0
-          ? 'ยังไม่มีรายชื่อพยาบาลในระบบ — กดปุ่ม <strong>+ เพิ่มพยาบาล RN / ผู้ช่วย PN</strong> เพื่อเพิ่มบุคลากรเข้าทะเบียนกลาง'
-          : `ไม่พบบุคลากรสายวิชาชีพ <strong>${esc(activeFilter)}</strong>`));
-    tbody.innerHTML = `<tr><td colspan="12" class="text-center" style="color:#64748b; padding:20px;">${emptyMsg}</td></tr>`;
-  } else {
-    tbody.innerHTML = filteredStaffRows.map(st => {
-      const stat = statsMap[st.staff_id] || {
-        count_d: 0, count_n: 0, count_holiday_work: 0, holiday_work_dates: [], count_ot: 0,
-        used_off_total: 0, off_quota: d.unit.default_off_quota ?? 15, total_hours: 0
-      };
-      const holCount = Number(stat.count_holiday_work || 0);
-      sumD += stat.count_d;
-      sumN += stat.count_n;
-      sumHolWork += holCount;
-      sumOT += stat.count_ot;
-      sumHours += stat.total_hours;
-
-      const licText = st.staff_type === 'RN'
-        ? `${esc(st.license_no || '-')}${st.license_expiry_date ? ` <small style="color:#64748b;">(หมดอายุ ${esc(formatDMY(st.license_expiry_date))})</small>` : ''}`
-        : '<span style="color:#94a3b8;">- (สายสนับสนุน PN)</span>';
-
-      const overQ = stat.used_off_total > stat.off_quota;
-
-      const holDatesDmy = (stat.holiday_work_dates || []).map(formatDMY).join(', ');
-      const holCellHtml = holCount > 0
-        ? `<span class="holiday-work-pill" title="ขึ้นเวรตรงวันหยุดไทย ${holCount} กะ (${esc(holDatesDmy)})">${holCount}</span>`
-        : '<span style="color:#94a3b8;">0</span>';
-
-      const assignedUnitId = (Array.isArray(st.assigned_units) && st.assigned_units.length > 0)
-        ? st.assigned_units[0]
-        : (st.primary_unit_id || '');
-      const assignedUnitName = assignedUnitId ? (unitNameMap[assignedUnitId] || assignedUnitId) : '';
-      const wardBadgeHtml = assignedUnitName
-        ? `<div style="font-size:11px; color:#0369a1; margin-top:2px;">Ward: ${esc(assignedUnitName)}</div>`
-        : `<div style="font-size:11px; color:#94a3b8; margin-top:2px;">ยังไม่สังกัด Ward</div>`;
-
-      const inactiveBadgeHtml = String(st.status || '').toUpperCase() === 'INACTIVE'
-        ? '<span class="staff-inactive-badge">Inactive</span>'
-        : '';
-      const sapIdText = String(st.employee_code || st.sap_id || '-').trim() || '-';
-      return `
-      <tr>
-        <td title="รหัสอ้างอิงระบบ: ${esc(st.staff_id)}"><strong>${esc(sapIdText)}</strong></td>
-        <td class="text-center" style="color:${st.staff_type === 'RN' ? '#3730a3' : '#047857'}; font-weight:700; text-align:center;">${esc(st.staff_type)}</td>
-        <td><strong>${esc(st.full_name)}</strong>${st.nickname ? ` <span style="color:#64748b; font-size:11.5px;">(${esc(st.nickname)})</span>` : ''}${inactiveBadgeHtml}${wardBadgeHtml}</td>
-        <td>${esc(st.clinical_ladder)}</td>
-        <td>${licText}</td>
-        <td class="text-center">${stat.count_d}</td>
-        <td class="text-center">${stat.count_n}</td>
-        <td class="text-center">${holCellHtml}</td>
-        <td class="text-center">${stat.count_ot}</td>
-        <td class="text-center">
-          <div class="quota-stepper">
-            <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustStaffOffQuota('${esc(st.staff_id)}', -1)">-</button>
-            <strong style="color:${overQ ? '#dc2626' : '#0f172a'}; min-width:44px; display:inline-block;">${stat.used_off_total} / ${stat.off_quota}</strong>
-            <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustStaffOffQuota('${esc(st.staff_id)}', 1)">+</button>
-          </div>
-        </td>
-        <td class="text-right"><strong>${stat.total_hours.toLocaleString()}</strong> ชม.</td>
-        <td class="text-center">
-          <button type="button" class="btn btn-sm btn-float-blue" onclick="window.openEditStaffModal('${esc(st.staff_id)}')">แก้ไข</button>
-        </td>
-      </tr>
-    `;
-    }).join('');
-  }
-
-  tfoot.innerHTML = `
-    <tr>
-      <td colspan="5">รวมทั้งหมด (${filteredStaffRows.length} คน${activeFilter !== 'ALL' ? ` • กรอง ${esc(activeFilter)}` : ''}${rawSearch ? ` • ค้นหา "${esc(rawSearch)}"` : ''})</td>
-      <td class="text-center">${sumD}</td>
-      <td class="text-center">${sumN}</td>
-      <td class="text-center">${sumHolWork}</td>
-      <td class="text-center">${sumOT}</td>
-      <td class="text-center">-</td>
-      <td class="text-right">${sumHours.toLocaleString()} ชม.</td>
-      <td></td>
-    </tr>
-  `;
-  renderCompensationFormulaGuides(false);
+  window.StaffAccountsUiModule?.renderStaffPayrollTable();
 }
 
 async function loadAuditLogs() {
@@ -3642,545 +2791,8 @@ function renderAuditLogsList() {
   window.HolidaysAuditsModule?.renderAuditLogsList();
 }
 
-const STANDARD_SKILLS_BY_TYPE = {
-  RN: [
-    'In-Charge',
-    'ACLS',
-    'ATLS/ACLS',
-    'High-Alert Med',
-    'e-MAR',
-    'IV/Blood Check',
-    'SBAR Trainer',
-    'Bedside RN',
-    'Wound Care',
-    'Telemetry',
-    'ICU Critical',
-    'Ventilator',
-    'CRRT',
-    'Inotropes/HAM',
-    'A-Line Care',
-    'ESI Triage',
-    'Resuscitation',
-    'Fast-Track Stroke/STEMI',
-    'Sepsis Fast-Track',
-    'Trauma Care',
-    'Observe Care',
-    'OPD Triage',
-    'OPD Screening',
-    'OPD Assessment',
-    'Specialty Clinic',
-    'Treatment Room',
-    'Injection/Dressing',
-    'Vaccination'
-  ],
-  PN: [
-    'Vital Signs',
-    'ADL Care',
-    'Bedside Support',
-    'Patient Transfer',
-    'Wheelchair Support',
-    'I&O Chart',
-    'I&O Precision',
-    'Positioning',
-    'ECG',
-    'ECG Prep',
-    'Specimen Transport',
-    'Equipment Sterile Prep',
-    'Wound Prep',
-    'CPR/Stretcher',
-    'Splint Assist',
-    'ICU Bedside Support',
-    'Exam Room Assist',
-    'Triage Assist',
-    'Triage Queue Assist',
-    'Queue Coordinator'
-  ]
-};
-
-function getAvailableSkillsForStaffType(staffType) {
-  const normalizedType = staffType === 'PN' ? 'PN' : 'RN';
-  const result = [];
-  const seenLower = new Set();
-  const pushUnique = (raw) => {
-    const val = String(raw || '').trim();
-    if (!val) return;
-    const low = val.toLowerCase();
-    if (seenLower.has(low)) return;
-    seenLower.add(low);
-    result.push(val);
-  };
-
-  (STANDARD_SKILLS_BY_TYPE[normalizedType] || []).forEach(pushUnique);
-
-  const customMap = state.customSkillsByType || { RN: new Set(), PN: new Set() };
-  if (customMap[normalizedType]) {
-    customMap[normalizedType].forEach(pushUnique);
-  }
-
-  const allKnownStaff = state.rosterData?.allUnitStaff || state.rosterData?.staff || [];
-  allKnownStaff.forEach(s => {
-    if (s.staff_type === normalizedType && Array.isArray(s.skills)) {
-      s.skills.forEach(pushUnique);
-    }
-  });
-
-  (state.selectedStaffSkills || []).forEach(pushUnique);
-  return result;
-}
-
-function openSkillsDropdown() {
-  const wrap = document.getElementById('st-skills-multiselect');
-  const dd = document.getElementById('st-skills-dropdown');
-  const searchEl = document.getElementById('st-skills-search');
-  if (!wrap || !dd) return;
-  wrap.classList.add('open');
-  dd.style.display = 'block';
-  renderSkillsMultiSelect();
-  if (searchEl) {
-    setTimeout(() => searchEl.focus(), 10);
-  }
-}
-
 function closeSkillsDropdown() {
-  const wrap = document.getElementById('st-skills-multiselect');
-  const dd = document.getElementById('st-skills-dropdown');
-  const searchEl = document.getElementById('st-skills-search');
-  if (wrap) wrap.classList.remove('open');
-  if (dd) dd.style.display = 'none';
-  if (searchEl && searchEl.value) {
-    searchEl.value = '';
-  }
-}
-
-function setStaffModalSkills(skillsInput) {
-  const arr = Array.isArray(skillsInput)
-    ? skillsInput
-    : String(skillsInput || '').split(',');
-  const cleaned = [];
-  const seen = new Set();
-  for (const item of arr) {
-    const val = String(item || '').trim();
-    if (!val) continue;
-    const low = val.toLowerCase();
-    if (seen.has(low)) continue;
-    seen.add(low);
-    cleaned.push(val);
-  }
-  state.selectedStaffSkills = cleaned;
-  closeSkillsDropdown();
-  renderSkillsMultiSelect();
-}
-
-function addOrSelectSkillTag(skillText) {
-  const trimmed = String(skillText || '').trim();
-  if (!trimmed) return;
-  const currentType = document.getElementById('st-type')?.value === 'PN' ? 'PN' : 'RN';
-  if (!state.customSkillsByType) {
-    state.customSkillsByType = { RN: new Set(), PN: new Set() };
-  }
-  const available = getAvailableSkillsForStaffType(currentType);
-  const existingMatch = available.find(s => s.toLowerCase() === trimmed.toLowerCase());
-  const finalSkill = existingMatch || trimmed;
-  if (!existingMatch) {
-    state.customSkillsByType[currentType].add(finalSkill);
-    api('/api/skills', {
-      method: 'POST',
-      body: JSON.stringify({ staff_type: currentType, skill_name: finalSkill })
-    }).catch(() => { });
-  }
-  if (!Array.isArray(state.selectedStaffSkills)) {
-    state.selectedStaffSkills = [];
-  }
-  const alreadySelected = state.selectedStaffSkills.some(s => s.toLowerCase() === finalSkill.toLowerCase());
-  if (!alreadySelected) {
-    state.selectedStaffSkills.push(finalSkill);
-  }
-  const searchEl = document.getElementById('st-skills-search');
-  if (searchEl) searchEl.value = '';
-  renderSkillsMultiSelect();
-}
-
-function toggleSkillSelection(skillName, shouldSelect) {
-  if (!Array.isArray(state.selectedStaffSkills)) {
-    state.selectedStaffSkills = [];
-  }
-  const low = String(skillName || '').toLowerCase();
-  if (shouldSelect) {
-    if (!state.selectedStaffSkills.some(s => s.toLowerCase() === low)) {
-      state.selectedStaffSkills.push(skillName);
-    }
-  } else {
-    state.selectedStaffSkills = state.selectedStaffSkills.filter(s => s.toLowerCase() !== low);
-  }
-  renderSkillsMultiSelect();
-}
-
-function renderSkillsMultiSelect() {
-  const chipsEl = document.getElementById('st-skills-chips');
-  const countEl = document.getElementById('st-skills-count');
-  const clearBtn = document.getElementById('st-skills-clear-all');
-  const roleHintEl = document.getElementById('st-skills-role-hint');
-  const optionsEl = document.getElementById('st-skills-options');
-  const hiddenInput = document.getElementById('st-skills');
-  const searchEl = document.getElementById('st-skills-search');
-  const currentType = document.getElementById('st-type')?.value === 'PN' ? 'PN' : 'RN';
-  const isPn = currentType === 'PN';
-
-  const selected = Array.isArray(state.selectedStaffSkills) ? state.selectedStaffSkills : [];
-  if (hiddenInput) {
-    hiddenInput.value = selected.join(', ');
-  }
-
-  if (chipsEl) {
-    if (selected.length === 0) {
-      chipsEl.innerHTML = `<span class="skills-ms-placeholder">คลิกเพื่อเลือกทักษะเฉพาะทาง (${isPn ? 'สาย PN' : 'สาย RN'} • เลือกได้หลายรายการ)...</span>`;
-    } else {
-      chipsEl.innerHTML = selected.map(sk => `
-        <span class="skill-tag-chip ${isPn ? 'pn-chip' : ''}">
-          <span>${esc(sk)}</span>
-          <button type="button" class="skill-tag-remove" data-remove-skill="${esc(sk)}" title="ลบ ${esc(sk)}">&times;</button>
-        </span>
-      `).join('');
-    }
-  }
-
-  if (countEl) {
-    if (selected.length > 0) {
-      countEl.style.display = 'inline-block';
-      countEl.textContent = `${selected.length}`;
-    } else {
-      countEl.style.display = 'none';
-    }
-  }
-
-  if (clearBtn) {
-    clearBtn.style.display = selected.length > 0 ? 'inline-block' : 'none';
-  }
-
-  if (roleHintEl) {
-    roleHintEl.className = `skills-ms-role-hint ${isPn ? 'pn-hint' : ''}`;
-    roleHintEl.textContent = isPn
-      ? '🧑‍⚕️ รายการทักษะสำหรับผู้ช่วยพยาบาล (PN) — ติ๊กเลือกได้หลายทักษะ'
-      : '👩‍⚕️ รายการทักษะเฉพาะทางสำหรับพยาบาลวิชาชีพ (RN) — ติ๊กเลือกได้หลายทักษะ';
-  }
-
-  if (optionsEl) {
-    const query = String(searchEl?.value || '').trim();
-    const queryLow = query.toLowerCase();
-    const allOptions = getAvailableSkillsForStaffType(currentType);
-    const filtered = query
-      ? allOptions.filter(sk => sk.toLowerCase().includes(queryLow))
-      : allOptions;
-    const hasExactMatch = query
-      ? allOptions.some(sk => sk.toLowerCase() === queryLow)
-      : true;
-
-    const selectedLowerSet = new Set(selected.map(s => s.toLowerCase()));
-    let html = '';
-
-    if (query && !hasExactMatch) {
-      html += `
-        <div class="skill-opt-add-new" data-add-custom-skill="${esc(query)}">
-          <span>➕ เพิ่มทักษะใหม่: <strong>"${esc(query)}"</strong></span>
-          <span>คลิกหรือกด Enter เพื่อเพิ่ม</span>
-        </div>
-      `;
-    }
-
-    if (filtered.length === 0 && hasExactMatch) {
-      html += `<div class="skills-ms-empty">ไม่พบทักษะที่ค้นหา</div>`;
-    } else {
-      html += filtered.map(sk => {
-        const isChecked = selectedLowerSet.has(sk.toLowerCase());
-        return `
-          <label class="skill-opt-item ${isChecked ? 'checked' : ''} ${isPn ? 'pn-opt' : ''}">
-            <input type="checkbox" data-skill-opt="${esc(sk)}" ${isChecked ? 'checked' : ''} />
-            <span>${esc(sk)}</span>
-          </label>
-        `;
-      }).join('');
-    }
-
-    optionsEl.innerHTML = html;
-  }
-}
-
-function renderAbacUnitScopeCheckboxes(selectedUnitIds = []) {
-  const wrap = document.getElementById('st-abac-scope-list');
-  if (!wrap) return;
-  const selectedSet = new Set(Array.isArray(selectedUnitIds) ? selectedUnitIds : []);
-  const units = state.units || [];
-  if (units.length === 0) {
-    wrap.innerHTML = '<small style="color:#94a3b8;">ยังไม่มีหอผู้ป่วยในระบบ</small>';
-    return;
-  }
-  wrap.innerHTML = units.map(u => `
-    <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; cursor:pointer; padding:2px 6px; border-radius:6px; background:#f8fafc; border:1px solid #e2e8f0;">
-      <input type="checkbox" class="st-abac-unit-chk" value="${esc(u.unit_id)}" ${selectedSet.has(u.unit_id) ? 'checked' : ''} />
-      <span>${esc(u.unit_name)}</span>
-    </label>
-  `).join('');
-}
-
-function getSelectedAbacUnitScope() {
-  return [...document.querySelectorAll('.st-abac-unit-chk:checked')].map(el => el.value);
-}
-
-function applyRoleOptionPermissions() {
-  const roleSel = document.getElementById('st-rbac-role');
-  if (!roleSel) return;
-  const myRole = state.currentUser?.rbac_role || '';
-  const isSuper = myRole === 'SUPER_ADMIN';
-  const isAdmin = isSuper || myRole === 'ADMIN';
-  [...roleSel.options].forEach(opt => {
-    if (opt.value === 'SUPER_ADMIN') opt.hidden = !isSuper;
-    else if (opt.value === 'ADMIN') opt.hidden = !isAdmin;
-    else opt.hidden = false;
-  });
-}
-
-function syncUnifiedStaffModalUi(fromRoleChange = false) {
-  const roleSel = document.getElementById('st-rbac-role');
-  const role = String(roleSel?.value || 'RN').toUpperCase();
-  const isPureAdmin = (role === 'ADMIN' || role === 'SUPER_ADMIN') && !document.getElementById('st-id')?.value.trim();
-  const clinicalSec = document.getElementById('st-clinical-section');
-  const abacWrap = document.getElementById('st-abac-scope-wrap');
-  const lnameEl = document.getElementById('st-lname');
-  const lnameReq = document.getElementById('st-lname-req');
-  const typeEl = document.getElementById('st-type');
-  const ladderEl = document.getElementById('st-ladder');
-  const prefixEl = document.getElementById('st-prefix');
-
-  if (clinicalSec) clinicalSec.style.display = isPureAdmin ? 'none' : 'flex';
-  if (abacWrap) abacWrap.style.display = role === 'HEAD_NURSE' ? 'flex' : 'none';
-  if (lnameEl) lnameEl.required = !isPureAdmin;
-  if (lnameReq) lnameReq.style.display = isPureAdmin ? 'none' : '';
-
-  if (isPureAdmin) {
-    if (fromRoleChange && prefixEl && (prefixEl.value === 'พว.' || prefixEl.value === 'ผช.')) {
-      prefixEl.value = '';
-    }
-    return;
-  }
-
-  if (fromRoleChange && typeEl) {
-    if (role === 'PN') {
-      typeEl.value = 'PN';
-      if (ladderEl && !['PN1', 'PN2'].includes(ladderEl.value)) ladderEl.value = 'PN1';
-      if (prefixEl && (prefixEl.value === 'พว.' || !prefixEl.value)) prefixEl.value = 'ผช.';
-    } else if (role === 'HEAD_NURSE') {
-      typeEl.value = 'RN';
-      if (ladderEl) ladderEl.value = 'HEAD';
-      if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
-    } else {
-      typeEl.value = 'RN';
-      if (ladderEl && ['PN1', 'PN2', 'HEAD'].includes(ladderEl.value)) ladderEl.value = 'N2';
-      if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
-    }
-  }
-  toggleRnLicenseVisibility();
-}
-
-function splitDisplayNameParts(displayName, defaultPrefix = '') {
-  const raw = String(displayName || '').trim();
-  const knownPrefixes = [
-    'ว่าที่ ร.ต.', 'ผศ.ดร.', 'รศ.ดร.', 'ศ.ดร.', 'นางสาว', 'น.ส.',
-    'พว.', 'ผช.', 'ด.ร.', 'ดร.', 'นพ.', 'พญ.', 'ทพญ.', 'ทพ.',
-    'ภญ.', 'ภก.', 'ผศ.', 'รศ.', 'ศ.', 'นาย', 'นาง', 'คุณ',
-    'Mr.', 'Mrs.', 'Ms.', 'Dr.'
-  ];
-  let prefix = defaultPrefix;
-  let body = raw;
-  let matched = false;
-  for (const p of knownPrefixes) {
-    if (raw.startsWith(p)) {
-      prefix = p;
-      body = raw.slice(p.length).trim();
-      matched = true;
-      break;
-    }
-  }
-  if (!matched) {
-    // Fallback: รองรับคำนำหน้าแบบตัวย่อมีจุด เช่น พ.ต.อ. หรือ วท.บ. ที่ติดหน้าชื่อ
-    const abbrMatch = raw.match(/^((?:[ก-ฮA-Za-z]{1,6}\.)+)(?:\s*(.+))$/);
-    if (abbrMatch && abbrMatch[2]) {
-      prefix = abbrMatch[1].trim();
-      body = abbrMatch[2].trim();
-    }
-  }
-  const parts = body.split(/\s+/).filter(Boolean);
-  return {
-    prefix,
-    first_name: parts[0] || body || '',
-    last_name: parts.slice(1).join(' ')
-  };
-}
-
-function setUnifiedStaffStatusToggle(isActive, { disabled = false, title = '' } = {}) {
-  const hiddenEl = document.getElementById('st-is-active');
-  const btnEl = document.getElementById('btn-st-status-toggle');
-  const activeBool = Boolean(isActive);
-  if (hiddenEl) hiddenEl.value = activeBool ? 'true' : 'false';
-  if (btnEl) {
-    btnEl.classList.toggle('is-active', activeBool);
-    btnEl.classList.toggle('is-inactive', !activeBool);
-    btnEl.disabled = Boolean(disabled);
-    btnEl.setAttribute('aria-pressed', activeBool ? 'true' : 'false');
-    btnEl.innerHTML = `<span class="status-dot"></span>${activeBool ? 'Active' : 'Inactive'}`;
-    btnEl.title = title || (activeBool
-      ? 'สถานะ Active (คลิกเพื่อเปลี่ยนเป็น Inactive)'
-      : 'สถานะ Inactive (คลิกเพื่อเปิดใช้งาน Active)');
-  }
-}
-
-function openUnifiedStaffAccountModal({ staff = null, authUser = null, defaultRole = 'RN', isSelfProfile = false } = {}) {
-  applyRoleOptionPermissions();
-  const isEdit = Boolean(staff || authUser);
-  const resolvedRole = String(
-    authUser?.rbac_role || staff?.rbac_role || staff?.system_role || (staff?.staff_type === 'PN' ? 'PN' : defaultRole)
-  ).toUpperCase();
-  const normalizedRole = resolvedRole === 'NURSE' ? 'RN' : resolvedRole;
-
-  const titleEl = document.getElementById('modal-staff-title');
-  const submitBtn = document.getElementById('btn-st-submit');
-  if (titleEl) {
-    if (isSelfProfile) {
-      titleEl.textContent = `โปรไฟล์ของฉัน (${authUser?.username || staff?.username || ''})`;
-    } else {
-      titleEl.textContent = isEdit
-        ? `แก้ไขบุคลากร & บัญชีผู้ใช้ (${authUser?.username || staff?.username || staff?.staff_id || ''})`
-        : 'เพิ่มบุคลากร & บัญชีผู้ใช้งานใหม่ (RN / PN / RBAC)';
-    }
-  }
-  if (submitBtn) {
-    submitBtn.textContent = isSelfProfile
-      ? 'บันทึกโปรไฟล์ของฉัน'
-      : (isEdit ? 'อัปเดตข้อมูลบุคลากร & บัญชีผู้ใช้' : 'บันทึกข้อมูลบุคลากร & บัญชีผู้ใช้');
-  }
-
-  document.getElementById('st-id').value = staff?.staff_id || '';
-  document.getElementById('st-auth-id').value = authUser?.auth_id || staff?.auth_id || '';
-
-  const targetAuthId = authUser?.auth_id || staff?.auth_id || '';
-  const isSelfAccount = Boolean(state.currentUser?.auth_id && targetAuthId && state.currentUser.auth_id === targetAuthId);
-  const initialIsActive = authUser?.is_active !== undefined
-    ? Boolean(authUser.is_active)
-    : (staff?.auth_is_active !== undefined
-      ? Boolean(staff.auth_is_active)
-      : (staff?.status ? String(staff.status).toUpperCase() === 'ACTIVE' : true));
-  const cannotToggleTarget = isSelfAccount || (normalizedRole === 'SUPER_ADMIN' && state.currentUser?.rbac_role !== 'SUPER_ADMIN');
-  setUnifiedStaffStatusToggle(initialIsActive, {
-    disabled: cannotToggleTarget,
-    title: isSelfAccount
-      ? 'ไม่สามารถปิดการใช้งานบัญชีของตนเองที่กำลังล็อกอินอยู่ได้'
-      : (cannotToggleTarget ? 'เฉพาะ SUPER_ADMIN เท่านั้นที่ปรับสถานะบัญชี SUPER_ADMIN ได้' : '')
-  });
-
-  const roleSel = document.getElementById('st-rbac-role');
-  if (roleSel) {
-    roleSel.value = normalizedRole;
-    roleSel.disabled = Boolean(isSelfProfile || isSelfAccount);
-  }
-
-  const unameEl = document.getElementById('st-username');
-  if (unameEl) unameEl.value = authUser?.username || staff?.username || (staff?.employee_code ? String(staff.employee_code).toLowerCase() : '');
-
-  const pwdEl = document.getElementById('st-password');
-  const pwdLbl = document.getElementById('st-password-label');
-  const hasExistingPwd = Boolean(authUser?.has_password || staff?.has_password || isEdit);
-  if (pwdEl) {
-    pwdEl.value = '';
-    pwdEl.required = !isEdit;
-    pwdEl.placeholder = isEdit ? 'เว้นว่างหากไม่เปลี่ยนรหัสผ่าน' : 'อย่างน้อย 4 ตัวอักษร';
-  }
-  if (pwdLbl) {
-    pwdLbl.innerHTML = isEdit
-      ? 'รหัสผ่านใหม่ (ไม่บังคับ)'
-      : 'รหัสผ่าน <span class="req-star">*</span>';
-  }
-
-  const pinEl = document.getElementById('st-pin');
-  if (pinEl) {
-    pinEl.value = '';
-    pinEl.placeholder = isEdit ? 'เว้นว่างหากไม่เปลี่ยน PIN' : 'เช่น 1234 (ไม่บังคับ)';
-  }
-
-  const scope = Array.isArray(authUser?.abac_unit_scope)
-    ? authUser.abac_unit_scope
-    : (Array.isArray(staff?.abac_unit_scope) ? staff.abac_unit_scope : []);
-  renderAbacUnitScopeCheckboxes(scope);
-
-  if (staff) {
-    document.getElementById('st-type').value = staff.staff_type || (normalizedRole === 'PN' ? 'PN' : 'RN');
-    document.getElementById('st-ladder').value = staff.clinical_ladder || (normalizedRole === 'PN' ? 'PN1' : 'N2');
-    document.getElementById('st-prefix').value = staff.prefix ?? '';
-    document.getElementById('st-fname').value = staff.first_name || '';
-    document.getElementById('st-lname').value = staff.last_name || '';
-    const nickEl = document.getElementById('st-nickname');
-    if (nickEl) nickEl.value = staff.nickname || '';
-    document.getElementById('st-empcode').value = staff.employee_code || '';
-    document.getElementById('st-phone').value = staff.phone || '';
-    document.getElementById('st-float').checked = Boolean(staff.is_float_pool);
-    setStaffModalSkills(staff.skills || []);
-  } else if (authUser) {
-    const isAdminOnly = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
-    const parts = splitDisplayNameParts(authUser.display_name || authUser.username, isAdminOnly ? '' : (normalizedRole === 'PN' ? 'ผช.' : 'พว.'));
-    document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-    document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN1' : 'N2');
-    document.getElementById('st-prefix').value = parts.prefix;
-    document.getElementById('st-fname').value = parts.first_name;
-    document.getElementById('st-lname').value = parts.last_name;
-    const nickEl = document.getElementById('st-nickname');
-    if (nickEl) nickEl.value = '';
-    document.getElementById('st-empcode').value = String(authUser.username || '').toUpperCase();
-    document.getElementById('st-phone').value = '';
-    document.getElementById('st-float').checked = false;
-    setStaffModalSkills([]);
-  } else {
-    document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-    document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN1' : 'N2');
-    document.getElementById('st-prefix').value = normalizedRole === 'PN' ? 'ผช.' : (normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN' ? '' : 'พว.');
-    document.getElementById('st-fname').value = '';
-    document.getElementById('st-lname').value = '';
-    const nickEl = document.getElementById('st-nickname');
-    if (nickEl) nickEl.value = '';
-    document.getElementById('st-empcode').value = '';
-    document.getElementById('st-phone').value = '';
-    document.getElementById('st-float').checked = false;
-    setStaffModalSkills([]);
-  }
-
-  syncUnifiedStaffModalUi(false);
-  document.getElementById('modal-staff').style.display = 'flex';
-}
-
-window.openEditStaffModal = function (staffId) {
-  const st = state.rosterData?.allPoolStaff?.find(x => x.staff_id === staffId)
-    || state.rosterData?.inactivePoolStaff?.find(x => x.staff_id === staffId)
-    || state.rosterData?.allUnitStaff?.find(x => x.staff_id === staffId);
-  if (!st) return;
-  const linkedAuth = (state.adminUsersList || []).find(u => u.staff_id === staffId) || null;
-  openUnifiedStaffAccountModal({ staff: st, authUser: linkedAuth });
-};
-
-function toggleRnLicenseVisibility() {
-  const type = document.getElementById('st-type').value;
-  const grp = document.getElementById('rn-license-group');
-  const prefixEl = document.getElementById('st-prefix');
-  const ladderEl = document.getElementById('st-ladder');
-  const roleEl = document.getElementById('st-rbac-role');
-  if (type === 'PN') {
-    if (grp) grp.style.display = 'none';
-    if (prefixEl.value === 'พว.') prefixEl.value = 'ผช.';
-    if (!['PN1', 'PN2'].includes(ladderEl.value)) ladderEl.value = 'PN1';
-    if (roleEl && roleEl.value === 'RN') roleEl.value = 'PN';
-  } else {
-    if (grp) grp.style.display = 'grid';
-    if (prefixEl.value === 'ผช.') prefixEl.value = 'พว.';
-    if (['PN1', 'PN2'].includes(ladderEl.value)) ladderEl.value = 'N2';
-    if (roleEl && roleEl.value === 'PN') roleEl.value = 'RN';
-  }
-  renderSkillsMultiSelect();
+  window.StaffAccountsUiModule?.closeSkillsDropdown();
 }
 
 function exportMonthlyCsv() {
@@ -4317,7 +2929,7 @@ function bindEvents() {
 
   document.getElementById('input-month').addEventListener('change', async (e) => {
     if (!e.target.value) return;
-    if (state.maxAllowedMonth && e.target.value > state.maxAllowedMonth) {
+    if (state.advanceBookingLimitEnabled !== false && state.maxAllowedMonth && e.target.value > state.maxAllowedMonth) {
       const attempted = e.target.value;
       e.target.value = state.currentMonth;
       showToast(buildAdvanceLimitToastMessage(attempted), 'error');
@@ -4331,7 +2943,7 @@ function bindEvents() {
     const [y, m] = state.currentMonth.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
     const nextMonthStr = dt.toISOString().slice(0, 7);
-    if (delta > 0 && state.maxAllowedMonth && nextMonthStr > state.maxAllowedMonth) {
+    if (delta > 0 && state.advanceBookingLimitEnabled !== false && state.maxAllowedMonth && nextMonthStr > state.maxAllowedMonth) {
       showToast(buildAdvanceLimitToastMessage(nextMonthStr), 'error');
       return;
     }
@@ -4401,18 +3013,61 @@ function bindEvents() {
   document.getElementById('btn-sim-close-banner')?.addEventListener('click', () => {
     setSimulatePendingMode(false);
   });
-  document.getElementById('btn-sim-approve-in-quota')?.addEventListener('click', async () => {
+  const simApproveModal = document.getElementById('modal-sim-approve-confirm');
+  const closeSimApproveModal = () => {
+    if (simApproveModal) simApproveModal.style.display = 'none';
+  };
+  document.getElementById('btn-close-sim-approve-modal')?.addEventListener('click', closeSimApproveModal);
+  document.getElementById('btn-cancel-sim-approve-modal')?.addEventListener('click', closeSimApproveModal);
+  simApproveModal?.addEventListener('click', (e) => {
+    if (e.target === simApproveModal) closeSimApproveModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && simApproveModal && simApproveModal.style.display !== 'none') {
+      closeSimApproveModal();
+    }
+  });
+
+  document.getElementById('btn-sim-approve-in-quota')?.addEventListener('click', () => {
     const sim = state.rosterData?.pendingSimulation || {};
     const inQ = Number(sim.inQuotaRequests || 0);
+    const waitQ = Number(sim.waitlistRequests || 0);
     if (inQ <= 0) {
       showToast('ไม่มีคำขอในโควตาที่รออนุมัติในเดือนนี้', 'warning');
       return;
     }
-    const ok = window.confirm(
-      `ยืนยันอนุมัติคำขอที่อยู่ในโควตาทั้งหมด (${inQ} รายการ) ของเดือน ${formatMonthMMYYYY(state.currentMonth)} ลงตารางเวรจริงตามลำดับคิว FIFO หรือไม่?\n`
-      + `(รายการที่เกินโควตา/คิวสำรองจะยังคงสถานะรออนุมัติไว้เช่นเดิม)`
-    );
-    if (!ok) return;
+    const unitName = state.rosterData?.unit?.unit_name || '';
+    const monthLabel = window.SmartNurseUI?.formatThaiMonthLabel
+      ? window.SmartNurseUI.formatThaiMonthLabel(state.currentMonth)
+      : formatMonthMMYYYY(state.currentMonth);
+    const subEl = document.getElementById('sim-approve-modal-sub');
+    const kpiEl = document.getElementById('sim-approve-kpi-grid');
+    const confirmBtn = document.getElementById('btn-confirm-sim-approve-modal');
+    if (subEl) subEl.textContent = `${unitName} • ประจำเดือน ${monthLabel}`;
+    if (kpiEl) {
+      kpiEl.innerHTML = `
+        <div class="publish-kpi-box is-ok">
+          <div class="publish-kpi-label">พร้อมอนุมัติลงตาราง (ในโควตา)</div>
+          <div class="publish-kpi-val" style="color:#047857;">${inQ} รายการ</div>
+          <div class="publish-kpi-sub">เรียงตามคิว FIFO (${Number(sim.totalPendingCells || 0)} ช่องบนตาราง)</div>
+        </div>
+        <div class="publish-kpi-box ${waitQ > 0 ? 'is-warn' : ''}">
+          <div class="publish-kpi-label">คิวสำรอง / เกินโควตา</div>
+          <div class="publish-kpi-val" style="color:${waitQ > 0 ? '#c2410c' : '#64748b'};">${waitQ} รายการ</div>
+          <div class="publish-kpi-sub">ยังคงสถานะ PENDING ไว้ให้พิจารณาต่อ</div>
+        </div>
+      `;
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = `ยืนยันอนุมัติ ${inQ} รายการลงตาราง`;
+    }
+    if (simApproveModal) simApproveModal.style.display = 'flex';
+  });
+
+  document.getElementById('btn-confirm-sim-approve-modal')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-confirm-sim-approve-modal');
+    if (btn) btn.disabled = true;
     try {
       const res = await api('/api/swaps/auto-allocate', {
         method: 'POST',
@@ -4423,9 +3078,11 @@ function bindEvents() {
           review_note: 'อนุมัติตามโหมดจำลองคำขอในโควตา (FIFO)'
         })
       });
+      closeSimApproveModal();
       showToast(`✅ อนุมัติคำขอลงตารางจริงสำเร็จ ${res.approvedCount} รายการ${res.skippedCount > 0 ? ` (ข้ามคิวสำรอง/เกินเกณฑ์ ${res.skippedCount} รายการ)` : ''}`, 'success');
       await refreshAllCurrentUnitViews();
     } catch (err) {
+      if (btn) btn.disabled = false;
       showToast(`⛔ ${err.message}`, 'error');
     }
   });
@@ -4533,18 +3190,301 @@ function bindEvents() {
   window.addEventListener('scroll', closeCellContextMenu, { passive: true });
   window.addEventListener('resize', closeCellContextMenu, { passive: true });
 
+  window.RosterPopoversModule?.bindMatrixHoverTooltips();
+
+  const publishModalState = {
+    preview: null,
+    selectedEligibleIds: new Set(),
+    isSubmitting: false
+  };
+
+  function closePublishRosterModal() {
+    const modal = document.getElementById('modal-publish-roster');
+    if (modal) modal.style.display = 'none';
+    publishModalState.isSubmitting = false;
+  }
+
+  function renderPublishModalBody(preview) {
+    const subEl = document.getElementById('publish-modal-subtitle');
+    const kpiEl = document.getElementById('publish-kpi-strip');
+    const warnEl = document.getElementById('publish-critical-warn');
+    const optBox = document.getElementById('publish-options-box');
+    const unappBox = document.getElementById('publish-unapproved-box');
+    const tableWrap = document.getElementById('publish-table-wrap');
+    const tbody = document.getElementById('publish-preview-tbody');
+    const noPendingEl = document.getElementById('publish-no-pending-note');
+    const confirmBtn = document.getElementById('btn-confirm-publish-modal');
+    const autoCheck = document.getElementById('pub-auto-approve-check');
+    const autoLabel = document.getElementById('pub-auto-approve-label');
+    const unappTitle = document.getElementById('publish-unapproved-title');
+    const rejectInput = document.getElementById('pub-reject-reason-input');
+
+    const monthLabel = window.SmartNurseUI?.formatThaiMonthLabel
+      ? window.SmartNurseUI.formatThaiMonthLabel(preview.month)
+      : preview.month;
+    if (subEl) {
+      subEl.textContent = `${preview.unitName || ''} • ประจำเดือน ${monthLabel} (คำขอรออนุมัติทั้งหมด ${preview.totalPendingCount || 0} รายการ)`;
+    }
+
+    const activeSelectedCount = publishModalState.selectedEligibleIds.size;
+    const isSafe = Boolean(preview.safety?.isSafeToPublish);
+    const critCount = Number(preview.safety?.afterCriticalCount || 0);
+    const hrsImp = preview.hoursImpact || {};
+
+    if (kpiEl) {
+      kpiEl.innerHTML = `
+        <div class="publish-kpi-box ${activeSelectedCount > 0 ? 'is-ok' : ''}">
+          <div class="publish-kpi-label">พร้อมอนุมัติลงตารางอัตโนมัติ</div>
+          <div class="publish-kpi-val">${activeSelectedCount} รายการ</div>
+          <div class="publish-kpi-sub">ไม่ทับช่องเดิม • อยู่ในโควตา &amp; ผ่านกฎเหล็ก</div>
+        </div>
+        <div class="publish-kpi-box ${preview.blockedCount > 0 ? 'is-warn' : ''}">
+          <div class="publish-kpi-label">ขัดตาราง / เกินโควตา / แลกเวร</div>
+          <div class="publish-kpi-val">${preview.blockedCount || 0} รายการ</div>
+          <div class="publish-kpi-sub">ป้องกันการเขียนทับตารางที่จัดไว้ 100%</div>
+        </div>
+        <div class="publish-kpi-box ${isSafe ? 'is-ok' : 'is-bad'}">
+          <div class="publish-kpi-label">ผลตรวจความปลอดภัย &amp; ชั่วโมงทำงาน</div>
+          <div class="publish-kpi-val">${isSafe ? 'ผ่านเกณฑ์ (0 วิกฤต)' : `พบจุดวิกฤต ${critCount} จุด`}</div>
+          <div class="publish-kpi-sub">ครบเกณฑ์ขั้นต่ำสุทธิ (${hrsImp.standardMonthlyHours || 0} ชม.): ${hrsImp.beforeFullHoursCount || 0} → ${hrsImp.afterFullHoursCount || 0} คน</div>
+        </div>
+      `;
+    }
+
+    if (warnEl) {
+      if (!isSafe && Array.isArray(preview.safety?.criticalViolations)) {
+        const topList = preview.safety.criticalViolations.slice(0, 5)
+          .map(v => `<li>${esc(v.message || v.code)}</li>`).join('');
+        warnEl.innerHTML = `<strong>ไม่สามารถประกาศตารางได้:</strong> พบข้อผิดพลาดระดับวิกฤต ${critCount} จุด<ul>${topList}</ul>`;
+        warnEl.style.display = 'block';
+      } else {
+        warnEl.style.display = 'none';
+        warnEl.innerHTML = '';
+      }
+    }
+
+    if (confirmBtn) {
+      confirmBtn.disabled = !isSafe || publishModalState.isSubmitting;
+      confirmBtn.textContent = (autoCheck?.checked && activeSelectedCount > 0)
+        ? `ยืนยันอนุมัติ ${activeSelectedCount} คำขอ & ประกาศตาราง`
+        : 'ยืนยันประกาศตารางเวร';
+    }
+
+    const hasPending = Number(preview.totalPendingCount || 0) > 0;
+    if (noPendingEl) noPendingEl.style.display = hasPending ? 'none' : 'block';
+    if (optBox) optBox.style.display = hasPending ? 'flex' : 'none';
+    if (tableWrap) tableWrap.style.display = hasPending ? 'block' : 'none';
+
+    if (!hasPending) return;
+
+    if (autoLabel) {
+      autoLabel.textContent = `อนุมัติและลงตารางอัตโนมัติสำหรับคำขอค้างที่ผ่านเกณฑ์ (${preview.eligibleCount} รายการ)`;
+    }
+    if (autoCheck) {
+      autoCheck.disabled = preview.eligibleCount === 0;
+      if (preview.eligibleCount === 0) autoCheck.checked = false;
+    }
+
+    const deselectedCount = Math.max(0, preview.eligibleCount - activeSelectedCount);
+    const remainingForAction = (preview.blockedCount || 0) + deselectedCount;
+    if (unappBox) {
+      unappBox.style.display = remainingForAction > 0 ? 'flex' : 'none';
+    }
+    if (unappTitle) {
+      unappTitle.textContent = `การจัดการคำขอที่เหลือ (${remainingForAction} รายการ — ขัดตาราง / เกินโควตา / ไม่ได้เลือก):`;
+    }
+    if (rejectInput && !rejectInput.value.trim()) {
+      const ssotReason = preview.defaultRejectReason || window.SmartNurseUI?.getRuntimePolicy?.()?.systemNotes?.publishAutoRejectReason || '';
+      rejectInput.value = ssotReason;
+    }
+
+    const syncRejectReasonVisibility = () => {
+      const actionVal = document.querySelector('input[name="pub-unapproved-action"]:checked')?.value || 'REJECT_WITH_REASON';
+      const wrap = document.getElementById('publish-reject-reason-wrap');
+      if (wrap) wrap.style.display = actionVal === 'REJECT_WITH_REASON' ? 'block' : 'none';
+    };
+    syncRejectReasonVisibility();
+
+    const formatDateSpan = (item) => {
+      const s = window.SmartNurseUI?.formatDMY ? window.SmartNurseUI.formatDMY(item.requester_date) : item.requester_date;
+      if (!item.requester_end_date || item.requester_end_date === item.requester_date) return s;
+      const e = window.SmartNurseUI?.formatDMY ? window.SmartNurseUI.formatDMY(item.requester_end_date) : item.requester_end_date;
+      return `${s} – ${e}`;
+    };
+
+    const typeLabel = (item) => {
+      if (item.request_type === 'SHIFT_BOOKING') return `จองเวร ${esc(item.requester_shift_code || '')}`;
+      if (item.request_type === 'SWAP') return `แลกเวร (${esc(item.requester_shift_code || '')})`;
+      return `ขอหยุด ${esc(item.requester_shift_code || 'OFF')}`;
+    };
+
+    const badgeForBlocked = (item) => {
+      if (item.reason_code === 'EXISTING_CELL_CONFLICT') return '<span class="publish-badge is-conflict">ขัดกับตารางที่จัด</span>';
+      if (item.reason_code === 'SWAP_REQUIRES_MANUAL_REVIEW') return '<span class="publish-badge is-swap">คำขอแลกเวร (SWAP)</span>';
+      return '<span class="publish-badge is-waitlist">เกินโควตา / ผิดกฎ</span>';
+    };
+
+    if (tbody) {
+      const eligibleRows = (preview.eligibleItems || []).map(item => {
+        const checked = publishModalState.selectedEligibleIds.has(item.swap_id);
+        return `
+          <tr>
+            <td style="text-align:center;">
+              <input type="checkbox" class="pub-eligible-item-check" data-swap-id="${esc(item.swap_id)}" ${checked ? 'checked' : ''} ${autoCheck?.checked ? '' : 'disabled'} />
+            </td>
+            <td>
+              <strong>${esc(item.requester_name)}</strong>
+              ${item.requester_staff_type ? `<small style="color:#64748b;"> (${esc(item.requester_staff_type)})</small>` : ''}
+            </td>
+            <td>${esc(formatDateSpan(item))}</td>
+            <td style="text-align:center;"><strong>${typeLabel(item)}</strong></td>
+            <td>
+              <span class="publish-badge is-ok">พร้อมอนุมัติ</span>
+              <div style="font-size:11.5px; color:#475569; margin-top:2px;">${esc(item.note_th || '')}</div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      const blockedRows = (preview.blockedItems || []).map(item => `
+        <tr class="is-blocked">
+          <td style="text-align:center; color:#94a3b8;">—</td>
+          <td>
+            <strong>${esc(item.requester_name)}</strong>
+            ${item.requester_staff_type ? `<small style="color:#64748b;"> (${esc(item.requester_staff_type)})</small>` : ''}
+          </td>
+          <td>${esc(formatDateSpan(item))}</td>
+          <td style="text-align:center;"><strong>${typeLabel(item)}</strong></td>
+          <td>
+            ${badgeForBlocked(item)}
+            <div style="font-size:11.5px; color:#78350f; margin-top:2px;">${esc(item.reason_th || '')}</div>
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.innerHTML = eligibleRows + blockedRows;
+    }
+
+    const selectAllEl = document.getElementById('pub-select-all-eligible');
+    if (selectAllEl) {
+      selectAllEl.checked = preview.eligibleCount > 0 && activeSelectedCount === preview.eligibleCount;
+      selectAllEl.disabled = preview.eligibleCount === 0 || !autoCheck?.checked;
+    }
+  }
+
   document.getElementById('btn-publish-roster').addEventListener('click', async () => {
+    const modal = document.getElementById('modal-publish-roster');
     try {
-      const res = await api('/api/roster/publish', {
+      const preview = await api('/api/roster/publish/preview', {
         method: 'POST',
         body: JSON.stringify({ unitId: state.currentUnitId, month: state.currentMonth })
       });
+      publishModalState.preview = preview;
+      publishModalState.selectedEligibleIds = new Set((preview.eligibleItems || []).map(i => i.swap_id));
+      publishModalState.isSubmitting = false;
+
+      const autoCheck = document.getElementById('pub-auto-approve-check');
+      if (autoCheck) autoCheck.checked = (preview.eligibleCount || 0) > 0;
+      const defaultRadio = document.querySelector('input[name="pub-unapproved-action"][value="REJECT_WITH_REASON"]');
+      if (defaultRadio) defaultRadio.checked = true;
+      const rejectInput = document.getElementById('pub-reject-reason-input');
+      if (rejectInput) {
+        rejectInput.value = preview.defaultRejectReason || window.SmartNurseUI?.getRuntimePolicy?.()?.systemNotes?.publishAutoRejectReason || '';
+      }
+
+      renderPublishModalBody(preview);
+      if (modal) modal.style.display = 'flex';
+    } catch (err) {
+      showToast(`⛔ ${err.message}`, 'error');
+    }
+  });
+
+  document.getElementById('btn-close-publish-modal')?.addEventListener('click', closePublishRosterModal);
+  document.getElementById('modal-publish-roster')?.addEventListener('click', (e) => {
+    if (e.target.id === 'modal-publish-roster') closePublishRosterModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('modal-publish-roster');
+    if (e.key === 'Escape' && modal && modal.style.display !== 'none') {
+      closePublishRosterModal();
+    }
+  });
+
+  document.getElementById('pub-auto-approve-check')?.addEventListener('change', () => {
+    if (publishModalState.preview) renderPublishModalBody(publishModalState.preview);
+  });
+  document.getElementById('pub-select-all-eligible')?.addEventListener('change', (e) => {
+    const preview = publishModalState.preview;
+    if (!preview) return;
+    if (e.target.checked) {
+      publishModalState.selectedEligibleIds = new Set((preview.eligibleItems || []).map(i => i.swap_id));
+    } else {
+      publishModalState.selectedEligibleIds.clear();
+    }
+    renderPublishModalBody(preview);
+  });
+  document.getElementById('publish-preview-tbody')?.addEventListener('change', (e) => {
+    const cb = e.target.closest('.pub-eligible-item-check');
+    if (!cb || !publishModalState.preview) return;
+    const sid = cb.dataset.swapId;
+    if (cb.checked) publishModalState.selectedEligibleIds.add(sid);
+    else publishModalState.selectedEligibleIds.delete(sid);
+    renderPublishModalBody(publishModalState.preview);
+  });
+  document.querySelectorAll('input[name="pub-unapproved-action"]').forEach(r => {
+    r.addEventListener('change', () => {
+      const wrap = document.getElementById('publish-reject-reason-wrap');
+      if (wrap) wrap.style.display = r.value === 'REJECT_WITH_REASON' && r.checked ? 'block' : 'none';
+    });
+  });
+
+  document.getElementById('btn-confirm-publish-modal')?.addEventListener('click', async () => {
+    const preview = publishModalState.preview;
+    if (!preview || publishModalState.isSubmitting) return;
+    const confirmBtn = document.getElementById('btn-confirm-publish-modal');
+    const autoCheck = document.getElementById('pub-auto-approve-check');
+    const actionVal = document.querySelector('input[name="pub-unapproved-action"]:checked')?.value || 'KEEP_PENDING';
+    const rejectReason = String(document.getElementById('pub-reject-reason-input')?.value || '').trim();
+    const hasPending = Number(preview.totalPendingCount || 0) > 0;
+    const autoApprovePending = hasPending && Boolean(autoCheck?.checked || actionVal === 'REJECT_WITH_REASON');
+    const selectedApproveSwapIds = autoCheck?.checked ? Array.from(publishModalState.selectedEligibleIds) : [];
+
+    publishModalState.isSubmitting = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+
+    try {
+      const res = await api('/api/roster/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          unitId: state.currentUnitId,
+          month: state.currentMonth,
+          autoApprovePending,
+          selectedApproveSwapIds,
+          unapprovedAction: hasPending ? actionVal : 'KEEP_PENDING',
+          rejectReason,
+          rejectIncludeSwaps: false
+        })
+      });
+
+      closePublishRosterModal();
+      if (state.simulatePendingMode) {
+        state.simulatePendingMode = false;
+        try { localStorage.setItem('snr_simulate_pending_mode', '0'); } catch (err) { /* ignore */ }
+      }
       state.rosterData = res;
+      renderRosterMatrix();
       renderTopKpis();
       renderSafetyBanner();
-      showToast('✅ อนุมัติและประกาศใช้ตารางเวรอย่างเป็นทางการเรียบร้อยแล้ว', 'success');
-      await loadAuditLogs();
+
+      const sync = res.publishSyncSummary;
+      const syncMsg = sync
+        ? ` (อนุมัติคำขอค้าง ${sync.approvedCount} รายการ${sync.rejectedCount > 0 ? ` • ปฏิเสธ ${sync.rejectedCount} รายการ` : ''})`
+        : '';
+      showToast(`✅ อนุมัติและประกาศใช้ตารางเวรอย่างเป็นทางการเรียบร้อยแล้ว${syncMsg}`, 'success');
+      await Promise.all([loadSwapsList(), loadAuditLogs()]);
     } catch (err) {
+      publishModalState.isSubmitting = false;
+      if (confirmBtn) confirmBtn.disabled = false;
       showToast(`⛔ ${err.message}`, 'error');
     }
   });
@@ -4704,407 +3644,14 @@ function bindEvents() {
     loadDailyDutyBoard();
   });
 
-  // Tab 3 Request Form
-  syncSwapRequestTypeFields();
-  document.getElementById('swap-req-type').addEventListener('change', syncSwapRequestTypeFields);
-  document.getElementById('swap-requester-id').addEventListener('change', () => {
-    syncSwapTargetPeers();
-    renderRequesterInlineQuota();
-    renderDateShiftQuotaBar();
-  });
-  document.getElementById('swap-requester-date').addEventListener('change', (e) => {
-    const endEl = document.getElementById('swap-requester-end-date');
-    if (endEl && (!endEl.value || endEl.value < e.target.value)) {
-      endEl.value = e.target.value;
-    }
-    updateOffRangeHint();
-    renderDateShiftQuotaBar();
-  });
-  document.getElementById('swap-requester-end-date').addEventListener('change', updateOffRangeHint);
-
-  document.getElementById('swap-filter-unit')?.addEventListener('change', renderSwapsListView);
-  document.getElementById('aa-enabled-toggle')?.addEventListener('change', saveAutoApprovePolicyFromUi);
-  document.getElementById('aa-dn-guard')?.addEventListener('change', (e) => {
-    const spreadEl = document.getElementById('aa-max-dn-spread');
-    if (spreadEl) spreadEl.disabled = !e.target.checked;
-  });
-  document.getElementById('btn-save-auto-approve-policy')?.addEventListener('click', saveAutoApprovePolicyFromUi);
-
-  document.getElementById('form-swap-request').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const reqType = document.getElementById('swap-req-type').value;
-    const startD = document.getElementById('swap-requester-date').value;
-    const endD = reqType === 'PRE_OFF_REQUEST'
-      ? (document.getElementById('swap-requester-end-date').value || startD)
-      : startD;
-
-    let shiftCode = 'D';
-    if (reqType === 'PRE_OFF_REQUEST') shiftCode = document.getElementById('swap-leave-code').value;
-    else if (reqType === 'SHIFT_BOOKING') shiftCode = document.getElementById('swap-book-shift-code').value;
-
-    const reqStaffId = document.getElementById('swap-requester-id').value;
-    const poolList = state.rosterData?.allPoolStaff || state.rosterData?.staff || [];
-    const reqStaff = poolList.find(s => s.staff_id === reqStaffId);
-    const resolvedUnitId = reqStaff?.assigned_units?.[0] || reqStaff?.primary_unit_id || '';
-    if (!resolvedUnitId) {
-      showToast('กรุณาเลือกพยาบาลเข้าแผนก (Ward) ก่อนยื่นคำขอจองเวร/ขอหยุด', 'warning');
-      return;
-    }
-
-    const payload = {
-      unit_id: resolvedUnitId,
-      request_type: reqType,
-      requester_staff_id: reqStaffId,
-      requester_date: startD,
-      requester_end_date: endD,
-      requester_shift_code: shiftCode,
-      target_staff_id: reqType === 'SWAP' ? document.getElementById('swap-target-id').value : null,
-      target_date: reqType === 'SWAP' ? document.getElementById('swap-target-date').value : null,
-      reason: document.getElementById('swap-reason').value
-    };
-    try {
-      const res = await api('/api/swaps', { method: 'POST', body: JSON.stringify(payload) });
-      document.getElementById('swap-reason').value = '';
-      if (res?.autoApproved) {
-        showToast('อนุมัติคำขออัตโนมัติและลงตารางเวรเรียบร้อยแล้ว!', 'success');
-        await refreshAllCurrentUnitViews();
-      } else if (res?.autoApproveInfo?.defer_code === 'DN_FAIRNESS_GUARD_PENDING') {
-        showToast(`ส่งคำขอเข้าคิวรอหัวหน้าพิจารณา: ${res.autoApproveInfo.defer_reason_th}`, 'warning');
-        await loadSwapsList();
-        await loadAuditLogs();
-      } else {
-        showToast('ส่งคำขอเข้าสู่ระบบเรียบร้อยแล้ว รอหัวหน้าพยาบาลพิจารณาอนุมัติ', 'success');
-        await loadSwapsList();
-        await loadAuditLogs();
-      }
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
-  });
-
-  const staffFilterWrap = document.getElementById('staff-type-filter-group');
-  const staffFilterToggleBtn = document.getElementById('btn-staff-filter-toggle');
-  const closeStaffFilterMenu = () => {
-    if (!staffFilterWrap) return;
-    staffFilterWrap.classList.remove('open');
-    if (staffFilterToggleBtn) staffFilterToggleBtn.setAttribute('aria-expanded', 'false');
-  };
-
-  if (staffFilterToggleBtn && staffFilterWrap) {
-    staffFilterToggleBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !staffFilterWrap.classList.contains('open');
-      staffFilterWrap.classList.toggle('open', willOpen);
-      staffFilterToggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-    });
-    document.addEventListener('click', (e) => {
-      if (!staffFilterWrap.contains(e.target)) closeStaffFilterMenu();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeStaffFilterMenu();
-    });
-  }
-
-  document.querySelectorAll('[data-staff-filter]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.staffTypeFilter = btn.dataset.staffFilter || 'ALL';
-      syncStaffFilterTriggerUi();
-      closeStaffFilterMenu();
-      renderStaffPayrollTable();
-    });
-  });
-
-  const staffSearchInput = document.getElementById('staff-directory-search');
-  const staffSearchClearBtn = document.getElementById('btn-clear-staff-search');
-  if (staffSearchInput) {
-    const syncStaffSearch = () => {
-      state.staffSearchQuery = staffSearchInput.value || '';
-      if (staffSearchClearBtn) staffSearchClearBtn.hidden = !state.staffSearchQuery.trim();
-      renderStaffPayrollTable();
-    };
-    staffSearchInput.addEventListener('input', syncStaffSearch);
-    staffSearchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && staffSearchInput.value) {
-        staffSearchInput.value = '';
-        syncStaffSearch();
-      }
-    });
-    if (staffSearchClearBtn) {
-      staffSearchClearBtn.addEventListener('click', () => {
-        staffSearchInput.value = '';
-        syncStaffSearch();
-        staffSearchInput.focus();
-      });
-    }
-  }
-
-  const COMP_GUIDE_COLLAPSE_KEY = 'snr_comp_formula_guide_collapsed';
-  function applyCompGuideCollapseState(isCollapsed) {
-    const card = document.getElementById('comp-formula-guide-card');
-    const btn = document.getElementById('btn-toggle-comp-guide');
-    if (!card || !btn) return;
-    card.classList.toggle('is-collapsed', Boolean(isCollapsed));
-    btn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-    btn.title = isCollapsed ? 'ขยายคำอธิบายสูตรการคำนวณค่าตอบแทน' : 'ย่อคำอธิบายสูตรการคำนวณค่าตอบแทน';
-  }
-  applyCompGuideCollapseState(localStorage.getItem(COMP_GUIDE_COLLAPSE_KEY) === '1');
-  document.getElementById('btn-toggle-comp-guide')?.addEventListener('click', () => {
-    const card = document.getElementById('comp-formula-guide-card');
-    const nextCollapsed = !card?.classList.contains('is-collapsed');
-    localStorage.setItem(COMP_GUIDE_COLLAPSE_KEY, nextCollapsed ? '1' : '0');
-    applyCompGuideCollapseState(nextCollapsed);
-  });
-
-  // Tab 4 Bulk Quota Buttons & Shortcut to Master Units
-  const adjustWholeUnitQuota = async (delta) => {
-    const targetRuleUnitId = state.ruleSelectedUnitId || state.currentUnitId;
-    try {
-      const res = await api('/api/quotas/adjust', {
-        method: 'POST',
-        body: JSON.stringify({
-          unit_id: targetRuleUnitId,
-          month: state.currentMonth,
-          apply_all_staff: true,
-          delta
-        })
-      });
-      if (targetRuleUnitId === state.currentUnitId) {
-        state.rosterData = res;
-        renderTopKpis();
-        renderSafetyBanner();
-        renderRosterMatrix();
-      }
-      await refreshAllCurrentUnitViews();
-      showToast(`ปรับโควตาวันหยุดของบุคลากรทุกคนประจำเดือน ${state.currentMonth} (${delta > 0 ? `+${delta}` : delta} วัน) เรียบร้อย`, 'success');
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
-  };
-  document.getElementById('btn-unit-quota-minus')?.addEventListener('click', () => adjustWholeUnitQuota(-1));
-  document.getElementById('btn-unit-quota-plus')?.addEventListener('click', () => adjustWholeUnitQuota(1));
-  document.getElementById('btn-unit-quota-sync')?.addEventListener('click', () => {
-    const targetRuleUnitId = state.ruleSelectedUnitId || state.currentUnitId;
-    window.syncUnitOffQuotaFromShifts(targetRuleUnitId);
-  });
-  document.getElementById('btn-goto-units-master-from-staff')?.addEventListener('click', () => {
-    switchMainTab('units-master');
-  });
-
-  document.getElementById('btn-goto-comp-master')?.addEventListener('click', () => {
-    switchMainTab('shift-master');
-    setTimeout(() => {
-      document.getElementById('card-compensation-master')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-  });
+  window.SwapQueueUiModule?.bindEvents();
+  window.StaffAccountsUiModule?.bindEvents();
 
   document.querySelectorAll('[data-close]').forEach(btn => {
     btn.addEventListener('click', () => {
       if (btn.dataset.close === 'modal-staff') closeSkillsDropdown();
       document.getElementById(btn.dataset.close).style.display = 'none';
     });
-  });
-
-  // Multi-Select Dropdown + Tag Chips สำหรับทักษะเฉพาะทาง (#st-skills-multiselect)
-  const skillsWrap = document.getElementById('st-skills-multiselect');
-  const skillsControl = document.getElementById('st-skills-control');
-  const skillsDropdown = document.getElementById('st-skills-dropdown');
-  const skillsSearch = document.getElementById('st-skills-search');
-  const skillsOptions = document.getElementById('st-skills-options');
-  const skillsClearBtn = document.getElementById('st-skills-clear-all');
-  const skillsDoneBtn = document.getElementById('st-skills-done-btn');
-
-  if (skillsControl) {
-    skillsControl.addEventListener('click', (e) => {
-      const removeBtn = e.target.closest('[data-remove-skill]');
-      if (removeBtn) {
-        e.stopPropagation();
-        toggleSkillSelection(removeBtn.dataset.removeSkill, false);
-        return;
-      }
-      const isOpen = skillsDropdown && skillsDropdown.style.display !== 'none';
-      if (isOpen) closeSkillsDropdown();
-      else openSkillsDropdown();
-    });
-    skillsControl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        if (e.target.closest('[data-remove-skill]')) return;
-        e.preventDefault();
-        const isOpen = skillsDropdown && skillsDropdown.style.display !== 'none';
-        if (isOpen) closeSkillsDropdown();
-        else openSkillsDropdown();
-      } else if (e.key === 'Escape') {
-        closeSkillsDropdown();
-      }
-    });
-  }
-
-  if (skillsSearch) {
-    skillsSearch.addEventListener('input', () => {
-      renderSkillsMultiSelect();
-    });
-    skillsSearch.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const q = skillsSearch.value.trim();
-        if (q) addOrSelectSkillTag(q);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        closeSkillsDropdown();
-      }
-    });
-  }
-
-  if (skillsOptions) {
-    skillsOptions.addEventListener('change', (e) => {
-      const chk = e.target.closest('input[data-skill-opt]');
-      if (!chk) return;
-      toggleSkillSelection(chk.dataset.skillOpt, chk.checked);
-    });
-    skillsOptions.addEventListener('click', (e) => {
-      const addBtn = e.target.closest('[data-add-custom-skill]');
-      if (!addBtn) return;
-      e.stopPropagation();
-      addOrSelectSkillTag(addBtn.dataset.addCustomSkill);
-    });
-  }
-
-  if (skillsClearBtn) {
-    skillsClearBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      state.selectedStaffSkills = [];
-      renderSkillsMultiSelect();
-    });
-  }
-
-  if (skillsDoneBtn) {
-    skillsDoneBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeSkillsDropdown();
-    });
-  }
-
-  document.addEventListener('click', (e) => {
-    if (skillsWrap && skillsDropdown && skillsDropdown.style.display !== 'none') {
-      if (!skillsWrap.contains(e.target)) {
-        closeSkillsDropdown();
-      }
-    }
-  });
-
-  document.getElementById('st-type')?.addEventListener('change', toggleRnLicenseVisibility);
-  document.getElementById('st-rbac-role')?.addEventListener('change', () => syncUnifiedStaffModalUi(true));
-  document.getElementById('btn-st-status-toggle')?.addEventListener('click', () => {
-    const btn = document.getElementById('btn-st-status-toggle');
-    if (btn?.disabled) return;
-    const curActive = document.getElementById('st-is-active')?.value !== 'false';
-    setUnifiedStaffStatusToggle(!curActive);
-  });
-  document.getElementById('btn-open-add-staff')?.addEventListener('click', () => {
-    openUnifiedStaffAccountModal({ defaultRole: 'RN' });
-  });
-  document.getElementById('btn-admin-open-unified-create')?.addEventListener('click', () => {
-    openUnifiedStaffAccountModal({ defaultRole: 'RN' });
-  });
-
-  document.getElementById('form-staff-modal')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const existingStaffId = document.getElementById('st-id')?.value.trim() || '';
-    const existingAuthId = document.getElementById('st-auth-id')?.value.trim() || '';
-    const rbacRole = String(document.getElementById('st-rbac-role')?.value || 'RN').toUpperCase();
-    const username = String(document.getElementById('st-username')?.value || '').trim().toLowerCase();
-    const password = String(document.getElementById('st-password')?.value || '').trim();
-    const pin = String(document.getElementById('st-pin')?.value || '').trim();
-    const prefix = String(document.getElementById('st-prefix')?.value || '').trim();
-    const firstName = String(document.getElementById('st-fname')?.value || '').trim();
-    const lastName = String(document.getElementById('st-lname')?.value || '').trim();
-    const nickname = String(document.getElementById('st-nickname')?.value || '').trim();
-    const isActiveVal = document.getElementById('st-is-active')?.value !== 'false';
-    const isPureAdmin = (rbacRole === 'ADMIN' || rbacRole === 'SUPER_ADMIN') && !existingStaffId;
-
-    if (!existingStaffId && !existingAuthId && !password) {
-      showToast('กรุณากรอกรหัสผ่านสำหรับบัญชีผู้ใช้งานใหม่', 'error');
-      return;
-    }
-
-    try {
-      let savedAuthData = null;
-      if (isPureAdmin) {
-        const displayName = `${prefix}${firstName} ${lastName}`.trim() || username;
-        const savedRes = await api('/api/auth/users', {
-          method: 'POST',
-          body: JSON.stringify({
-            auth_id: existingAuthId || undefined,
-            display_name: displayName,
-            username,
-            password: password || undefined,
-            pin: pin || undefined,
-            rbac_role: rbacRole,
-            abac_unit_scope: [],
-            is_active: isActiveVal
-          })
-        });
-        savedAuthData = savedRes.data || null;
-      } else {
-        const staffTypeVal = document.getElementById('st-type').value;
-        const abacScope = rbacRole === 'HEAD_NURSE' ? getSelectedAbacUnitScope() : [];
-        const payload = {
-          staff_id: existingStaffId || undefined,
-          auth_id: existingAuthId || undefined,
-          username: username || undefined,
-          password: password || undefined,
-          pin: pin || undefined,
-          rbac_role: rbacRole,
-          abac_unit_scope: abacScope,
-          staff_type: staffTypeVal,
-          clinical_ladder: document.getElementById('st-ladder').value,
-          prefix,
-          first_name: firstName,
-          last_name: lastName,
-          nickname,
-          employee_code: document.getElementById('st-empcode').value.trim(),
-          phone: document.getElementById('st-phone').value.trim(),
-          skills: Array.isArray(state.selectedStaffSkills) ? [...state.selectedStaffSkills] : [],
-          is_float_pool: document.getElementById('st-float').checked,
-          is_active: isActiveVal,
-          status: isActiveVal ? 'ACTIVE' : 'INACTIVE'
-        };
-        const url = existingStaffId ? `/api/staff/${encodeURIComponent(existingStaffId)}` : '/api/staff';
-        const method = existingStaffId ? 'PUT' : 'POST';
-        const savedRes = await api(url, { method, body: JSON.stringify(payload) });
-        if (savedRes.data && state.currentUser?.auth_id && savedRes.data.auth_id === state.currentUser.auth_id) {
-          savedAuthData = {
-            ...state.currentUser,
-            display_name: savedRes.data.full_name || state.currentUser.display_name,
-            username: savedRes.data.username || state.currentUser.username,
-            rbac_role: savedRes.data.rbac_role || state.currentUser.rbac_role
-          };
-        }
-      }
-
-      if (savedAuthData && state.currentUser?.auth_id === savedAuthData.auth_id) {
-        state.currentUser = savedAuthData;
-        renderLoggedInUserBadge();
-      }
-
-      closeSkillsDropdown();
-      document.getElementById('modal-staff').style.display = 'none';
-      showToast(
-        (existingStaffId || existingAuthId)
-          ? '💾 อัปเดตข้อมูลบุคลากรและบัญชีผู้ใช้เรียบร้อยแล้ว'
-          : '💾 บันทึกข้อมูลบุคลากรและบัญชีผู้ใช้เรียบร้อยแล้ว',
-        'success'
-      );
-
-      // อัปเดตตารางบัญชีผู้ใช้ทันทีหากหน้าต่างตั้งค่าระบบเปิดอยู่
-      const adminModal = document.getElementById('modal-admin-accounts');
-      if (adminModal && adminModal.style.display !== 'none') {
-        const usersRes = await api('/api/auth/users');
-        renderAdminUsersTable(usersRes.data || []);
-      }
-      if (state.currentUnitId) await refreshAllCurrentUnitViews();
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
   });
 
   const onCellBadgeColorPick = (e) => {
@@ -5176,6 +3723,7 @@ function bindEvents() {
       ...(preservedRole ? { duty_role: preservedRole, explicit_role: true } : {}),
       assigned_zone: document.getElementById('cell-zone').value,
       is_overtime: Boolean(existingCell?.is_overtime && existingCell?.shift_code === shiftCode),
+      ot_in_quota: Boolean(existingCell?.ot_in_quota && existingCell?.shift_code === shiftCode),
       note: document.getElementById('cell-note').value,
       badge_color: badgeColor,
       custom_start_time: customStartTime,
@@ -5204,197 +3752,7 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('btn-assign-unit-staff-top')?.addEventListener('click', openAssignUnitStaffModal);
-  document.getElementById('assign-staff-search')?.addEventListener('input', renderAssignStaffChecklist);
-  document.getElementById('btn-assign-select-all')?.addEventListener('click', () => {
-    const checkboxes = document.querySelectorAll('#assign-staff-list input[type="checkbox"]:not(:disabled)');
-    checkboxes.forEach(cb => {
-      cb.checked = true;
-      state.assignSelectedIds.add(cb.value);
-      cb.closest('.assign-staff-item')?.classList.add('is-selected');
-    });
-    updateAssignSelectedCount();
-  });
-  document.getElementById('btn-assign-clear-all')?.addEventListener('click', () => {
-    const checkboxes = document.querySelectorAll('#assign-staff-list input[type="checkbox"]:not(:disabled)');
-    checkboxes.forEach(cb => {
-      cb.checked = false;
-      state.assignSelectedIds.delete(cb.value);
-      cb.closest('.assign-staff-item')?.classList.remove('is-selected');
-    });
-    updateAssignSelectedCount();
-  });
-  document.getElementById('form-assign-unit-staff')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!state.currentUnitId) return;
-    try {
-      await api(`/api/units/${encodeURIComponent(state.currentUnitId)}/staff`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          staff_ids: [...state.assignSelectedIds],
-          month: state.currentMonth
-        })
-      });
-      document.getElementById('modal-assign-unit-staff').style.display = 'none';
-      await refreshAllCurrentUnitViews();
-      showToast('บันทึกรายชื่อพยาบาลเข้า Ward เรียบร้อยแล้ว', 'success');
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
-  });
-
-  document.getElementById('swap-reject-reason-chips')?.addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-swap-reject-reason]');
-    if (!chip) return;
-    const noteEl = document.getElementById('swap-reject-note');
-    if (noteEl) {
-      noteEl.value = chip.dataset.swapRejectReason || '';
-      noteEl.focus();
-    }
-  });
-
-  document.getElementById('form-swap-reject')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const swapId = document.getElementById('swap-reject-id')?.value.trim() || '';
-    const noteEl = document.getElementById('swap-reject-note');
-    const note = noteEl ? noteEl.value.trim() : '';
-    if (!swapId) return;
-    if (!note) {
-      showToast('กรุณากรอกเหตุผลที่ปฏิเสธเพื่อตอบกลับผู้สร้างคำขอ', 'warn');
-      noteEl?.focus();
-      return;
-    }
-    const submitBtn = document.getElementById('btn-swap-reject-submit');
-    if (submitBtn) submitBtn.disabled = true;
-    try {
-      await window.reviewSwap(swapId, 'REJECTED', note);
-      document.getElementById('modal-swap-reject').style.display = 'none';
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-    }
-  });
-
-  document.getElementById('btn-open-add-unit-master')?.addEventListener('click', () => {
-    openUnitMasterModal(null);
-  });
-  document.getElementById('btn-unit-status-toggle')?.addEventListener('click', () => {
-    const curVal = document.getElementById('unit-is-active')?.value === 'true';
-    setUnitModalStatusToggle(!curVal);
-  });
-  document.getElementById('form-unit-modal').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const origId = document.getElementById('unit-orig-id')?.value.trim() || '';
-    const unitCodeVal = document.getElementById('new-unit-code').value.trim().toUpperCase();
-    const unitIdVal = origId || unitCodeVal;
-    const minRnD = Number(document.getElementById('new-min-rn-d').value);
-    const maxRnDEl = document.getElementById('new-max-rn-d');
-    const maxRnD = maxRnDEl ? Math.max(minRnD, Number(maxRnDEl.value)) : minRnD;
-    const minPnD = Number(document.getElementById('new-min-pn-d').value);
-    const maxPnDEl = document.getElementById('new-max-pn-d');
-    const maxPnD = maxPnDEl ? Math.max(minPnD, Number(maxPnDEl.value)) : minPnD;
-    const minRnN = Number(document.getElementById('new-min-rn-n').value);
-    const maxRnNEl = document.getElementById('new-max-rn-n');
-    const maxRnN = maxRnNEl ? Math.max(minRnN, Number(maxRnNEl.value)) : minRnN;
-    const minPnN = Number(document.getElementById('new-min-pn-n').value);
-    const maxPnNEl = document.getElementById('new-max-pn-n');
-    const maxPnN = maxPnNEl ? Math.max(minPnN, Number(maxPnNEl.value)) : minPnN;
-    const maxConsecVal = Number(document.getElementById('new-unit-max-consecutive')?.value ?? 4);
-    const maxConsecOffVal = Math.min(9, Math.max(1, Number(document.getElementById('new-unit-max-consecutive-off')?.value ?? 9)));
-    const zonesRaw = String(document.getElementById('new-unit-zones')?.value || '');
-    const zonesList = zonesRaw.split(',').map(z => z.trim()).filter(Boolean);
-    const isActiveVal = document.getElementById('unit-is-active')?.value !== 'false';
-    const payload = {
-      unit_id: unitIdVal,
-      unit_code: unitCodeVal,
-      unit_type: document.getElementById('new-unit-type').value,
-      unit_name: document.getElementById('new-unit-name').value.trim(),
-      bed_or_room_count: Number(document.getElementById('new-unit-beds')?.value ?? 20),
-      default_off_quota: Number(document.getElementById('new-unit-default-off')?.value ?? 15),
-      zones_list: zonesList,
-      min_rn_day: minRnD,
-      max_rn_day: maxRnD,
-      min_pn_day: minPnD,
-      max_pn_day: maxPnD,
-      min_rn_night: minRnN,
-      max_rn_night: maxRnN,
-      min_pn_night: minPnN,
-      max_pn_night: maxPnN,
-      quota_total_day: maxRnD + maxPnD,
-      quota_total_night: maxRnN + maxPnN,
-      max_consecutive_shifts: maxConsecVal,
-      max_consecutive_off_days: maxConsecOffVal,
-      apply_default_off_quota_month: origId ? state.currentMonth : undefined,
-      apply_default_off_quota_all_staff: origId ? true : undefined,
-      is_active: isActiveVal
-    };
-    try {
-      const url = origId ? `/api/units/${encodeURIComponent(origId)}` : '/api/units';
-      const method = origId ? 'PUT' : 'POST';
-      const res = await api(url, { method, body: JSON.stringify(payload) });
-      syncUnitsMasterState(res.units || (origId ? state.units : [...state.units, res.data]), res.allUnits);
-      if (!origId && isActiveVal && res.data?.unit_id) {
-        state.currentUnitId = res.data.unit_id;
-        renderUnitSelectors();
-      }
-      document.getElementById('modal-unit').style.display = 'none';
-      showToast(origId ? `อัปเดตแผนก ${res.data.unit_name} เรียบร้อยแล้ว` : `สร้างแผนก ${res.data.unit_name} เรียบร้อยแล้ว`, 'success');
-      if (state.currentUnitId) await refreshAllCurrentUnitViews();
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
-  });
-
-  // ==================== SHIFT & LEAVE MASTER (SSOT) EVENTS ====================
-  document.getElementById('btn-open-add-shift-master')?.addEventListener('click', () => {
-    openShiftMasterModal(null);
-  });
-
-  document.getElementById('btn-sm-status-toggle')?.addEventListener('click', () => {
-    const btnEl = document.getElementById('btn-sm-status-toggle');
-    if (btnEl?.disabled) return;
-    const curVal = document.getElementById('sm-is-active')?.value === 'true';
-    setShiftMasterStatusToggle(!curVal);
-  });
-
-  document.getElementById('sm-category')?.addEventListener('change', syncShiftMasterCategoryFields);
-
-  document.getElementById('sm-color')?.addEventListener('input', (e) => {
-    const hexLbl = document.getElementById('sm-color-hex');
-    if (hexLbl) hexLbl.textContent = e.target.value;
-  });
-
-  document.getElementById('form-shift-master')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const origCode = document.getElementById('sm-orig-code').value.trim().toUpperCase();
-    const code = (origCode || document.getElementById('sm-code').value).trim().toUpperCase();
-    const category = document.getElementById('sm-category').value;
-    const isWork = category === 'WORK';
-    const payload = {
-      shift_code: code,
-      shift_name_th: document.getElementById('sm-name').value.trim(),
-      short_label: document.getElementById('sm-short-label').value.trim() || code,
-      sub_label: document.getElementById('sm-sub-label').value.trim(),
-      shift_category: category,
-      badge_color: document.getElementById('sm-color').value || '#0d9488',
-      sort_order: Number(document.getElementById('sm-sort-order').value || 10),
-      is_active: document.getElementById('sm-is-active').value === 'true',
-      start_time: isWork ? (document.getElementById('sm-start-time').value || '07:00') : null,
-      end_time: isWork ? (document.getElementById('sm-end-time').value || '19:00') : null,
-      hours_count: isWork ? Number(document.getElementById('sm-hours').value || 12) : 0,
-      is_overnight: isWork ? document.getElementById('sm-overnight').checked : false
-    };
-    try {
-      const url = origCode ? `/api/shifts/${encodeURIComponent(origCode)}` : '/api/shifts';
-      const method = origCode ? 'PUT' : 'POST';
-      const res = await api(url, { method, body: JSON.stringify(payload) });
-      document.getElementById('modal-shift-master').style.display = 'none';
-      syncShiftMasterState(res.shifts || state.shifts, res.allShifts || state.allShifts);
-      showToast(`บันทึกรหัส Master [${code}] ${payload.shift_name_th} เรียบร้อยแล้ว`, 'success');
-      if (state.currentUnitId) await refreshAllCurrentUnitViews();
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
-  });
+  window.UnitsShiftsMasterUiModule?.bindEvents();
 }
 
 function renderMealGroupSelectors() {
@@ -5437,230 +3795,40 @@ function openConfirmPasswordModal({ title, warnText, targetInfo, submitLabel, on
 }
 
 async function openAssignUnitStaffModal() {
-  if (!state.currentUnitId) {
-    showToast('กรุณาสร้างหรือเลือกหอผู้ป่วยก่อนครับ', 'warning');
-    return;
-  }
-  const modal = document.getElementById('modal-assign-unit-staff');
-  if (!modal) return;
-  try {
-    const res = await api(`/api/units/${encodeURIComponent(state.currentUnitId)}/staff`);
-    state.assignPoolStaff = res.poolStaff || [];
-    state.assignSelectedIds = new Set(res.assignedStaffIds || []);
-    const titleEl = document.getElementById('assign-unit-modal-title');
-    if (titleEl) {
-      titleEl.textContent = `เลือกพยาบาลเข้า ${res.unit?.unit_name || state.currentUnitId}`;
-    }
-    const searchEl = document.getElementById('assign-staff-search');
-    if (searchEl) searchEl.value = '';
-    renderAssignStaffChecklist();
-    modal.style.display = 'flex';
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
+  return window.StaffAccountsUiModule?.openAssignUnitStaffModal();
 }
-
-function updateAssignSelectedCount() {
-  const el = document.getElementById('assign-selected-count');
-  if (el) el.textContent = `เลือกแล้ว ${state.assignSelectedIds?.size || 0} คน`;
-}
-
-function renderAssignStaffChecklist() {
-  const listEl = document.getElementById('assign-staff-list');
-  if (!listEl) return;
-  const pool = state.assignPoolStaff || [];
-  const q = String(document.getElementById('assign-staff-search')?.value || '').trim().toLowerCase();
-  const unitNameMap = {};
-  for (const u of (state.units || [])) unitNameMap[u.unit_id] = u.unit_name;
-
-  const filtered = pool.filter(st => {
-    if (!q) return true;
-    return (
-      String(st.full_name || '').toLowerCase().includes(q) ||
-      String(st.staff_id || '').toLowerCase().includes(q) ||
-      String(st.employee_code || '').toLowerCase().includes(q) ||
-      String(st.staff_type || '').toLowerCase().includes(q)
-    );
-  });
-
-  if (filtered.length === 0) {
-    listEl.innerHTML = `<div style="text-align:center; color:#64748b; padding:24px;">ยังไม่มีรายชื่อพยาบาลในทะเบียนกลาง (สามารถเพิ่มได้ที่ปุ่ม "+ เพิ่มพยาบาล RN / ผู้ช่วย PN" หรือในเมนูจัดการบัญชีผู้ใช้งาน)</div>`;
-    updateAssignSelectedCount();
-    return;
-  }
-
-  listEl.innerHTML = filtered.map(st => {
-    const isChecked = state.assignSelectedIds?.has(st.staff_id);
-    const otherUnits = (st.assigned_units || [])
-      .filter(uid => uid !== state.currentUnitId)
-      .map(uid => unitNameMap[uid] || uid);
-    const isLockedOther = otherUnits.length > 0 && !isChecked;
-    const otherBadge = isLockedOther
-      ? `<span class="assign-other-unit is-locked">อยู่แผนก: ${esc(otherUnits.join(', '))} (เลือกซ้ำไม่ได้)</span>`
-      : (isChecked
-        ? `<span class="assign-in-current">ประจำแผนกนี้</span>`
-        : `<span class="assign-pool-free">ว่าง (เลือกได้)</span>`);
-    return `
-      <label class="assign-staff-item ${isChecked ? 'is-selected' : ''} ${isLockedOther ? 'is-locked-other' : ''}" ${isLockedOther ? `title="ประจำอยู่ที่แผนก ${esc(otherUnits.join(', '))} อยู่แล้ว กรุณานำออกจากแผนกเดิมก่อน"` : ''}>
-        <input type="checkbox" value="${esc(st.staff_id)}" ${isChecked ? 'checked' : ''} ${isLockedOther ? 'disabled' : ''} onchange="window.onToggleAssignStaff(this)" />
-        <span class="role-tag ${st.staff_type === 'RN' ? 'rn' : 'pn'}">${esc(st.staff_type)}</span>
-        <span class="assign-staff-meta">
-          <strong>${esc(st.full_name)}</strong>
-          <small>${esc(st.employee_code || st.staff_id)} • ${esc(st.clinical_ladder)}</small>
-        </span>
-        ${otherBadge}
-      </label>
-    `;
-  }).join('');
-  updateAssignSelectedCount();
-}
-
-window.onToggleAssignStaff = function (checkbox) {
-  if (!state.assignSelectedIds) state.assignSelectedIds = new Set();
-  if (checkbox.checked) state.assignSelectedIds.add(checkbox.value);
-  else state.assignSelectedIds.delete(checkbox.value);
-  checkbox.closest('.assign-staff-item')?.classList.toggle('is-selected', checkbox.checked);
-  updateAssignSelectedCount();
-};
 
 async function openMyProfileModal() {
-  try {
-    const meRes = await api('/api/auth/me');
-    const meUser = meRes?.user || state.currentUser;
-    if (!meUser) {
-      showToast('ไม่พบข้อมูลผู้ใช้งานที่กำลังเข้าสู่ระบบ', 'error');
-      return;
-    }
-    state.currentUser = meUser;
-    renderLoggedInUserBadge();
-
-    let linkedStaff = meUser.staff_id
-      ? (state.rosterData?.allPoolStaff?.find(x => x.staff_id === meUser.staff_id)
-        || state.rosterData?.allUnitStaff?.find(x => x.staff_id === meUser.staff_id)
-        || null)
-      : null;
-    if (meUser.staff_id && !linkedStaff) {
-      try {
-        const res = await api('/api/staff');
-        linkedStaff = (res.data || []).find(x => x.staff_id === meUser.staff_id) || null;
-      } catch (e) { }
-    }
-    openUnifiedStaffAccountModal({ staff: linkedStaff, authUser: meUser, isSelfProfile: true });
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
+  return window.StaffAccountsUiModule?.openMyProfileModal();
 }
 
-window.openEditAdminUser = async function (authId) {
-  const u = (state.adminUsersList || []).find(x => x.auth_id === authId);
-  if (!u) return;
-  if (u.rbac_role === 'SUPER_ADMIN' && state.currentUser?.rbac_role !== 'SUPER_ADMIN') {
-    showToast('เฉพาะ SUPER_ADMIN เท่านั้นที่แก้ไขบัญชีนี้ได้', 'error');
-    return;
-  }
-  let linkedStaff = u.staff_id
-    ? (state.rosterData?.allPoolStaff?.find(x => x.staff_id === u.staff_id)
-      || state.rosterData?.allUnitStaff?.find(x => x.staff_id === u.staff_id)
-      || null)
-    : null;
-  if (u.staff_id && !linkedStaff) {
-    try {
-      const res = await api('/api/staff');
-      linkedStaff = (res.data || []).find(x => x.staff_id === u.staff_id) || null;
-    } catch (e) { }
-  }
-  openUnifiedStaffAccountModal({ staff: linkedStaff, authUser: u });
-};
-
-function renderAdminUsersTable(users) {
-  state.adminUsersList = users || [];
-  const tbody = document.getElementById('admin-users-tbody');
-  if (!tbody) return;
-  if (!users || users.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="color:#94a3b8; padding:16px;">ยังไม่มีบัญชีผู้ใช้งาน</td></tr>`;
-    return;
-  }
-  const isSuperAdmin = state.currentUser?.rbac_role === 'SUPER_ADMIN';
-  tbody.innerHTML = users.map(u => {
-    let lastTxt = '-';
-    if (u.last_login_at) {
-      const dt = new Date(u.last_login_at);
-      if (!Number.isNaN(dt.getTime())) {
-        const dPart = dt.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric' });
-        const tPart = dt.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        lastTxt = `${dPart} ${tPart}`;
-      } else {
-        lastTxt = formatDateTimeDMY(u.last_login_at);
-      }
-    }
-    const roleTagCls = (u.rbac_role === 'SUPER_ADMIN' || u.rbac_role === 'ADMIN' || u.rbac_role === 'RN')
-      ? 'rn'
-      : ((u.rbac_role === 'HEAD_NURSE' || u.rbac_role === 'PN') ? 'pn' : '');
-    const isSelf = Boolean(state.currentUser?.auth_id && state.currentUser.auth_id === u.auth_id);
-    const unlockBtn = u.is_locked
-      ? `<button type="button" class="btn btn-danger btn-xs" onclick="window.unlockAuthUser('${esc(u.auth_id)}')">ปลดล็อก (${u.failed_attempts})</button>`
-      : '';
-    let activeControl = '';
-    if (isSuperAdmin) {
-      if (isSelf) {
-        activeControl = `<button type="button" class="user-status-toggle is-active" disabled title="บัญชีของคุณ (กำลังใช้งานอยู่)"><span class="status-dot"></span>Active</button>`;
-      } else if (u.is_active) {
-        activeControl = `<button type="button" class="user-status-toggle is-active" onclick="window.toggleAuthUserStatus('${esc(u.auth_id)}', false)" title="คลิกเพื่อปิดการใช้งาน (Inactive)"><span class="status-dot"></span>Active</button>`;
-      } else {
-        activeControl = `<button type="button" class="user-status-toggle is-inactive" onclick="window.toggleAuthUserStatus('${esc(u.auth_id)}', true)" title="คลิกเพื่อเปิดใช้งาน (Active)"><span class="status-dot"></span>Inactive</button>`;
-      }
-    } else if (!u.is_locked) {
-      activeControl = u.is_active
-        ? `<span class="user-status-badge is-active"><span class="status-dot"></span>Active</span>`
-        : `<span class="user-status-badge is-inactive"><span class="status-dot"></span>Inactive</span>`;
-    }
-    const statusHtml = `<div class="user-status-actions">${unlockBtn}${activeControl}</div>`;
-    const canEdit = isSuperAdmin || u.rbac_role !== 'SUPER_ADMIN';
-    const editBtnHtml = canEdit
-      ? `<button type="button" class="btn btn-sm btn-float-blue" onclick="window.openEditAdminUser('${esc(u.auth_id)}')">แก้ไข</button>`
-      : `<button type="button" class="btn btn-sm btn-outline" disabled title="เฉพาะ SUPER_ADMIN เท่านั้นที่แก้ไขได้">แก้ไข</button>`;
-    return `
-      <tr>
-        <td><strong>${esc(u.display_name)}</strong></td>
-        <td><code>${esc(u.username)}</code></td>
-        <td><span class="role-tag ${roleTagCls}">${esc(u.rbac_role)}</span></td>
-        <td style="font-size:12.5px;">${esc(lastTxt)}</td>
-        <td class="text-center">${statusHtml}</td>
-        <td class="text-center">${editBtnHtml}</td>
-      </tr>
-    `;
-  }).join('');
+async function saveHorizonPolicySettings() {
+  return window.StaffAccountsUiModule?.saveHorizonPolicySettings();
 }
 
-window.toggleAuthUserStatus = async function (authId, nextActive) {
-  try {
-    const res = await api(`/api/auth/users/${encodeURIComponent(authId)}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ is_active: Boolean(nextActive) })
-    });
-    const usersRes = await api('/api/auth/users');
-    renderAdminUsersTable(usersRes.data || []);
-    if (state.currentUnitId) await refreshAllCurrentUnitViews();
-    const uName = res.data?.username || authId;
-    showToast(
-      nextActive ? `เปิดใช้งานบัญชี ${uName} (Active) แล้ว` : `ปิดใช้งานบัญชี ${uName} (Inactive) แล้ว`,
-      nextActive ? 'success' : 'warning'
-    );
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
+async function loadHorizonPolicyCard() {
+  return window.StaffAccountsUiModule?.loadHorizonPolicyCard();
+}
 
-window.unlockAuthUser = async function (authId) {
-  try {
-    await api(`/api/auth/users/${encodeURIComponent(authId)}/unlock`, { method: 'POST', body: JSON.stringify({}) });
-    const usersRes = await api('/api/auth/users');
-    renderAdminUsersTable(usersRes.data || []);
-    showToast('ปลดล็อกบัญชีผู้ใช้งานเรียบร้อยแล้ว', 'success');
-  } catch (err) {
-    showToast(`⛔ ${err.message}`, 'error');
-  }
-};
+async function openAdminAccountsModal() {
+  return window.StaffAccountsUiModule?.openAdminAccountsModal();
+}
+
+function updateRulesPopoverMonthlyHours(rosterData = state.rosterData) {
+  window.RosterPopoversModule?.updateRulesPopoverMonthlyHours(rosterData);
+}
+
+function closeSumDetailPopover() {
+  window.RosterPopoversModule?.closeSumDetailPopover();
+}
+
+function openSumDetailPopover(staffId, focusFilter, anchorEl, clientX, clientY) {
+  window.RosterPopoversModule?.openSumDetailPopover(staffId, focusFilter, anchorEl, clientX, clientY);
+}
+
+function refreshOpenSumDetailPopover() {
+  window.RosterPopoversModule?.refreshOpenSumDetailPopover();
+}
 
 function bindAuthGateEvents() {
   document.getElementById('form-auth-setup')?.addEventListener('submit', async (e) => {
@@ -5748,32 +3916,49 @@ function bindAuthGateEvents() {
     showToast('ออกจากระบบเรียบร้อยแล้ว', 'info');
   });
 
-  document.getElementById('btn-open-accounts-modal')?.addEventListener('click', openMyProfileModal);
-  document.getElementById('btn-drawer-mini-profile')?.addEventListener('click', openMyProfileModal);
-
-  document.getElementById('form-system-settings')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const res = await api('/api/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
-          hospital_name: document.getElementById('set-hospital-name').value.trim(),
-          advance_booking_max_months: Number(document.getElementById('set-max-months').value || 2),
-          clear_roster_password: document.getElementById('set-master-pin').value.trim() || undefined
-        })
-      });
-      state.hospitalName = res.data.hospital_name;
-      document.getElementById('hospital-title').textContent = state.hospitalName;
-      document.getElementById('print-hospital-title').textContent = state.hospitalName;
-      document.getElementById('set-master-pin').value = '';
-      showToast('บันทึกการตั้งค่าระบบกลางเรียบร้อยแล้ว', 'success');
-    } catch (err) {
-      showToast(`⛔ ${err.message}`, 'error');
-    }
-  });
+  window.StaffAccountsUiModule?.bindAuthAccountEvents();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  window.RosterPopoversModule?.init({
+    getState: () => state,
+    isCellCtxOpen: () => Boolean(cellCtxState.staffId)
+  });
+  window.UnitsShiftsMasterUiModule?.init({
+    api,
+    showToast,
+    getState: () => state,
+    brushDisplayLabels: BRUSH_DISPLAY_LABELS,
+    getUnitVisualMeta,
+    fmtRange,
+    renderUnitSelectors,
+    refreshAllCurrentUnitViews
+  });
+  window.SwapQueueUiModule?.init({
+    api,
+    showToast,
+    getState: () => state,
+    fmtRange,
+    applyAdvanceHorizonBounds,
+    refreshAllCurrentUnitViews,
+    loadAuditLogs
+  });
+  window.StaffAccountsUiModule?.init({
+    api,
+    showToast,
+    getState: () => state,
+    switchMainTab,
+    renderTopKpis,
+    renderSafetyBanner,
+    renderRosterMatrix,
+    renderLoggedInUserBadge,
+    applyAdvanceHorizonBounds,
+    updateRulesPopoverMonthlyHours,
+    refreshAllCurrentUnitViews,
+    renderExtraWorkShiftRateInputs,
+    renderCompensationFormulaGuides,
+    renderShiftMasterTable
+  });
   window.WorkforcePlannerModule?.init({
     api,
     esc,
@@ -5787,7 +3972,8 @@ window.addEventListener('DOMContentLoaded', () => {
     showToast,
     getState: () => state,
     formatThaiMonthLabel,
-    switchMainTab
+    switchMainTab,
+    saveHorizonPolicy: saveHorizonPolicySettings
   });
   window.DashboardOverviewModule?.init({
     api,
@@ -5888,389 +4074,8 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
   bindAuthGateEvents();
-  initDraggableRosterRulesPopover();
-  initSumDetailPopover();
   initAuthGate().catch(err => {
     console.error('Auth init error:', err);
     showToast(`ไม่สามารถโหลดสถานะการเข้าสู่ระบบได้: ${err.message}`, 'error');
   });
 });
-
-// ==================== DRAGGABLE SHIFT PATTERN RULES POPOVER ====================
-function initDraggableRosterRulesPopover() {
-  const pop = document.getElementById('roster-rules-popover');
-  const handle = document.getElementById('roster-rules-drag-handle');
-  const closeBtn = document.getElementById('btn-close-roster-rules');
-  if (!pop || !handle) return;
-
-  let hasCustomPosition = false;
-  let dragging = false;
-  let dragOffsetX = 0;
-  let dragOffsetY = 0;
-
-  function clampPosition(left, top) {
-    const rect = pop.getBoundingClientRect();
-    const w = rect.width || Math.min(1080, window.innerWidth - 24);
-    const h = rect.height || 220;
-    const maxL = Math.max(8, window.innerWidth - w - 8);
-    const maxT = Math.max(8, window.innerHeight - Math.min(h, window.innerHeight - 16) - 8);
-    return {
-      left: Math.min(Math.max(8, left), maxL),
-      top: Math.min(Math.max(8, top), maxT)
-    };
-  }
-
-  function openPopoverNear(anchorEl) {
-    const isVisible = pop.style.display !== 'none';
-    if (isVisible) {
-      pop.style.display = 'none';
-      return;
-    }
-    pop.style.display = 'flex';
-    if (!hasCustomPosition) {
-      const aRect = anchorEl ? anchorEl.getBoundingClientRect() : null;
-      const pRect = pop.getBoundingClientRect();
-      const rawLeft = aRect ? (aRect.right - pRect.width) : (window.innerWidth - pRect.width - 24);
-      const rawTop = aRect ? (aRect.bottom + 8) : 96;
-      const pos = clampPosition(rawLeft, rawTop);
-      pop.style.left = `${pos.left}px`;
-      pop.style.top = `${pos.top}px`;
-    } else {
-      const curL = parseFloat(pop.style.left) || 24;
-      const curT = parseFloat(pop.style.top) || 80;
-      const pos = clampPosition(curL, curT);
-      pop.style.left = `${pos.left}px`;
-      pop.style.top = `${pos.top}px`;
-    }
-  }
-
-  document.addEventListener('click', (e) => {
-    const trigger = e.target.closest('[data-open-roster-rules]');
-    if (!trigger) return;
-    e.preventDefault();
-    e.stopPropagation();
-    openPopoverNear(trigger);
-  });
-
-  closeBtn?.addEventListener('click', () => {
-    pop.style.display = 'none';
-  });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && pop.style.display !== 'none') {
-      pop.style.display = 'none';
-    }
-  });
-
-  handle.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('#btn-close-roster-rules')) return;
-    dragging = true;
-    hasCustomPosition = true;
-    handle.classList.add('is-dragging');
-    const rect = pop.getBoundingClientRect();
-    dragOffsetX = e.clientX - rect.left;
-    dragOffsetY = e.clientY - rect.top;
-    if (handle.setPointerCapture) {
-      try { handle.setPointerCapture(e.pointerId); } catch {}
-    }
-  });
-
-  window.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const pos = clampPosition(e.clientX - dragOffsetX, e.clientY - dragOffsetY);
-    pop.style.left = `${pos.left}px`;
-    pop.style.top = `${pos.top}px`;
-  });
-
-  const stopDrag = () => {
-    if (!dragging) return;
-    dragging = false;
-    handle.classList.remove('is-dragging');
-  };
-  window.addEventListener('pointerup', stopDrag);
-  window.addEventListener('pointercancel', stopDrag);
-
-  window.addEventListener('resize', () => {
-    if (pop.style.display === 'none') return;
-    const curL = parseFloat(pop.style.left) || 24;
-    const curT = parseFloat(pop.style.top) || 80;
-    const pos = clampPosition(curL, curT);
-    pop.style.left = `${pos.left}px`;
-    pop.style.top = `${pos.top}px`;
-  });
-}
-
-// ==================== DRAGGABLE PERSONAL SUMMARY DETAIL POPOVER (DOUBLE-CLICK RESULT CELLS) ====================
-const sumDetailState = {
-  staffId: '',
-  focusFilter: 'HOURS',
-  hasCustomPosition: false
-};
-
-function closeSumDetailPopover() {
-  const pop = document.getElementById('sum-detail-popover');
-  if (pop) pop.style.display = 'none';
-  sumDetailState.staffId = '';
-}
-
-function renderSumDetailPopoverContent(info, focusFilter = 'HOURS') {
-  const titleEl = document.getElementById('sum-detail-title');
-  const bodyEl = document.getElementById('sum-detail-body');
-  if (!titleEl || !bodyEl || !info) return;
-
-  const isPn = info.staff_type === 'PN';
-  const roleColor = isPn ? '#047857' : '#3730a3';
-  const monthLabel = info.month ? formatThaiMonthLabel(info.month) : '';
-  titleEl.innerHTML = `
-    <span class="sum-pop-name">${esc(info.full_name)}</span>
-    <span class="sum-pop-role" style="color:${roleColor};">${esc(info.staff_type)}${info.clinical_ladder ? ` • ${esc(info.clinical_ladder)}` : ''}</span>
-    ${monthLabel ? `<span class="sum-pop-month">${esc(monthLabel)}</span>` : ''}
-  `;
-
-  const pol = getRuntimePolicy ? getRuntimePolicy() : null;
-  const idealMax = Number(pol?.fairness?.idealMaxDnDiff ?? 3);
-  const hardMax = Number(pol?.fairness?.hardMaxDnDiff ?? 4);
-  const stdHrs = Number(info.std_monthly_hours || 0);
-  const actHrs = Number(info.total_hours || 0);
-
-  const hasSimChanges = Boolean(info.sim_active && (
-    info.row_sim_count > 0 ||
-    info.sim_delta_d !== 0 ||
-    info.sim_delta_n !== 0 ||
-    info.sim_delta_off !== 0 ||
-    info.sim_delta_hours !== 0
-  ));
-
-  const dispHrs = hasSimChanges ? Number(info.sim_total_hours || 0) : actHrs;
-  const dispD = hasSimChanges ? Number(info.sim_total_d || 0) : Number(info.count_d || 0);
-  const dispN = hasSimChanges ? Number(info.sim_total_n || 0) : Number(info.count_n || 0);
-  const dispOff = hasSimChanges ? Number(info.sim_total_off || 0) : Number(info.used_off_total || 0);
-  const dispDnDiff = dispD - dispN;
-
-  const diffHrs = dispHrs - stdHrs;
-  const pct = stdHrs > 0 ? Math.min(100, Math.max(0, Math.round((dispHrs / stdHrs) * 100))) : 100;
-
-  let hrsStatusHtml = '';
-  let barClass = 'is-ok';
-  if (stdHrs > 0) {
-    if (diffHrs < 0) {
-      barClass = 'is-short';
-      hrsStatusHtml = `<span class="sum-pop-status is-short">ต่ำกว่าเกณฑ์ ขาด ${Math.abs(diffHrs)} ชม.</span>`;
-    } else if (diffHrs === 0) {
-      hrsStatusHtml = '<span class="sum-pop-status is-ok">ครบเกณฑ์เดือนนี้พอดี</span>';
-    } else {
-      barClass = 'is-over';
-      hrsStatusHtml = `<span class="sum-pop-status is-ok">ครบเกณฑ์ (+${diffHrs} ชม.)</span>`;
-    }
-  } else {
-    hrsStatusHtml = '<span class="sum-pop-status is-muted">ไม่ระบุเกณฑ์เดือน</span>';
-  }
-
-  const absDn = Math.abs(dispDnDiff);
-  const dnSign = fmtSigned(dispDnDiff);
-  const dnTone = absDn <= idealMax ? 'is-ok' : (absDn <= hardMax ? 'is-warn' : 'is-bad');
-  const dnLabel = absDn <= idealMax
-    ? `สมดุลดี (กรอบ ±${idealMax})`
-    : (absDn <= hardMax ? `อยู่ในกรอบผ่อนผัน (±${hardMax})` : `ต่างเกินกรอบ ±${hardMax}`);
-
-  const overOff = dispOff > info.off_quota;
-  const remOff = info.off_quota - dispOff;
-
-  const simHoursSubHtml = (hasSimChanges && info.sim_delta_hours !== 0)
-    ? `<div class="sum-pop-sim-sub">จริง ${actHrs.toLocaleString('en-US')} ชม. • จำลอง <strong>${esc(fmtSigned(info.sim_delta_hours))} ชม.</strong></div>`
-    : '';
-  const simDSubHtml = (hasSimChanges && info.sim_delta_d !== 0)
-    ? `<div class="sum-pop-m-sim">จริง ${info.count_d} • <strong>${esc(fmtSigned(info.sim_delta_d))}</strong></div>`
-    : '';
-  const simNSubHtml = (hasSimChanges && info.sim_delta_n !== 0)
-    ? `<div class="sum-pop-m-sim">จริง ${info.count_n} • <strong>${esc(fmtSigned(info.sim_delta_n))}</strong></div>`
-    : '';
-  const simOffSubHtml = (hasSimChanges && info.sim_delta_off !== 0)
-    ? `<div class="sum-pop-m-sim">จริง ${info.used_off_total} • <strong>${esc(fmtSigned(info.sim_delta_off))}</strong></div>`
-    : '';
-  const simDnOrigHtml = (hasSimChanges && (info.sim_delta_d !== 0 || info.sim_delta_n !== 0))
-    ? ` <small style="opacity:0.8;">(เดิม ${info.count_d}:${info.count_n})</small>`
-    : '';
-
-  const simSectionHtml = hasSimChanges
-    ? `
-      <div class="sum-pop-sim-box is-compact">
-        <div class="sum-pop-sim-head">
-          <span class="sum-pop-sim-ico">${ICONS.simClockSvg(15)}</span>
-          <span><strong>โหมดจำลองคำขอรออนุมัติ (${info.row_sim_count} ช่อง):</strong> ตัวเลขด้านบนคำนวณรวมคำขอค้างแล้ว (ยังไม่บันทึกลงตารางจริง)</span>
-        </div>
-      </div>
-    `
-    : '';
-
-  const focusCls = (key) => (focusFilter === key ? ' is-focus' : '');
-
-  bodyEl.innerHTML = `
-    <div class="sum-pop-hours-card${focusCls('HOURS')}">
-      <div class="sum-pop-hours-top">
-        <span class="sum-pop-card-label">${hasSimChanges ? 'ชั่วโมงทำงานรวมจำลอง / เกณฑ์เดือนนี้' : 'ชั่วโมงทำงานจริง / เกณฑ์เดือนนี้'}</span>
-        ${hrsStatusHtml}
-      </div>
-      <div class="sum-pop-hours-val">
-        <strong>${dispHrs.toLocaleString('en-US')}</strong>
-        <span class="sum-pop-hours-unit">ชม.</span>
-        ${stdHrs > 0 ? `<span class="sum-pop-hours-std">/ ${stdHrs.toLocaleString('en-US')} ชม.${info.std_workdays > 0 ? ` (${info.std_workdays} วันทำการ)` : ''}</span>` : ''}
-      </div>
-      ${simHoursSubHtml}
-      ${stdHrs > 0 ? `<div class="sum-pop-progress"><div class="sum-pop-progress-fill ${barClass}" style="width:${pct}%;"></div></div>` : ''}
-    </div>
-
-    <div class="sum-pop-metrics-grid">
-      <div class="sum-pop-metric${focusCls('D')}">
-        <div class="sum-pop-m-label">${ICONS.daySvg(14)}<span>เวรเช้า (D)</span></div>
-        <div class="sum-pop-m-val" style="color:#0369a1;">${dispD} <small>เวร</small></div>
-        ${simDSubHtml}
-      </div>
-      <div class="sum-pop-metric${focusCls('N')}">
-        <div class="sum-pop-m-label">${ICONS.nightSvg(14)}<span>เวรดึก (N)</span></div>
-        <div class="sum-pop-m-val" style="color:#3730a3;">${dispN} <small>เวร</small></div>
-        ${simNSubHtml}
-      </div>
-      <div class="sum-pop-metric${focusCls('OT')}">
-        <div class="sum-pop-m-label">${ICONS.thunderImg(13, 'vertical-align:-0.12em;')}<span>เวรเสริม OT</span></div>
-        <div class="sum-pop-m-val" style="color:#d97706;">${info.count_ot} <small>เวร</small></div>
-      </div>
-      <div class="sum-pop-metric${focusCls('OFF')}">
-        <div class="sum-pop-m-label">${ICONS.vacVSvg(13)}<span>หยุด / โควตา</span></div>
-        <div class="sum-pop-m-val" style="color:${overOff ? '#dc2626' : '#0f172a'};">${dispOff}/${info.off_quota} <small>${overOff ? `เกิน ${Math.abs(remOff)}` : `เหลือ ${remOff}`}</small></div>
-        ${simOffSubHtml}
-      </div>
-    </div>
-
-    <div class="sum-pop-fairness-row ${dnTone}">
-      <span>สัดส่วน <strong>D : N = ${dispD} : ${dispN}</strong>${simDnOrigHtml}</span>
-      <span>ผลต่าง <strong>Δ ${esc(dnSign)} เวร</strong> • ${esc(dnLabel)}</span>
-    </div>
-
-    ${(info.count_in_charge > 0 || info.count_holiday_work > 0) ? `
-      <div class="sum-pop-extra-chips">
-        ${info.count_in_charge > 0 ? `<span>${ICONS.starImg(13, 'vertical-align:-0.14em; margin-right:3px;')}${esc(DUTY_ROLE_LABELS.IN_CHARGE)} <strong>${info.count_in_charge}</strong> เวร</span>` : ''}
-        ${info.count_holiday_work > 0 ? `<span>🇹🇭 วันหยุดไทย <strong>${info.count_holiday_work}</strong> เวร</span>` : ''}
-      </div>
-    ` : ''}
-
-    ${simSectionHtml}
-  `;
-}
-
-function clampSumPopPosition(pop, left, top) {
-  const rect = pop.getBoundingClientRect();
-  const w = rect.width || 356;
-  const h = rect.height || 260;
-  const maxL = Math.max(8, window.innerWidth - w - 8);
-  const maxT = Math.max(8, window.innerHeight - Math.min(h, window.innerHeight - 16) - 8);
-  return {
-    left: Math.min(Math.max(8, left), maxL),
-    top: Math.min(Math.max(8, top), maxT)
-  };
-}
-
-function openSumDetailPopover(staffId, focusFilter, anchorEl, clientX, clientY) {
-  const pop = document.getElementById('sum-detail-popover');
-  const info = state._rowSummaryMap?.[staffId];
-  if (!pop || !info) return;
-
-  sumDetailState.staffId = staffId;
-  sumDetailState.focusFilter = focusFilter || 'HOURS';
-  renderSumDetailPopoverContent(info, sumDetailState.focusFilter);
-
-  pop.style.visibility = 'hidden';
-  pop.style.display = 'flex';
-
-  const pRect = pop.getBoundingClientRect();
-  let rawLeft;
-  let rawTop;
-  if (sumDetailState.hasCustomPosition) {
-    rawLeft = parseFloat(pop.style.left) || 24;
-    rawTop = parseFloat(pop.style.top) || 80;
-  } else {
-    const aRect = anchorEl ? anchorEl.getBoundingClientRect() : null;
-    rawLeft = aRect ? (aRect.left - pRect.width - 10) : ((Number(clientX) || window.innerWidth / 2) - pRect.width - 12);
-    if (rawLeft < 12) {
-      rawLeft = (aRect ? aRect.right + 10 : (Number(clientX) || 24) + 12);
-    }
-    rawTop = aRect ? (aRect.top - 12) : (Number(clientY) || 96);
-  }
-  const pos = clampSumPopPosition(pop, rawLeft, rawTop);
-  pop.style.left = `${Math.round(pos.left)}px`;
-  pop.style.top = `${Math.round(pos.top)}px`;
-  pop.style.visibility = 'visible';
-}
-
-function refreshOpenSumDetailPopover() {
-  const pop = document.getElementById('sum-detail-popover');
-  if (!pop || pop.style.display === 'none' || !sumDetailState.staffId) return;
-  const info = state._rowSummaryMap?.[sumDetailState.staffId];
-  if (!info) {
-    closeSumDetailPopover();
-    return;
-  }
-  renderSumDetailPopoverContent(info, sumDetailState.focusFilter);
-}
-
-function initSumDetailPopover() {
-  const pop = document.getElementById('sum-detail-popover');
-  const handle = document.getElementById('sum-detail-drag-handle');
-  const closeBtn = document.getElementById('btn-close-sum-detail');
-  if (!pop || !handle) return;
-
-  let dragging = false;
-  let dragOffsetX = 0;
-  let dragOffsetY = 0;
-
-  closeBtn?.addEventListener('click', closeSumDetailPopover);
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && pop.style.display !== 'none') {
-      closeSumDetailPopover();
-    }
-  });
-
-  document.addEventListener('mousedown', (e) => {
-    if (pop.style.display === 'none') return;
-    if (e.target.closest('#sum-detail-popover') || e.target.closest('.sum-filter-cell') || e.target.closest('#btn-toggle-simulate-pending')) return;
-    closeSumDetailPopover();
-  });
-
-  handle.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('#btn-close-sum-detail')) return;
-    dragging = true;
-    sumDetailState.hasCustomPosition = true;
-    handle.classList.add('is-dragging');
-    const rect = pop.getBoundingClientRect();
-    dragOffsetX = e.clientX - rect.left;
-    dragOffsetY = e.clientY - rect.top;
-    if (handle.setPointerCapture) {
-      try { handle.setPointerCapture(e.pointerId); } catch {}
-    }
-  });
-
-  window.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const pos = clampSumPopPosition(pop, e.clientX - dragOffsetX, e.clientY - dragOffsetY);
-    pop.style.left = `${Math.round(pos.left)}px`;
-    pop.style.top = `${Math.round(pos.top)}px`;
-  });
-
-  const stopDrag = () => {
-    if (!dragging) return;
-    dragging = false;
-    handle.classList.remove('is-dragging');
-  };
-  window.addEventListener('pointerup', stopDrag);
-  window.addEventListener('pointercancel', stopDrag);
-
-  window.addEventListener('resize', () => {
-    if (pop.style.display === 'none') return;
-    const curL = parseFloat(pop.style.left) || 24;
-    const curT = parseFloat(pop.style.top) || 80;
-    const pos = clampSumPopPosition(pop, curL, curT);
-    pop.style.left = `${Math.round(pos.left)}px`;
-    pop.style.top = `${Math.round(pos.top)}px`;
-  });
-}

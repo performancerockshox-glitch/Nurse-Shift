@@ -13,11 +13,13 @@ const { INITIAL_THAI_HOLIDAYS } = require('./thaiHolidaysSeed');
 const {
   LOCKED_SHIFT_CODES,
   DUTY_ROLE_LABELS,
+  SETTING_KEYS,
   SYSTEM_DEFAULTS,
   RULES,
   clampMaxConsecutiveOffDays,
   syncShiftCodeSets
 } = require('../config/rosterPolicy');
+const { PostgresAdapter } = require('./postgresAdapter');
 
 function hashPin(rawPin) {
   const plain = String(rawPin ?? '').trim();
@@ -81,8 +83,10 @@ class StorageEngine {
     this.seedDemoData = options.seedDemoData !== undefined
       ? Boolean(options.seedDemoData)
       : (envSeed === 'true' || envSeed === '1');
+    this._rawOptions = options;
     this.driverName = 'json';
     this.sqliteDb = null;
+    this.pgAdapter = null;
     this.jsonFilePath = path.join(this.dataDir, 'nurse_roster_db.json');
     this.sqliteFilePath = path.join(this.dataDir, 'nurse_roster.sqlite');
     this.mem = null;
@@ -90,7 +94,37 @@ class StorageEngine {
     this._init();
   }
 
+  _shouldUsePostgres() {
+    const opts = this._rawOptions || {};
+    if (this.requestedMode === 'postgres' || this.requestedMode === 'postgresql' || this.requestedMode === 'pg') {
+      return true;
+    }
+    if (opts.pgPool || opts.pgOptions || opts.connectionString) {
+      return true;
+    }
+    if (this.requestedMode === 'auto' && !opts.dataDir && !opts.disableAutoPostgres) {
+      const hasEnvPg = Boolean(
+        (process.env.DATABASE_URL && String(process.env.DATABASE_URL).trim()) ||
+        (process.env.PGHOST && String(process.env.PGHOST).trim())
+      );
+      return hasEnvPg;
+    }
+    return false;
+  }
+
   _init() {
+    if (this._shouldUsePostgres()) {
+      const opts = this._rawOptions || {};
+      this.driverName = 'postgres';
+      this.pgAdapter = new PostgresAdapter({
+        ...(opts.pgOptions || {}),
+        pool: opts.pgPool || opts.pgOptions?.pool || null,
+        connectionString: opts.connectionString || opts.pgOptions?.connectionString
+      });
+      this._initJsonStore({ skipDiskIo: true });
+      return;
+    }
+
     if (this.requestedMode !== 'json') {
       try {
         const sqlite = require('node:sqlite');
@@ -107,7 +141,7 @@ class StorageEngine {
     }
 
     this.driverName = 'json-file';
-    this._initJsonStore();
+    this._initJsonStore({ skipDiskIo: false });
   }
 
   _initSqliteTables() {
@@ -250,6 +284,7 @@ class StorageEngine {
         duty_role TEXT NOT NULL DEFAULT 'BEDSIDE',
         assigned_zone TEXT DEFAULT '',
         is_overtime INTEGER NOT NULL DEFAULT 0,
+        ot_in_quota INTEGER NOT NULL DEFAULT 0,
         roster_status TEXT NOT NULL DEFAULT 'DRAFT',
         note TEXT DEFAULT '',
         badge_color TEXT DEFAULT '',
@@ -465,7 +500,15 @@ class StorageEngine {
     `);
 
     // Safe migration for existing SQLite databases
-    const safeAlter = (sql) => { try { this.sqliteDb.exec(sql); } catch (e) {} };
+    const safeAlter = (sql) => {
+      try {
+        this.sqliteDb.exec(sql);
+      } catch (e) {
+        if (!/duplicate column name/i.test(String(e?.message || ''))) {
+          console.warn('[SQLite Migration Warning]', e?.message || e);
+        }
+      }
+    };
     safeAlter('ALTER TABLE m_nursing_units ADD COLUMN max_consecutive_off_days INTEGER NOT NULL DEFAULT 9');
     safeAlter('ALTER TABLE m_nursing_units ADD COLUMN default_off_quota INTEGER NOT NULL DEFAULT 15');
     safeAlter('ALTER TABLE m_nursing_units ADD COLUMN max_rn_day INTEGER');
@@ -507,6 +550,7 @@ class StorageEngine {
     safeAlter("ALTER TABLE nurse_roster_schedules ADD COLUMN custom_start_time TEXT DEFAULT ''");
     safeAlter("ALTER TABLE nurse_roster_schedules ADD COLUMN custom_end_time TEXT DEFAULT ''");
     safeAlter('ALTER TABLE nurse_roster_schedules ADD COLUMN is_adhoc INTEGER NOT NULL DEFAULT 0');
+    safeAlter('ALTER TABLE nurse_roster_schedules ADD COLUMN ot_in_quota INTEGER NOT NULL DEFAULT 0');
     if (staffCols.includes('seniority_level')) {
       safeAlter('ALTER TABLE m_nursing_staff DROP COLUMN seniority_level');
     }
@@ -583,13 +627,15 @@ class StorageEngine {
     const defaultSettings = [
       ['hospital_name', process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล'],
       ['clear_roster_password_hash', hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)'],
-      ['advance_booking_max_months', String(RULES.ADVANCE_BOOKING_MAX_MONTHS), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า'],
-      ['booking_open_day', String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), 'วันที่เปิดรอบการจองเดือนใหม่'],
-      ['booking_open_hour', String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)'],
+      [SETTING_KEYS.ADVANCE_BOOKING_LIMIT_ENABLED, '1', 'เปิดใช้งานกฎจำกัดการจองและจัดตารางเวรล่วงหน้า (1=เปิด, 0=ปิด)'],
+      [SETTING_KEYS.ADVANCE_BOOKING_MAX_MONTHS, String(RULES.ADVANCE_BOOKING_MAX_MONTHS), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า'],
+      [SETTING_KEYS.BOOKING_OPEN_DAY, String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), 'วันที่เปิดรอบการจองเดือนใหม่'],
+      [SETTING_KEYS.BOOKING_OPEN_HOUR, String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)'],
       ['comp_rn_in_charge_rate', String(defComp.rn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)'],
       ['comp_pn_in_charge_rate', String(defComp.pn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)'],
       ['comp_ot_stack_allowance', defComp.ot_stack_shift_allowance ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)'],
       ['comp_holiday_pay_mode', defComp.holiday_pay_mode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)'],
+      ['comp_ot_calc_mode', defComp.ot_calc_mode || 'SHIFT_FLAG', 'วิธีคำนวณเงินล่วงเวลา OT (SHIFT_FLAG=ตามป้ายเวร OT รายกะ, HOURLY_NET_EXCESS=ตามชั่วโมงสุทธิเกินเกณฑ์หลังหักวันลา)'],
       ['comp_std_hours_per_day', String(defComp.std_hours_per_day), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)']
     ];
     const nowInitIso = new Date().toISOString();
@@ -652,8 +698,8 @@ class StorageEngine {
     this._ensureDefaultMealGroupsAndBackfill();
   }
 
-  _initJsonStore() {
-    if (fs.existsSync(this.jsonFilePath)) {
+  _initJsonStore({ skipDiskIo = false } = {}) {
+    if (!skipDiskIo && fs.existsSync(this.jsonFilePath)) {
       try {
         this.mem = JSON.parse(fs.readFileSync(this.jsonFilePath, 'utf8'));
       } catch (e) {
@@ -661,12 +707,20 @@ class StorageEngine {
       }
     }
     const nowIso = new Date().toISOString();
+    const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const defaultSettingsObj = {
       hospital_name: { value: process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, description_th: 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล', updated_at: nowIso },
       clear_roster_password_hash: { value: hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), description_th: 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ', updated_at: nowIso },
-      advance_booking_max_months: { value: String(RULES.ADVANCE_BOOKING_MAX_MONTHS), description_th: 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า', updated_at: nowIso },
-      booking_open_day: { value: String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), description_th: 'วันที่เปิดรอบการจองเดือนใหม่', updated_at: nowIso },
-      booking_open_hour: { value: String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), description_th: 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)', updated_at: nowIso }
+      [SETTING_KEYS.ADVANCE_BOOKING_LIMIT_ENABLED]: { value: '1', description_th: 'เปิดใช้งานกฎจำกัดการจองและจัดตารางเวรล่วงหน้า', updated_at: nowIso },
+      [SETTING_KEYS.ADVANCE_BOOKING_MAX_MONTHS]: { value: String(RULES.ADVANCE_BOOKING_MAX_MONTHS), description_th: 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า', updated_at: nowIso },
+      [SETTING_KEYS.BOOKING_OPEN_DAY]: { value: String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), description_th: 'วันที่เปิดรอบการจองเดือนใหม่', updated_at: nowIso },
+      [SETTING_KEYS.BOOKING_OPEN_HOUR]: { value: String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), description_th: 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)', updated_at: nowIso },
+      comp_rn_in_charge_rate: { value: String(defComp.rn_in_charge_rate), description_th: 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)', updated_at: nowIso },
+      comp_pn_in_charge_rate: { value: String(defComp.pn_in_charge_rate), description_th: 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)', updated_at: nowIso },
+      comp_ot_stack_allowance: { value: defComp.ot_stack_shift_allowance ? '1' : '0', description_th: 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT', updated_at: nowIso },
+      comp_holiday_pay_mode: { value: defComp.holiday_pay_mode, description_th: 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์', updated_at: nowIso },
+      comp_ot_calc_mode: { value: defComp.ot_calc_mode || 'SHIFT_FLAG', description_th: 'วิธีคำนวณเงินล่วงเวลา OT', updated_at: nowIso },
+      comp_std_hours_per_day: { value: String(defComp.std_hours_per_day), description_th: 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ', updated_at: nowIso }
     };
     if (!this.mem) {
       this.mem = {
@@ -800,16 +854,140 @@ class StorageEngine {
         }
       }
     }
-    if (jsonChanged) this._flushJson();
+    if (Array.isArray(this.mem.unitStaffAssignments) && this.mem.unitStaffAssignments.length === 0) {
+      const unitIdSet = new Set((this.mem.units || []).map(u => u.unit_id));
+      const nowAssignIso = new Date().toISOString();
+      for (const st of (this.mem.staff || [])) {
+        if (st.primary_unit_id && unitIdSet.has(st.primary_unit_id)) {
+          this.mem.unitStaffAssignments.push({
+            unit_id: st.primary_unit_id,
+            staff_id: st.staff_id,
+            assigned_at: nowAssignIso
+          });
+          jsonChanged = true;
+        }
+      }
+    }
+    if (jsonChanged && !skipDiskIo) this._flushJson();
     syncShiftCodeSets(this.getShifts({ includeInactive: true }));
     this._ensureDefaultMealGroupsAndBackfill();
   }
 
+  _refreshDerivedRuntimeSets() {
+    syncShiftCodeSets(this.getShifts({ includeInactive: true }));
+  }
+
   _flushJson() {
     if (!this.mem) return;
+    if (this.pgAdapter) {
+      this.pgAdapter.markDirty();
+      return;
+    }
     const tmpPath = `${this.jsonFilePath}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(this.mem, null, 2), 'utf8');
     fs.renameSync(tmpPath, this.jsonFilePath);
+  }
+
+  async initAsync() {
+    if (this.pgAdapter && !this.pgAdapter.isInitialized) {
+      await this.pgAdapter.init(this);
+      this._refreshDerivedRuntimeSets();
+      this._ensureDefaultMealGroupsAndBackfill();
+      if (this.pgAdapter.dirty) {
+        await this.pgAdapter.flushWrites();
+      }
+    }
+    return this;
+  }
+
+  async flushWrites(options = {}) {
+    if (this.pgAdapter) {
+      return this.pgAdapter.flushWrites(options);
+    }
+    return { committed: 0, tables: [] };
+  }
+
+  async checkHealth() {
+    if (this.pgAdapter) {
+      return this.pgAdapter.checkHealth();
+    }
+    if (this.sqliteDb) {
+      const t0 = Date.now();
+      this.sqliteDb.prepare('SELECT 1 AS ok').get();
+      return { healthy: true, driver: 'node:sqlite', latencyMs: Date.now() - t0 };
+    }
+    return { healthy: true, driver: 'json-file', latencyMs: 0 };
+  }
+
+  exportAllMemoryState() {
+    if (!this.sqliteDb) {
+      return JSON.parse(JSON.stringify(this.mem || {}));
+    }
+    const settingsObj = {};
+    for (const r of this.sqliteDb.prepare('SELECT * FROM m_system_settings').all()) {
+      settingsObj[r.setting_key] = {
+        value: String(r.setting_value ?? ''),
+        description_th: String(r.description_th || ''),
+        updated_at: r.updated_at || new Date().toISOString()
+      };
+    }
+    const monthlyQuotas = {};
+    for (const r of this.sqliteDb.prepare('SELECT * FROM nurse_monthly_off_quotas').all()) {
+      monthlyQuotas[`${r.month_str}::${r.staff_id}`] = Number(r.off_quota);
+    }
+    const dailyShiftQuotas = {};
+    for (const r of this.sqliteDb.prepare('SELECT * FROM nurse_daily_shift_quotas').all()) {
+      dailyShiftQuotas[`${r.unit_id}::${r.work_date}`] = {
+        ...this._normalizeDailyQuotaRow(r),
+        updated_at: r.updated_at
+      };
+    }
+    return {
+      settings: settingsObj,
+      shifts: this.getShifts({ includeInactive: true }),
+      mealAllowanceGroups: this.sqliteDb.prepare('SELECT * FROM m_meal_allowance_groups ORDER BY sort_order ASC').all(),
+      units: this.getUnits({ includeInactive: true }),
+      skills: this.sqliteDb.prepare('SELECT * FROM m_nursing_skills ORDER BY skill_id ASC').all(),
+      holidays: this.getHolidays({ activeOnly: false }),
+      staff: this.sqliteDb.prepare('SELECT * FROM m_nursing_staff').all().map(s => ({
+        ...s,
+        skills: JSON.parse(s.skills_json || '[]'),
+        is_in_charge: Boolean(s.is_in_charge),
+        is_float_pool: Boolean(s.is_float_pool)
+      })),
+      unitStaffAssignments: this.sqliteDb.prepare('SELECT * FROM m_unit_staff_assignments').all(),
+      usersAuth: this.listUsersAuth({ includeInactive: true }),
+      sessions: this.sqliteDb.prepare('SELECT * FROM sys_sessions').all(),
+      monthlyQuotas,
+      dailyShiftQuotas,
+      roster: this.sqliteDb.prepare('SELECT * FROM nurse_roster_schedules').all().map(r => ({
+        ...r,
+        is_overtime: Boolean(r.is_overtime),
+        ot_in_quota: Boolean(r.ot_in_quota),
+        is_adhoc: Boolean(r.is_adhoc)
+      })),
+      swaps: this.sqliteDb.prepare('SELECT * FROM nurse_shift_swap_requests ORDER BY created_at DESC').all(),
+      audits: this.sqliteDb.prepare('SELECT * FROM nurse_roster_audit_logs ORDER BY log_id DESC').all(),
+      attendanceLogs: this.sqliteDb.prepare('SELECT * FROM nurse_attendance_logs').all(),
+      biometricPunches: this.sqliteDb.prepare('SELECT * FROM nurse_biometric_punches ORDER BY punch_id ASC').all(),
+      attendanceVerifications: this.sqliteDb.prepare('SELECT * FROM nurse_attendance_verifications ORDER BY verify_id ASC').all(),
+      handoverSbars: this.sqliteDb.prepare('SELECT * FROM nurse_shift_handover_sbar ORDER BY created_at DESC').all(),
+      payrollSnapshots: this.sqliteDb.prepare('SELECT * FROM nurse_payroll_monthly_snapshots ORDER BY snapshot_id ASC').all(),
+      notifications: this.sqliteDb.prepare('SELECT * FROM notification_outbox ORDER BY created_at DESC').all()
+    };
+  }
+
+  async close() {
+    if (this.pgAdapter) {
+      await this.pgAdapter.close();
+      this.pgAdapter = null;
+    }
+    if (this.sqliteDb) {
+      try {
+        this.sqliteDb.close();
+      } catch (e) {}
+      this.sqliteDb = null;
+    }
   }
 
   // ==================== SHIFTS (MASTER DATA) ====================
@@ -1828,11 +2006,14 @@ class StorageEngine {
     const otStack = stackRaw === '1' || stackRaw === 'true';
     const rawHolidayMode = String(map.comp_holiday_pay_mode || defComp.holiday_pay_mode).trim().toUpperCase();
     const holidayPayMode = rawHolidayMode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
+    const rawOtCalcMode = String(map.comp_ot_calc_mode || defComp.ot_calc_mode || 'SHIFT_FLAG').trim().toUpperCase();
+    const otCalcMode = rawOtCalcMode === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG';
     return {
       rn_in_charge_rate: Number.isFinite(rnIc) && rnIc >= 0 ? rnIc : defComp.rn_in_charge_rate,
       pn_in_charge_rate: Number.isFinite(pnIc) && pnIc >= 0 ? pnIc : defComp.pn_in_charge_rate,
       ot_stack_shift_allowance: otStack,
       holiday_pay_mode: holidayPayMode,
+      ot_calc_mode: otCalcMode,
       std_hours_per_day: Number.isFinite(stdHrs) && stdHrs > 0 ? stdHrs : defComp.std_hours_per_day
     };
   }
@@ -1852,6 +2033,10 @@ class StorageEngine {
       ? String(payload.holiday_pay_mode || '').trim().toUpperCase()
       : current.holiday_pay_mode;
     const nextHolidayMode = rawMode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
+    const rawOtCalc = payload.ot_calc_mode !== undefined
+      ? String(payload.ot_calc_mode || '').trim().toUpperCase()
+      : (current.ot_calc_mode || 'SHIFT_FLAG');
+    const nextOtCalcMode = rawOtCalc === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG';
     const nextStdHours = payload.std_hours_per_day !== undefined
       ? Math.min(24, Math.max(1, Number(payload.std_hours_per_day) || 8))
       : current.std_hours_per_day;
@@ -1860,6 +2045,7 @@ class StorageEngine {
     this.setSetting('comp_pn_in_charge_rate', String(nextPnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)');
     this.setSetting('comp_ot_stack_allowance', nextStack ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)');
     this.setSetting('comp_holiday_pay_mode', nextHolidayMode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)');
+    this.setSetting('comp_ot_calc_mode', nextOtCalcMode, 'วิธีคำนวณเงินล่วงเวลา OT (SHIFT_FLAG หรือ HOURLY_NET_EXCESS)');
     this.setSetting('comp_std_hours_per_day', String(nextStdHours), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)');
     return this.getCompensationPolicy();
   }
@@ -2405,6 +2591,7 @@ class StorageEngine {
       return this.sqliteDb.prepare(sql).all(...params).map(r => ({
         ...r,
         is_overtime: Boolean(r.is_overtime),
+        ot_in_quota: Boolean(r.ot_in_quota),
         is_adhoc: Boolean(r.is_adhoc)
       }));
     }
@@ -2412,7 +2599,12 @@ class StorageEngine {
       if (r.work_date < startDate || r.work_date > endDate) return false;
       if (unitId && r.unit_id !== unitId) return false;
       return true;
-    });
+    }).map(r => ({
+      ...r,
+      is_overtime: Boolean(r.is_overtime),
+      ot_in_quota: Boolean(r.ot_in_quota),
+      is_adhoc: Boolean(r.is_adhoc)
+    }));
   }
 
   _prepareUpsertRosterStmt() {
@@ -2420,9 +2612,9 @@ class StorageEngine {
     return this.sqliteDb.prepare(`
       INSERT INTO nurse_roster_schedules (
         unit_id, staff_id, work_date, shift_code, shift_start_at, shift_end_at,
-        duty_role, assigned_zone, is_overtime, roster_status, note, badge_color,
+        duty_role, assigned_zone, is_overtime, ot_in_quota, roster_status, note, badge_color,
         custom_start_time, custom_end_time, is_adhoc, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(staff_id, work_date) DO UPDATE SET
         unit_id = excluded.unit_id,
         shift_code = excluded.shift_code,
@@ -2431,6 +2623,7 @@ class StorageEngine {
         duty_role = excluded.duty_role,
         assigned_zone = excluded.assigned_zone,
         is_overtime = excluded.is_overtime,
+        ot_in_quota = excluded.ot_in_quota,
         roster_status = excluded.roster_status,
         note = excluded.note,
         badge_color = excluded.badge_color,
@@ -2468,6 +2661,8 @@ class StorageEngine {
     ).trim();
     const rawCellColor = String(cell.badge_color || '').trim();
     const resolvedBadgeColor = /^#[0-9a-fA-F]{6}$/.test(rawCellColor) ? rawCellColor.toLowerCase() : '';
+    const isOt = shiftDef.shift_category === 'WORK' ? Boolean(cell.is_overtime) : false;
+    const isOtInQuota = isOt ? Boolean(cell.ot_in_quota) : false;
     const entry = {
       unit_id: String(cell.unit_id).trim(),
       staff_id: String(cell.staff_id).trim(),
@@ -2477,7 +2672,8 @@ class StorageEngine {
       shift_end_at: win.endAt,
       duty_role: resolvedDutyRole,
       assigned_zone: resolvedZone,
-      is_overtime: shiftDef.shift_category === 'WORK' ? Boolean(cell.is_overtime) : false,
+      is_overtime: isOt,
+      ot_in_quota: isOtInQuota,
       roster_status: String(cell.roster_status || 'DRAFT').toUpperCase(),
       note: String(cell.note || '').trim(),
       badge_color: resolvedBadgeColor,
@@ -2492,7 +2688,7 @@ class StorageEngine {
       stmt.run(
         entry.unit_id, entry.staff_id, entry.work_date, entry.shift_code,
         entry.shift_start_at, entry.shift_end_at, entry.duty_role, entry.assigned_zone,
-        entry.is_overtime ? 1 : 0, entry.roster_status, entry.note, entry.badge_color,
+        entry.is_overtime ? 1 : 0, entry.ot_in_quota ? 1 : 0, entry.roster_status, entry.note, entry.badge_color,
         entry.custom_start_time, entry.custom_end_time, entry.is_adhoc ? 1 : 0, entry.updated_at
       );
       return entry;
@@ -2841,15 +3037,18 @@ class StorageEngine {
       `).run(action, actor, unit_id, detail, nowIso);
       return;
     }
+    const maxPrevLogId = (this.mem.audits || []).reduce((mx, a) => Math.max(mx, Number(a.log_id || 0)), 0);
+    const nextLogId = Math.max(Date.now(), maxPrevLogId + 1);
     this.mem.audits.unshift({
-      log_id: Date.now(),
+      log_id: nextLogId,
       action,
       actor,
       unit_id,
       detail,
       created_at: nowIso
     });
-    this.mem.audits = this.mem.audits.slice(0, 200);
+    const maxAuditKeep = this.pgAdapter ? 1000 : 200;
+    this.mem.audits = this.mem.audits.slice(0, maxAuditKeep);
     this._flushJson();
   }
 
@@ -3209,6 +3408,14 @@ class StorageEngine {
         revoked_at: null,
         created_at: nowIso
       });
+      if (auth_id) {
+        const authUser = (this.mem.usersAuth || []).find(u => u.auth_id === auth_id);
+        if (authUser) {
+          authUser.last_login_at = nowIso;
+          authUser.failed_attempts = 0;
+          authUser.updated_at = nowIso;
+        }
+      }
       this._flushJson();
     }
 

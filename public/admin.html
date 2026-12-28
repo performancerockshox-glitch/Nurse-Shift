@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#eef2f9" />
   <title>อนุมัติเวรพยาบาล (Mobile Admin) — Smart Nurse Roster</title>
-  <link rel="stylesheet" href="/css/admin-portal.css" />
+  <link rel="stylesheet" href="/css/mobile-shared.css?v=20261225kpiunified" />
+  <link rel="stylesheet" href="/css/admin-portal.css?v=20261225kpiunified" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
-  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261225dtfloat" />
 </head>
 <body>
   <!-- ==================== VIEW 1: ADMIN / HEAD NURSE LOGIN (Unified via /mobile) ==================== -->
@@ -365,12 +366,28 @@
     </div>
   </div>
 
+  <!-- Reusable Action Confirmation Sheet / Modal -->
+  <div id="modal-admin-confirm" class="sheet-backdrop" style="display:none; z-index:1180;" role="dialog" aria-modal="true" aria-labelledby="admin-confirm-title">
+    <div class="reject-sheet">
+      <div class="sheet-drag-bar"></div>
+      <div class="reject-sheet-head">
+        <h3 id="admin-confirm-title">ยืนยันการดำเนินการ</h3>
+        <button type="button" class="sheet-close-btn" id="btn-close-admin-confirm" aria-label="ปิด">&times;</button>
+      </div>
+      <div class="reject-sheet-summary" id="admin-confirm-body">-</div>
+      <div class="reject-sheet-actions">
+        <button type="button" class="ap-btn ap-btn-ghost" id="btn-cancel-admin-confirm">ยกเลิก</button>
+        <button type="button" class="ap-btn ap-btn-green" id="btn-ok-admin-confirm">ยืนยัน</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="ap-toast-container" class="ap-toast-container"></div>
 
-  <script src="/js/ui-utils.js?v=20261222ssot"></script>
+  <script src="/js/ui-utils.js?v=20261225ssot"></script>
   <script src="/js/auth-session.js?v=20261222ssot"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
-  <script src="/js/admin-portal.js?v=20261222ssot"></script>
+  <script src="/js/admin-portal.js?v=20261223clean"></script>
 </body>
 </html>

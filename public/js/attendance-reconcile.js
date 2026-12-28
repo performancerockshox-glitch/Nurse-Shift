@@ -6,6 +6,7 @@
   let deps = null;
   let initialized = false;
   let currentPolicy = null;
+  let availablePresets = null;
   let lastReconcile = null;
   let activeShiftFilter = 'EXCEPTIONS';
   let focusedStaffId = '';
@@ -27,13 +28,7 @@
   }
 
   function getSelectedMonth() {
-    const inp = document.getElementById('att-month-input');
-    const state = deps.getState();
-    const val = String(inp?.value || '').trim();
-    if (/^\d{4}-\d{2}$/.test(val)) return val;
-    const fb = state.currentMonth || (state.todayDate || '').slice(0, 7);
-    if (inp && fb) inp.value = fb;
-    return fb;
+    return window.SmartNurseUI.resolveMonthInputValue('att-month-input', deps.getState());
   }
 
   function syncUnitDropdown() {
@@ -96,6 +91,41 @@
     };
   }
 
+  function detectMatchingPreset(policy) {
+    if (!policy || !availablePresets || typeof availablePresets !== 'object') return '';
+    for (const [key, presetObj] of Object.entries(availablePresets)) {
+      const target = presetObj?.policy;
+      if (!target || typeof target !== 'object') continue;
+      let matched = true;
+      for (const [field, expected] of Object.entries(target)) {
+        const actual = policy[field];
+        if (typeof expected === 'boolean') {
+          if (Boolean(actual) !== expected) { matched = false; break; }
+        } else if (typeof expected === 'number') {
+          if (Number(actual) !== expected) { matched = false; break; }
+        } else if (String(actual ?? '') !== String(expected ?? '')) {
+          matched = false; break;
+        }
+      }
+      if (matched) return key;
+    }
+    return '';
+  }
+
+  function syncPresetCheckboxes(policyOrNull, forcedPresetKey = null) {
+    const activeKey = forcedPresetKey !== null
+      ? forcedPresetKey
+      : detectMatchingPreset(policyOrNull || readPolicyForm());
+    document.querySelectorAll('#att-policy-presets input[data-att-preset]').forEach(inp => {
+      const isSelected = Boolean(activeKey) && inp.dataset.attPreset === activeKey;
+      inp.checked = isSelected;
+      const lbl = inp.closest('.att-check-item');
+      if (lbl) {
+        lbl.classList.toggle('is-disabled', Boolean(inp.disabled));
+      }
+    });
+  }
+
   function syncConditionalPolicyBoxes() {
     const mode = document.getElementById('att-pol-deduct-mode')?.value || 'TIERED_STEP';
     const tieredBox = document.getElementById('att-pol-tiered-box');
@@ -108,6 +138,7 @@
     if (overPctEl) {
       overPctEl.disabled = overAct !== 'DEDUCT_OVER_QUOTA_PCT' || overPctEl.dataset.ro === '1';
     }
+    syncPresetCheckboxes(readPolicyForm());
     renderLivePolicyPreview();
   }
 
@@ -235,11 +266,12 @@
     const roNote = document.getElementById('att-policy-readonly-note');
     if (saveBtn) saveBtn.style.display = canAdmin ? '' : 'none';
     if (roNote) roNote.style.display = canAdmin ? 'none' : '';
-    document.querySelectorAll('#att-policy-presets [data-att-preset]').forEach(btn => {
-      btn.disabled = !canAdmin;
+    document.querySelectorAll('#att-policy-presets [data-att-preset]').forEach(inp => {
+      inp.disabled = !canAdmin;
     });
 
     syncConditionalPolicyBoxes();
+    syncPresetCheckboxes(policy);
   }
 
   // ==================== RECONCILE VIEW RENDERERS ====================
@@ -403,11 +435,11 @@
       }
 
       const paySubParts = [];
-      if (st.regular_pay > 0) paySubParts.push(`ผลัด ${fmtNum(st.regular_pay)}`);
-      if (st.holiday_pay > 0) paySubParts.push(`วันหยุด ${fmtNum(st.holiday_pay)}`);
-      if (st.ot_pay > 0) paySubParts.push(`OT ${fmtNum(st.ot_pay)}`);
-      if (st.in_charge_pay > 0) paySubParts.push(`หัวหน้า ${fmtNum(st.in_charge_pay)}`);
-      if (st.meal_pay > 0) paySubParts.push(`อาหาร ${fmtNum(st.meal_pay)}`);
+      if (st.regular_pay > 0) paySubParts.push(deps.esc(`ผลัด ${fmtNum(st.regular_pay)}`));
+      if (st.holiday_pay > 0) paySubParts.push(deps.esc(`วันหยุด ${fmtNum(st.holiday_pay)}`));
+      if (st.ot_pay > 0) paySubParts.push(`<span style="color:#ffcc00; font-weight:700;">${deps.esc(`OT ${fmtNum(st.ot_pay)}`)}</span>`);
+      if (st.in_charge_pay > 0) paySubParts.push(deps.esc(`หัวหน้า ${fmtNum(st.in_charge_pay)}`));
+      if (st.meal_pay > 0) paySubParts.push(deps.esc(`อาหาร ${fmtNum(st.meal_pay)}`));
       const payBreakdownTip = [
         `ค่าผลัดปกติ: ${fmtNum(st.regular_pay)} บาท`,
         `ค่าเวรวันหยุด: ${fmtNum(st.holiday_pay)} บาท`,
@@ -416,7 +448,7 @@
         `ค่าอาหาร: ${fmtNum(st.meal_pay)} บาท`
       ].join(' | ');
       const paySubHtml = paySubParts.length > 0
-        ? `<div class="pay-cell-sub">${deps.esc(paySubParts.join(' • '))}</div>`
+        ? `<div class="pay-cell-sub">${paySubParts.join(' • ')}</div>`
         : '';
 
       const rowCls = st.over_forgot_quota ? 'att-row-overquota' : (focusedStaffId === st.staff_id ? 'att-row-focused' : '');
@@ -664,6 +696,9 @@
 
   async function loadPolicyOnly() {
     const res = await deps.api('/api/attendance/policy');
+    if (res?.presets && typeof res.presets === 'object') {
+      availablePresets = res.presets;
+    }
     if (res?.policy) {
       populatePolicyForm(res.policy);
     }
@@ -817,12 +852,9 @@
     if (initialized) return;
     initialized = true;
 
-    // Navigation shortcuts between Reconcile & Master Policy
+    // Navigation shortcut from Reconcile to Master Policy
     document.getElementById('btn-goto-att-master')?.addEventListener('click', () => {
       deps.switchMainTab?.('attendance-master');
-    });
-    document.getElementById('btn-goto-att-reconcile')?.addEventListener('click', () => {
-      deps.switchMainTab?.('attendance');
     });
 
     // Unit / Month / Date Range controls
@@ -1107,26 +1139,45 @@
           method: 'PUT',
           body: JSON.stringify({ policy: payload })
         });
+        if (res?.presets && typeof res.presets === 'object') {
+          availablePresets = res.presets;
+        }
         populatePolicyForm(res.policy);
-        deps.showToast('💾 บันทึก Master เกณฑ์การลงเวลา & หักค่าตอบแทนเรียบร้อยแล้ว — ระบบพร้อมใช้คำนวณทันที', 'success');
+        if (typeof deps.saveHorizonPolicy === 'function') {
+          await deps.saveHorizonPolicy();
+        }
+        deps.showToast('💾 บันทึก Master กติกาจองเวรล่วงหน้า & เกณฑ์การลงเวลาเรียบร้อยแล้ว — ระบบพร้อมใช้งานทันที', 'success');
       } catch (err) {
         deps.showToast(`⛔ บันทึก Master ไม่สำเร็จ: ${err.message}`, 'error');
       }
     });
 
-    // Policy Presets
-    document.getElementById('att-policy-presets')?.addEventListener('click', async (e) => {
-      const btn = e.target.closest('[data-att-preset]');
-      if (!btn || btn.disabled) return;
-      const preset = btn.dataset.attPreset;
+    // Policy Presets (Single-Select Checkbox)
+    document.getElementById('att-policy-presets')?.addEventListener('change', async (e) => {
+      const inp = e.target.closest('input[data-att-preset]');
+      if (!inp || inp.disabled) return;
+      const preset = inp.dataset.attPreset;
+      if (!inp.checked) {
+        // บังคับเลือกได้อย่างน้อย 1 ชุดเกณฑ์หากกดซ้ำที่ข้อที่เลือกอยู่
+        inp.checked = true;
+        syncPresetCheckboxes(currentPolicy, preset);
+        return;
+      }
+      // ยกเลิกติ๊กข้ออื่นทันที (Single-Select)
+      syncPresetCheckboxes(currentPolicy, preset);
       try {
         const res = await deps.api('/api/attendance/policy/preset', {
           method: 'POST',
           body: JSON.stringify({ preset })
         });
+        if (res?.presets && typeof res.presets === 'object') {
+          availablePresets = res.presets;
+        }
         populatePolicyForm(res.policy);
+        syncPresetCheckboxes(res.policy, preset);
         deps.showToast(`✅ โหลดและบันทึกชุดเกณฑ์สำเร็จรูปเรียบร้อยแล้ว`, 'success');
       } catch (err) {
+        syncPresetCheckboxes(currentPolicy);
         deps.showToast(`⛔ ${err.message}`, 'error');
       }
     });

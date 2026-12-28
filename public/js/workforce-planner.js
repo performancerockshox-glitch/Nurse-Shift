@@ -55,13 +55,7 @@
   const { fmtNum, fmtSigned } = window.SmartNurseUI;
 
   function getSelectedMonth() {
-    const state = deps.getState();
-    const inp = document.getElementById('wf-month-input');
-    const val = String(inp?.value || '').trim();
-    if (/^\d{4}-\d{2}$/.test(val)) return val;
-    const fallback = state.currentMonth || (state.todayDate || '').slice(0, 7);
-    if (inp && fallback) inp.value = fallback;
-    return fallback;
+    return window.SmartNurseUI.resolveMonthInputValue('wf-month-input', deps.getState());
   }
 
   function getSelectedUnitId() {
@@ -185,7 +179,7 @@
           <div class="wf-kpi-title">ภาระ OT &amp; จุดคุ้มทุนเปิดกรอบเพิ่ม</div>
           <div class="wf-kpi-value">${fmtNum(org.annual_ot_cost_total)} <small>บ./ปี</small></div>
           <div class="wf-kpi-sub">
-            OT ${org.monthly_ot_shifts} กะ/ด. (${org.ot_dependency_pct}% • ≈ ${org.ot_equivalent_fte_total} FTE)<br/>
+            <span style="color:#ffcc00; font-weight:700;">OT ${org.monthly_ot_shifts} กะ/ด.</span> (${org.ot_dependency_pct}% • ≈ ${org.ot_equivalent_fte_total} FTE)<br/>
             คุ้มทุนเปิดกรอบ: <strong>RN ${org.break_even_rn_positions}</strong> / <strong>PN ${org.break_even_pn_positions}</strong> อัตรา
           </div>
         </div>
@@ -240,7 +234,7 @@
                 <div style="font-size:11px; color:#64748b;">เป้า ${u.target_rn_ratio_pct}%</div>
               </td>
               <td class="text-center" style="color:${u.ot_metrics.is_burnout_risk ? '#dc2626' : '#0f172a'};">
-                <strong>${u.ot_metrics.monthly_ot_shifts} กะ</strong>
+                <strong style="color:#ffcc00;">${u.ot_metrics.monthly_ot_shifts} กะ</strong>
                 <div style="font-size:11px;">(${u.ot_metrics.ot_dependency_pct}%)</div>
               </td>
               <td class="text-right">
@@ -272,7 +266,7 @@
           <td class="text-center">${org.required_nhppd.rn} / ${org.required_nhppd.pn} (${org.required_nhppd.total})</td>
           <td class="text-center ${gapCls}">${fmtSigned(org.gap.rn)} / ${fmtSigned(org.gap.pn)} (${fmtSigned(org.gap.total)})</td>
           <td class="text-center">RN ${org.actual_rn_ratio_pct}%</td>
-          <td class="text-center">${org.monthly_ot_shifts} กะ (${org.ot_dependency_pct}%)</td>
+          <td class="text-center"><span style="color:#ffcc00;">${org.monthly_ot_shifts} กะ</span> (${org.ot_dependency_pct}%)</td>
           <td class="text-right">${fmtNum(org.annual_ot_cost_total)} บ./ปี</td>
           <td class="text-center">${org.ot_equivalent_fte_total} FTE (RN:${org.break_even_rn_positions} PN:${org.break_even_pn_positions})</td>
           <td>${esc(org.status_label_th)}</td>

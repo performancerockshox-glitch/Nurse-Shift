@@ -10,7 +10,7 @@
  */
 
 const { getMonthDays, addDaysIso, getEffectiveDailyShiftQuota } = require('./rosterValidator');
-const { OFF_CODES, DUTY_ROLE_LABELS, RULES, clampMaxConsecutiveOffDays } = require('../config/rosterPolicy');
+const { OFF_CODES, DUTY_ROLE_LABELS, RULES, clampMaxConsecutiveOffDays, countsTowardDailyQuota } = require('../config/rosterPolicy');
 
 const LADDER_RANK = {
   HEAD: 1,
@@ -133,6 +133,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
             : 'NONE',
           assigned_zone: lock.assigned_zone || '',
           is_overtime: Boolean(lock.is_overtime),
+          ot_in_quota: Boolean(lock.ot_in_quota),
           roster_status: lock.roster_status || 'DRAFT',
           note: lock.note || '',
           _otherUnit: Boolean(lock._otherUnit)
@@ -277,6 +278,16 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
 
         const aLoadDiff = ca.total - ca.targetWork;
         const bLoadDiff = cb.total - cb.targetWork;
+        // ถ่วงดุลสัดส่วน D : N ก่อนหากผู้สมัครมีผลต่าง |D - N| เริ่มเอียงเกินกรอบสมดุล (±3 เวร) และยอดเวรรวมห่างกันไม่เกิน 1 เวร
+        if (Math.abs(aLoadDiff - bLoadDiff) <= 1) {
+          const aNextDiff = Math.abs((shiftCode === 'D' ? ca.d + 1 : ca.d) - (shiftCode === 'N' ? ca.n + 1 : ca.n));
+          const bNextDiff = Math.abs((shiftCode === 'D' ? cb.d + 1 : cb.d) - (shiftCode === 'N' ? cb.n + 1 : cb.n));
+          const aCurrDiff = Math.abs(ca.d - ca.n);
+          const bCurrDiff = Math.abs(cb.d - cb.n);
+          const aImprovesSkew = aCurrDiff >= RULES.FAIRNESS_IDEAL_MAX_DN_DIFF && aNextDiff < aCurrDiff ? 1 : 0;
+          const bImprovesSkew = bCurrDiff >= RULES.FAIRNESS_IDEAL_MAX_DN_DIFF && bNextDiff < bCurrDiff ? 1 : 0;
+          if (aImprovesSkew !== bImprovesSkew) return bImprovesSkew - aImprovesSkew;
+        }
         if (aLoadDiff !== bLoadDiff) return aLoadDiff - bLoadDiff;
         if (ca.total !== cb.total) return ca.total - cb.total;
         if (aSameStreak !== bSameStreak) return aSameStreak - bSameStreak;
@@ -386,7 +397,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
 
     const countLockedOnShift = (pool, shiftCode) => pool.filter(s => {
       const c = assigned[s.staff_id][dStr];
-      return c && !c._otherUnit && c.shift_code === shiftCode && !c.is_overtime;
+      return c && !c._otherUnit && c.shift_code === shiftCode && countsTowardDailyQuota(c);
     }).length;
 
     const lockedRnDCount = countLockedOnShift(rnPool, 'D');
