@@ -4397,8 +4397,123 @@ async function runVerification() {
       console.log('✅ 33. ระบบฐานข้อมูล Enterprise PostgreSQL (21-Table DDL, Health Probes, Write-Through, Retry 40001, ACID Memory Rollback & Hydration) ผ่าน 100%');
     }
 
+    // 34. ระบบนำเข้า / ส่งออกข้อมูลบุคลากร (Staff Import/Export & Template .xlsx/.csv — Zero-Dependency + RBAC/In-Charge Guard)
+    {
+      const tok = TOKEN_BY_BASE.get(baseUrl);
+      const { parseXlsxRows } = require('../src/services/attendanceService');
+      const { STAFF_COLUMNS, buildCsvUtf8BomBuffer } = require('../src/services/staffImportExportService');
+
+      // 34A. บล็อกผู้ไม่ล็อกอิน (401)
+      const unauthTpl = await fetch(`${baseUrl}/api/staff/template`);
+      assert.strictEqual(unauthTpl.status, 401, 'เรียก /api/staff/template โดยไม่ Login ต้องถูกบล็อก 401');
+
+      // 34B. ดาวน์โหลด Template (.xlsx และ .csv)
+      const tplXlsxRes = await fetch(`${baseUrl}/api/staff/template?format=xlsx`, {
+        headers: { Authorization: `Bearer ${tok}` }
+      });
+      assert.strictEqual(tplXlsxRes.status, 200);
+      assert.ok((tplXlsxRes.headers.get('content-type') || '').includes('spreadsheetml.sheet'));
+      const tplXlsxBuf = Buffer.from(await tplXlsxRes.arrayBuffer());
+      assert.strictEqual(tplXlsxBuf[0], 0x50);
+      assert.strictEqual(tplXlsxBuf[1], 0x4b);
+      const tplRows = parseXlsxRows(tplXlsxBuf);
+      assert.ok(tplRows.length >= 3, 'Template .xlsx ต้องมีแถวหัวคอลัมน์และแถวตัวอย่างอย่างน้อย 2 แถว');
+      assert.strictEqual(tplRows[0].length, STAFF_COLUMNS.length);
+
+      const tplCsvRes = await fetch(`${baseUrl}/api/staff/template?format=csv`, {
+        headers: { Authorization: `Bearer ${tok}` }
+      });
+      assert.strictEqual(tplCsvRes.status, 200);
+      const tplCsvTxt = await tplCsvRes.text();
+      assert.ok(tplCsvTxt.includes('employee_code') && tplCsvTxt.includes('สมหญิง'), 'Template CSV ต้องอ่านภาษาไทยได้ถูกต้อง');
+
+      // 34C. ส่งออกข้อมูลบุคลากรปัจจุบัน (.xlsx) และตรวจว่าไม่รั่ว PIN/Password
+      const expRes = await fetch(`${baseUrl}/api/staff/export?format=xlsx`, {
+        headers: { Authorization: `Bearer ${tok}` }
+      });
+      assert.strictEqual(expRes.status, 200);
+      const expBuf = Buffer.from(await expRes.arrayBuffer());
+      const expRows = parseXlsxRows(expBuf);
+      assert.ok(expRows.length >= 10, 'ไฟล์ Export .xlsx ต้องมีรายการบุคลากรครบถ้วน');
+      const pinColIdx = STAFF_COLUMNS.findIndex(c => c.key === 'initial_pin');
+      for (let i = 1; i < expRows.length; i++) {
+        assert.strictEqual(String(expRows[i][pinColIdx] || '').trim(), '', 'ไฟล์ Export ต้องไม่ส่งออก PIN/Password จริง');
+      }
+
+      // 34D. ทดสอบ Import Preview + Commit (สร้างใหม่ 1 RN + อัปเดตคนเดิม 1 คน + บล็อก PN ที่ตั้ง is_in_charge=1)
+      const firstUnit = storage.getUnits()[0];
+      const existingStaffSample = storage.getStaff({ activeOnly: true })[0];
+      const importCsvBuf = buildCsvUtf8BomBuffer([
+        STAFF_COLUMNS.map(c => c.header),
+        [
+          '', 'EMP-IMP-901', '9009001', 'พว.', 'ทดสอบนำเข้า', 'พยาบาลหนึ่ง', 'หนึ่ง',
+          'RN', 'N3', 'ว.99-1-90001', '2030-12-31', firstUnit.unit_code,
+          '081-999-0001', 'In-Charge, ACLS', '1', '0', '14',
+          'rn.import901', 'RN', '4321', 'ACTIVE'
+        ],
+        [
+          existingStaffSample.staff_id, existingStaffSample.employee_code, existingStaffSample.sap_id || '',
+          existingStaffSample.prefix || 'พว.', existingStaffSample.first_name, existingStaffSample.last_name, 'อัปเดตแล้ว',
+          existingStaffSample.staff_type, existingStaffSample.clinical_ladder || 'N2',
+          existingStaffSample.license_no || '', existingStaffSample.license_expiry_date || '', firstUnit.unit_code,
+          '081-999-0002', (existingStaffSample.skills || []).join(', '), existingStaffSample.is_in_charge ? '1' : '0', '0', '',
+          '', existingStaffSample.system_role || existingStaffSample.staff_type, '', 'ACTIVE'
+        ],
+        [
+          '', 'EMP-IMP-BADPN', '', 'ผช.', 'ทดสอบบล็อก', 'พีเอ็นอินชาร์จ', 'บล็อก',
+          'PN', 'PN1', '', '', firstUnit.unit_code,
+          '', '', '1', '0', '',
+          'pn.badic', 'PN', '1234', 'ACTIVE'
+        ]
+      ]);
+      const importB64 = importCsvBuf.toString('base64');
+
+      const prevRes = await requestJson(baseUrl, '/api/staff/import/preview', {
+        method: 'POST',
+        body: JSON.stringify({ filename: 'test_import.csv', fileBase64: importB64, mode: 'UPSERT', fallbackUnitId: firstUnit.unit_id })
+      });
+      assert.strictEqual(prevRes.status, 200);
+      assert.strictEqual(prevRes.json.preview.summary.create, 1, 'ต้องตรวจพบรายการเพิ่มใหม่ 1 รายการ');
+      assert.strictEqual(prevRes.json.preview.summary.update, 1, 'ต้องตรวจพบรายการอัปเดต 1 รายการ');
+      assert.strictEqual(prevRes.json.preview.summary.error, 1, 'ต้องบล็อก PN ที่ตั้ง is_in_charge=1 เป็น ERROR');
+
+      // ทดสอบโหมด CREATE_ONLY ต้องข้ามคนเดิม
+      const prevCreateOnly = await requestJson(baseUrl, '/api/staff/import/preview', {
+        method: 'POST',
+        body: JSON.stringify({ filename: 'test_import.csv', fileBase64: importB64, mode: 'CREATE_ONLY', fallbackUnitId: firstUnit.unit_id })
+      });
+      assert.strictEqual(prevCreateOnly.status, 200);
+      assert.strictEqual(prevCreateOnly.json.preview.summary.skip, 1, 'โหมด CREATE_ONLY ต้องข้ามคนเดิม 1 รายการ');
+
+      // ยืนยัน Commit จริง
+      const commitRes = await requestJson(baseUrl, '/api/staff/import/commit', {
+        method: 'POST',
+        body: JSON.stringify({ filename: 'test_import.csv', fileBase64: importB64, mode: 'UPSERT', fallbackUnitId: firstUnit.unit_id })
+      });
+      assert.strictEqual(commitRes.status, 200);
+      assert.strictEqual(commitRes.json.result.createdCount, 1);
+      assert.strictEqual(commitRes.json.result.updatedCount, 1);
+      assert.strictEqual(commitRes.json.result.failedCount, 1);
+
+      // ตรวจสอบว่าข้อมูลลงฐานข้อมูลจริง
+      const staffAfter = (await requestJson(baseUrl, '/api/staff')).json.data;
+      const newRec = staffAfter.find(s => s.employee_code === 'EMP-IMP-901');
+      assert.ok(newRec && newRec.first_name === 'ทดสอบนำเข้า' && newRec.is_in_charge === true, 'ต้องพบบุคลากรที่นำเข้าใหม่ใน GET /api/staff');
+      const updRec = staffAfter.find(s => s.staff_id === existingStaffSample.staff_id);
+      assert.strictEqual(updRec.nickname, 'อัปเดตแล้ว', 'ต้องอัปเดตชื่อเล่นของบุคลากรเดิมสำเร็จ');
+
+      // 34E. Feature-Presence ตรวจปุ่มและ Modal ในหน้า index.html
+      const idxHtml = await (await fetch(`${baseUrl}/`)).text();
+      assert.ok(idxHtml.includes('id="btn-staff-template"'), 'หน้าเว็บต้องมีปุ่มดาวน์โหลด Template บุคลากร');
+      assert.ok(idxHtml.includes('id="btn-staff-export"'), 'หน้าเว็บต้องมีปุ่ม Export บุคลากร');
+      assert.ok(idxHtml.includes('id="btn-open-staff-import"'), 'หน้าเว็บต้องมีปุ่ม Import บุคลากร');
+      assert.ok(idxHtml.includes('id="modal-staff-import"'), 'หน้าเว็บต้องมี Modal นำเข้า/ส่งออกบุคลากร');
+
+      console.log('✅ 34. ระบบนำเข้า / ส่งออกข้อมูลบุคลากร (Template .xlsx/.csv, Export ปลอดรหัสผ่าน, Preview/Commit Upsert & RBAC/In-Charge Guard) ผ่าน 100%');
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 33 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 34 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

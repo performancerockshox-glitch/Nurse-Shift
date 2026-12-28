@@ -15,6 +15,11 @@
   let deps = null;
   let eventsBound = false;
   let authEventsBound = false;
+  let staffImportState = {
+    filename: '',
+    fileBase64: '',
+    lastPreview: null
+  };
 
   const STANDARD_SKILLS_BY_TYPE = {
     RN: [
@@ -1189,6 +1194,204 @@
     }
   }
 
+  // ==================== STAFF IMPORT / EXPORT & TEMPLATE ====================
+  async function downloadAuthenticatedFile(url, fallbackFilename) {
+    if (!deps) return;
+    try {
+      const headers = {};
+      const tok = window.SmartNurseAuth?.getToken?.() || '';
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+      const res = await fetch(url, { credentials: 'same-origin', headers });
+      if (!res.ok) {
+        let msg = `ดาวน์โหลดไม่สำเร็จ (${res.status})`;
+        try {
+          const j = await res.json();
+          if (j?.message) msg = j.message;
+        } catch (e) { /* ignore */ }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
+      const asciiMatch = disp.match(/filename="([^"]+)"/i);
+      const filename = utf8Match
+        ? decodeURIComponent(utf8Match[1])
+        : (asciiMatch ? asciiMatch[1] : fallbackFilename);
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      deps.showToast(`ดาวน์โหลด ${filename} เรียบร้อยแล้ว`, 'success');
+    } catch (err) {
+      deps.showToast(`⛔ ${err.message}`, 'error');
+    }
+  }
+
+  function downloadStaffTemplate(format = 'xlsx') {
+    const ext = format === 'csv' ? 'csv' : 'xlsx';
+    downloadAuthenticatedFile(`/api/staff/template?format=${ext}`, `SmartNurse_Staff_Template.${ext}`);
+  }
+
+  function downloadStaffExport({ scope = 'all', format = 'xlsx' } = {}) {
+    const state = getState();
+    const ext = format === 'csv' ? 'csv' : 'xlsx';
+    const unitParam = scope === 'unit' && state.currentUnitId
+      ? `&unitId=${encodeURIComponent(state.currentUnitId)}`
+      : '';
+    downloadAuthenticatedFile(`/api/staff/export?format=${ext}${unitParam}`, `SmartNurse_Staff_Export.${ext}`);
+  }
+
+  function openStaffImportModal() {
+    const state = getState();
+    const modal = document.getElementById('modal-staff-import');
+    if (!modal) return;
+    staffImportState = { filename: '', fileBase64: '', lastPreview: null };
+
+    const fileInp = document.getElementById('input-staff-import-file');
+    if (fileInp) fileInp.value = '';
+    const fbSel = document.getElementById('select-staff-import-fallback-unit');
+    if (fbSel) {
+      const units = state.units || [];
+      fbSel.innerHTML = `<option value="">— ใช้แผนกจากไฟล์เท่านั้น (ไม่ใช้สำรอง) —</option>`
+        + units.map(u => `<option value="${esc(u.unit_id)}" ${u.unit_id === state.currentUnitId ? 'selected' : ''}>${esc(u.unit_code || u.unit_id)} — ${esc(u.unit_name)}</option>`).join('');
+    }
+    const prevWrap = document.getElementById('staff-import-preview-wrap');
+    if (prevWrap) prevWrap.style.display = 'none';
+    const prevBtn = document.getElementById('btn-staff-import-preview');
+    if (prevBtn) prevBtn.disabled = true;
+    const commitBtn = document.getElementById('btn-staff-import-commit');
+    if (commitBtn) {
+      commitBtn.disabled = true;
+      commitBtn.textContent = 'ยืนยันนำเข้าข้อมูลบุคลากร';
+    }
+    const hint = document.getElementById('staff-import-file-hint');
+    if (hint) hint.textContent = 'กรุณาเลือกไฟล์ .xlsx หรือ .csv จากนั้นกด "ตรวจสอบไฟล์" เพื่อดูตัวอย่างก่อนบันทึก';
+    modal.style.display = 'flex';
+  }
+
+  function closeStaffImportModal() {
+    const modal = document.getElementById('modal-staff-import');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        resolve(res.includes(',') ? res.split(',').pop() : res);
+      };
+      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ที่เลือกได้'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderStaffImportPreview(preview) {
+    const wrap = document.getElementById('staff-import-preview-wrap');
+    const kpiEl = document.getElementById('staff-import-kpi-strip');
+    const tbody = document.getElementById('staff-import-preview-tbody');
+    const commitBtn = document.getElementById('btn-staff-import-commit');
+    if (!wrap || !kpiEl || !tbody) return;
+
+    const s = preview.summary || {};
+    kpiEl.innerHTML = `
+      <div class="staff-import-kpi-card"><span>ทั้งหมดในไฟล์</span><strong>${s.total || 0}</strong></div>
+      <div class="staff-import-kpi-card is-create"><span>เพิ่มใหม่ (CREATE)</span><strong>${s.create || 0}</strong></div>
+      <div class="staff-import-kpi-card is-update"><span>อัปเดต (UPDATE)</span><strong>${s.update || 0}</strong></div>
+      <div class="staff-import-kpi-card is-skip"><span>ข้าม (SKIP)</span><strong>${s.skip || 0}</strong></div>
+      <div class="staff-import-kpi-card is-error"><span>ข้อผิดพลาด (ERROR)</span><strong>${s.error || 0}</strong></div>
+    `;
+
+    const actionLabels = { CREATE: 'เพิ่มใหม่', UPDATE: 'อัปเดต', SKIP: 'ข้าม', ERROR: 'ผิดพลาด' };
+    tbody.innerHTML = (preview.items || []).map(item => {
+      const notes = [
+        ...(item.errors || []).map(e => `<div style="color:#dc2626; font-weight:600;">• ${esc(e)}</div>`),
+        ...(item.warnings || []).map(w => `<div style="color:#b45309;">• ${esc(w)}</div>`)
+      ].join('') || '<span style="color:#15803d;">พร้อมนำเข้า</span>';
+      return `
+        <tr>
+          <td class="text-center">${item.rowNumber}</td>
+          <td class="text-center"><span class="staff-import-badge ${esc(item.action)}">${esc(actionLabels[item.action] || item.action)}</span></td>
+          <td>${esc(item.employeeCode)}</td>
+          <td><strong>${esc(item.displayName)}</strong></td>
+          <td class="text-center">${esc(item.staffType)}</td>
+          <td>${esc(item.unitName)}</td>
+          <td class="text-center">${esc(item.rbacRole)}</td>
+          <td>${notes}</td>
+        </tr>
+      `;
+    }).join('');
+
+    wrap.style.display = 'block';
+    if (commitBtn) {
+      const ready = Number(s.readyToCommit || 0);
+      commitBtn.disabled = ready <= 0;
+      commitBtn.textContent = ready > 0
+        ? `ยืนยันนำเข้าข้อมูลบุคลากร (${ready} รายการ)`
+        : 'ไม่มีรายการที่พร้อมนำเข้า';
+    }
+  }
+
+  async function runStaffImportPreview() {
+    if (!deps || !staffImportState.fileBase64) return;
+    const btn = document.getElementById('btn-staff-import-preview');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await deps.api('/api/staff/import/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          filename: staffImportState.filename,
+          fileBase64: staffImportState.fileBase64,
+          mode: document.getElementById('select-staff-import-mode')?.value || 'UPSERT',
+          fallbackUnitId: document.getElementById('select-staff-import-fallback-unit')?.value || '',
+          defaultPin: document.getElementById('input-staff-import-default-pin')?.value?.trim() || ''
+        })
+      });
+      staffImportState.lastPreview = res.preview;
+      renderStaffImportPreview(res.preview);
+      deps.showToast(`ตรวจสอบไฟล์เสร็จสิ้น: พร้อมนำเข้า ${res.preview.summary.readyToCommit} / ${res.preview.summary.total} รายการ`, 'info');
+    } catch (err) {
+      deps.showToast(`⛔ ${err.message}`, 'error');
+    } finally {
+      if (btn) btn.disabled = !staffImportState.fileBase64;
+    }
+  }
+
+  async function runStaffImportCommit() {
+    if (!deps || !staffImportState.fileBase64) return;
+    const btn = document.getElementById('btn-staff-import-commit');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'กำลังนำเข้าข้อมูล...';
+    }
+    try {
+      const res = await deps.api('/api/staff/import/commit', {
+        method: 'POST',
+        body: JSON.stringify({
+          filename: staffImportState.filename,
+          fileBase64: staffImportState.fileBase64,
+          mode: document.getElementById('select-staff-import-mode')?.value || 'UPSERT',
+          fallbackUnitId: document.getElementById('select-staff-import-fallback-unit')?.value || '',
+          defaultPin: document.getElementById('input-staff-import-default-pin')?.value?.trim() || ''
+        })
+      });
+      const r = res.result || {};
+      closeStaffImportModal();
+      deps.showToast(`นำเข้าบุคลากรสำเร็จ: เพิ่มใหม่ ${r.createdCount || 0} คน • อัปเดต ${r.updatedCount || 0} คน${r.skippedCount ? ` • ข้าม ${r.skippedCount} คน` : ''}`, 'success');
+      await deps.refreshAllCurrentUnitViews?.();
+    } catch (err) {
+      deps.showToast(`⛔ ${err.message}`, 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'ยืนยันนำเข้าข้อมูลบุคลากร';
+      }
+    }
+  }
+
   // ==================== EVENT BINDINGS ====================
   function bindEvents() {
     if (eventsBound) return;
@@ -1408,6 +1611,36 @@
     document.getElementById('btn-open-add-staff')?.addEventListener('click', () => {
       openUnifiedStaffAccountModal({ defaultRole: 'RN' });
     });
+    document.getElementById('btn-staff-template')?.addEventListener('click', () => downloadStaffTemplate('xlsx'));
+    document.getElementById('btn-staff-export')?.addEventListener('click', () => downloadStaffExport({ scope: 'all', format: 'xlsx' }));
+    document.getElementById('btn-open-staff-import')?.addEventListener('click', openStaffImportModal);
+    document.getElementById('btn-close-staff-import')?.addEventListener('click', closeStaffImportModal);
+    document.getElementById('btn-cancel-staff-import')?.addEventListener('click', closeStaffImportModal);
+    document.getElementById('btn-modal-staff-tpl-xlsx')?.addEventListener('click', () => downloadStaffTemplate('xlsx'));
+    document.getElementById('btn-modal-staff-tpl-csv')?.addEventListener('click', () => downloadStaffTemplate('csv'));
+    document.getElementById('btn-modal-staff-exp-unit')?.addEventListener('click', () => downloadStaffExport({ scope: 'unit', format: 'xlsx' }));
+    document.getElementById('btn-modal-staff-exp-all')?.addEventListener('click', () => downloadStaffExport({ scope: 'all', format: 'xlsx' }));
+    document.getElementById('input-staff-import-file')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      const prevBtn = document.getElementById('btn-staff-import-preview');
+      const hint = document.getElementById('staff-import-file-hint');
+      if (!file) {
+        staffImportState = { filename: '', fileBase64: '', lastPreview: null };
+        if (prevBtn) prevBtn.disabled = true;
+        if (hint) hint.textContent = 'กรุณาเลือกไฟล์ .xlsx หรือ .csv';
+        return;
+      }
+      try {
+        const b64 = await readFileAsBase64(file);
+        staffImportState = { filename: file.name, fileBase64: b64, lastPreview: null };
+        if (prevBtn) prevBtn.disabled = false;
+        if (hint) hint.textContent = `เลือกไฟล์แล้ว: ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB) — กด "ตรวจสอบไฟล์" เพื่อดูตัวอย่าง`;
+      } catch (err) {
+        deps?.showToast?.(`⛔ ${err.message}`, 'error');
+      }
+    });
+    document.getElementById('btn-staff-import-preview')?.addEventListener('click', runStaffImportPreview);
+    document.getElementById('btn-staff-import-commit')?.addEventListener('click', runStaffImportCommit);
     document.getElementById('btn-admin-open-unified-create')?.addEventListener('click', () => {
       openUnifiedStaffAccountModal({ defaultRole: 'RN' });
     });
@@ -1630,6 +1863,9 @@
     saveHorizonPolicySettings,
     loadHorizonPolicyCard,
     openAdminAccountsModal,
-    renderAdminUsersTable
+    renderAdminUsersTable,
+    openStaffImportModal,
+    downloadStaffTemplate,
+    downloadStaffExport
   };
 })();

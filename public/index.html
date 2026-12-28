@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/css/app.css?v=20261228docked" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261226cleanarch" />
   <link rel="stylesheet" href="/css/web-analytics.css?v=20261226otgold" />
-  <link rel="stylesheet" href="/css/roster-modals.css?v=20261226otgold" />
+  <link rel="stylesheet" href="/css/roster-modals.css?v=20261228staffio2" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
   <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261225dtfloat" />
@@ -784,6 +784,12 @@
                     </button>
                   </div>
                 </div>
+                <button type="button" class="btn btn-outline btn-sm no-print" id="btn-staff-template"
+                  title="ดาวน์โหลดไฟล์ต้นแบบ Excel (.xlsx) พร้อมคู่มือและรหัสแผนก">Template</button>
+                <button type="button" class="btn btn-outline btn-sm no-print" id="btn-staff-export"
+                  title="ส่งออกทะเบียนบุคลากรเป็นไฟล์ Excel (.xlsx)">Export</button>
+                <button type="button" class="btn btn-primary btn-sm no-print" id="btn-open-staff-import"
+                  title="นำเข้าข้อมูลบุคลากรจากไฟล์ Excel (.xlsx) หรือ CSV">Import บุคลากร</button>
                 <button type="button" class="btn btn-success btn-float-green" id="btn-open-add-staff">+ เพิ่มพยาบาล RN /
                   ผู้ช่วย PN</button>
               </div>
@@ -3471,6 +3477,85 @@
     </div>
   </div>
 
+  <!-- Modal: Import / Export Staff Directory (.xlsx / .csv) -->
+  <div id="modal-staff-import" class="modal-backdrop no-print" style="display:none; z-index:1210;" role="dialog" aria-modal="true" aria-labelledby="staff-import-modal-title">
+    <div class="modal-card staff-import-modal-card">
+      <div class="modal-header publish-modal-header">
+        <div>
+          <h3 id="staff-import-modal-title">นำเข้า / ส่งออกข้อมูลบุคลากร (Excel .xlsx / CSV)</h3>
+          <div class="publish-modal-sub">รองรับการย้ายข้อมูลบุคลากรจากเครื่อง Local ขึ้น Server หรือนำเข้ารายชื่อใหม่เป็นชุด พร้อมตรวจสอบสิทธิ์และรหัสซ้ำอัตโนมัติ</div>
+        </div>
+        <button type="button" class="publish-modal-close" id="btn-close-staff-import" aria-label="ปิดหน้าต่าง">&times;</button>
+      </div>
+      <div class="staff-import-modal-body">
+        <div class="staff-import-quickbar">
+          <div class="staff-import-quickbar-left">
+            <span class="staff-import-quick-label">ดาวน์โหลดต้นแบบ / ส่งออก:</span>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-modal-staff-tpl-xlsx">Template (.xlsx)</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-modal-staff-tpl-csv">Template (.csv)</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-modal-staff-exp-unit">Export แผนกนี้ (.xlsx)</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-modal-staff-exp-all">Export ทั้งหมด (.xlsx)</button>
+          </div>
+        </div>
+
+        <div class="staff-import-controls-grid">
+          <div class="form-row">
+            <label for="input-staff-import-file">เลือกไฟล์ข้อมูลบุคลากร (.xlsx หรือ .csv) <span class="req-star">*</span></label>
+            <input type="file" id="input-staff-import-file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" />
+          </div>
+          <div class="form-row">
+            <label for="select-staff-import-mode">โหมดการนำเข้า</label>
+            <select id="select-staff-import-mode">
+              <option value="UPSERT">เพิ่มใหม่ + อัปเดตคนเดิม (จับคู่จากรหัสพนักงาน)</option>
+              <option value="CREATE_ONLY">เพิ่มเฉพาะบุคลากรใหม่ (ข้ามคนที่มีอยู่แล้ว)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="select-staff-import-fallback-unit">แผนกสำรอง (กรณีไม่พบรหัสแผนกในไฟล์)</label>
+            <select id="select-staff-import-fallback-unit"></select>
+          </div>
+          <div class="form-row">
+            <label for="input-staff-import-default-pin">PIN เริ่มต้นสำหรับคนใหม่ (ถ้าไม่ระบุในไฟล์)</label>
+            <input type="text" id="input-staff-import-default-pin" inputmode="numeric" maxlength="10" placeholder="เช่น 1234 (เว้นว่างได้)" />
+          </div>
+        </div>
+
+        <div class="staff-import-action-row">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-staff-import-preview" disabled>ตรวจสอบไฟล์ (Preview)</button>
+          <span class="staff-import-file-hint" id="staff-import-file-hint">กรุณาเลือกไฟล์ .xlsx หรือ .csv จากนั้นกด "ตรวจสอบไฟล์" เพื่อดูตัวอย่างก่อนบันทึก</span>
+        </div>
+
+        <div id="staff-import-preview-wrap" style="display:none;">
+          <div class="staff-import-kpi-strip" id="staff-import-kpi-strip"></div>
+          <div class="staff-import-table-wrap">
+            <table class="data-table staff-import-preview-table">
+              <thead>
+                <tr>
+                  <th style="width:54px;" class="text-center">แถว</th>
+                  <th style="width:94px;" class="text-center">สถานะ</th>
+                  <th>รหัสพนักงาน</th>
+                  <th>ชื่อ-นามสกุล</th>
+                  <th class="text-center">สาย</th>
+                  <th>แผนกหลัก</th>
+                  <th class="text-center">สิทธิ์</th>
+                  <th>หมายเหตุ / ข้อผิดพลาด</th>
+                </tr>
+              </thead>
+              <tbody id="staff-import-preview-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="publish-modal-footer">
+        <div class="publish-footer-note">ไฟล์ Export จะไม่ส่งออกรหัสผ่าน/PIN เดิม เพื่อความปลอดภัยข้อมูลส่วนบุคคล (PDPA)</div>
+        <div class="publish-footer-actions">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-cancel-staff-import">ปิด</button>
+          <button type="button" class="btn btn-success btn-sm" id="btn-staff-import-commit" disabled>ยืนยันนำเข้าข้อมูลบุคลากร</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
@@ -3486,7 +3571,7 @@
   <script src="/js/roster-popovers.js?v=20261226cleanarch"></script>
   <script src="/js/swap-queue-ui.js?v=20261228ssot"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261226cleanarch"></script>
-  <script src="/js/staff-accounts-ui.js?v=20261226cleanarch"></script>
+  <script src="/js/staff-accounts-ui.js?v=20261228staffio"></script>
   <script src="/js/app.js?v=20261228docked"></script>
 </body>
 

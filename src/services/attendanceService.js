@@ -1346,6 +1346,8 @@ module.exports = {
   loadAttendancePolicy,
   saveAttendancePolicy,
   parseBiometricBuffer,
+  parseXlsxRows,
+  parseCsvLine,
   computeShiftScheduledPay,
   computeLateEarlyDeduction,
   reconcileUnitAttendance

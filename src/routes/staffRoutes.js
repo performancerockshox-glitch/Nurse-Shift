@@ -8,6 +8,12 @@
  */
 
 const { DUTY_ROLE_LABELS, RULES } = require('../config/rosterPolicy');
+const {
+  generateStaffTemplate,
+  generateStaffExport,
+  previewStaffImport,
+  commitStaffImport
+} = require('../services/staffImportExportService');
 
 async function handleStaffRoutes(req, res, ctx) {
   const {
@@ -264,6 +270,119 @@ async function handleStaffRoutes(req, res, ctx) {
       sendJson(res, 200, { success: true, data: enrichStaffWithAuth(saved) });
       return true;
     }
+  }
+
+  // 3B. GET /api/staff/template — ดาวน์โหลดไฟล์ต้นแบบนำเข้าบุคลากร (.xlsx หรือ .csv)
+  if (req.method === 'GET' && pathname === '/api/staff/template') {
+    if (!requireAuth(MANAGER_ROLES)) return true;
+    const format = String(query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const out = generateStaffTemplate({ storage, format });
+    res.writeHead(200, {
+      'Content-Type': out.contentType,
+      'Content-Disposition': `attachment; filename="${out.filename}"; filename*=UTF-8''${encodeURIComponent(out.filename)}`,
+      'Cache-Control': 'no-store'
+    });
+    res.end(out.buffer);
+    return true;
+  }
+
+  // 3C. GET /api/staff/export — ส่งออกข้อมูลบุคลากรเป็นไฟล์ .xlsx หรือ .csv (ไม่ส่งออก PIN/Password เพื่อความปลอดภัย)
+  if (req.method === 'GET' && pathname === '/api/staff/export') {
+    const scopeUnitId = query.unitId ? String(query.unitId).trim() : null;
+    if (!requireAuth(MANAGER_ROLES, scopeUnitId)) return true;
+    const format = String(query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const out = generateStaffExport({
+      storage,
+      enrichStaffWithAuth,
+      unitId: scopeUnitId,
+      staffType: query.staffType ? String(query.staffType).trim().toUpperCase() : null,
+      activeOnly: query.activeOnly === 'true',
+      format
+    });
+    logAudit({
+      action: 'EXPORT_STAFF',
+      unit_id: scopeUnitId || 'ALL',
+      detail: `ส่งออกทะเบียนบุคลากร (${out.rowCount} รายการ | รูปแบบ ${format.toUpperCase()})`
+    });
+    res.writeHead(200, {
+      'Content-Type': out.contentType,
+      'Content-Disposition': `attachment; filename="${out.filename}"; filename*=UTF-8''${encodeURIComponent(out.filename)}`,
+      'Cache-Control': 'no-store'
+    });
+    res.end(out.buffer);
+    return true;
+  }
+
+  // 3D. POST /api/staff/import/preview — ตรวจความถูกต้องของไฟล์บุคลากร (.xlsx / .csv) ก่อนนำเข้าจริง
+  if (req.method === 'POST' && pathname === '/api/staff/import/preview') {
+    const body = await readJsonBody(req);
+    const fallbackUnitId = String(body.fallbackUnitId || body.fallback_unit_id || '').trim();
+    if (!requireAuth(MANAGER_ROLES, fallbackUnitId || null)) return true;
+    const rawB64 = String(body.fileBase64 || body.file_base64 || '').trim();
+    if (!rawB64) {
+      sendJson(res, 400, { success: false, message: 'กรุณาเลือกไฟล์ .xlsx หรือ .csv ที่ต้องการนำเข้า' });
+      return true;
+    }
+    try {
+      const cleanedB64 = rawB64.includes(',') ? rawB64.split(',').pop() : rawB64;
+      const buf = Buffer.from(cleanedB64, 'base64');
+      const preview = previewStaffImport({
+        storage,
+        buffer: buf,
+        filename: String(body.filename || 'staff_import.xlsx'),
+        mode: body.mode || 'UPSERT',
+        fallbackUnitId,
+        defaultPin: body.defaultPin || body.default_pin || '',
+        actorRole: currentAuth?.rbac_role || 'ADMIN'
+      });
+      sendJson(res, 200, { success: true, preview });
+    } catch (err) {
+      sendJson(res, 400, { success: false, message: err.message || 'ไม่สามารถอ่านไฟล์นำเข้าได้' });
+    }
+    return true;
+  }
+
+  // 3E. POST /api/staff/import/commit — ยืนยันนำเข้าข้อมูลบุคลากรลงฐานข้อมูล (ACID + Audit Log)
+  if (req.method === 'POST' && pathname === '/api/staff/import/commit') {
+    const body = await readJsonBody(req);
+    const fallbackUnitId = String(body.fallbackUnitId || body.fallback_unit_id || '').trim();
+    if (!requireAuth(MANAGER_ROLES, fallbackUnitId || null)) return true;
+    const rawB64 = String(body.fileBase64 || body.file_base64 || '').trim();
+    if (!rawB64) {
+      sendJson(res, 400, { success: false, message: 'ไม่พบไฟล์สำหรับนำเข้าข้อมูลบุคลากร' });
+      return true;
+    }
+    try {
+      const cleanedB64 = rawB64.includes(',') ? rawB64.split(',').pop() : rawB64;
+      const buf = Buffer.from(cleanedB64, 'base64');
+      const preview = previewStaffImport({
+        storage,
+        buffer: buf,
+        filename: String(body.filename || 'staff_import.xlsx'),
+        mode: body.mode || 'UPSERT',
+        fallbackUnitId,
+        defaultPin: body.defaultPin || body.default_pin || '',
+        actorRole: currentAuth?.rbac_role || 'ADMIN'
+      });
+      if (preview.summary.readyToCommit === 0) {
+        sendJson(res, 400, {
+          success: false,
+          message: 'ไม่มีรายการที่พร้อมนำเข้า (อาจมีข้อผิดพลาดทั้งหมดหรือข้ามทั้งหมด)',
+          preview
+        });
+        return true;
+      }
+      const result = commitStaffImport({ storage, previewResult: preview, enrichStaffWithAuth });
+      logAudit({
+        action: 'IMPORT_STAFF_BATCH',
+        unit_id: fallbackUnitId || 'ALL',
+        detail: `นำเข้าข้อมูลบุคลากรจากไฟล์ ${preview.filename} (เพิ่มใหม่ ${result.createdCount} คน • อัปเดต ${result.updatedCount} คน • ข้าม ${result.skippedCount} คน • ผิดพลาด ${result.failedCount} คน)`
+      });
+      sendJson(res, 200, { success: true, result, summary: preview.summary });
+    } catch (err) {
+      sendJson(res, 400, { success: false, message: err.message || 'นำเข้าข้อมูลบุคลากรไม่สำเร็จ' });
+    }
+    return true;
   }
 
   const staffMatch = pathname.match(/^\/api\/staff\/([^/]+)$/);
