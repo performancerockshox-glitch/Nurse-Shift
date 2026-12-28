@@ -40,6 +40,8 @@ const adminState = {
 
 const {
   ICONS,
+  SWAP_STATUS_LABELS,
+  REQUEST_TYPE_LABELS,
   syncRuntimePolicy,
   esc,
   formatDMY,
@@ -223,6 +225,7 @@ async function loadAdminDashboard() {
   try {
     const url = `/api/admin/dashboard?unitId=${encodeURIComponent(adminState.unitId)}&month=${encodeURIComponent(adminState.currentMonth)}`;
     const data = await adminApi(url);
+    syncRuntimePolicy(data);
     adminState.dashboard = data;
     renderHeaderAndKpis();
     renderActivePanel();
@@ -376,9 +379,7 @@ function filterSwapsList(swaps) {
 }
 
 function describeRequestType(type) {
-  if (type === 'SHIFT_BOOKING') return 'ขอจองเวรล่วงหน้า';
-  if (type === 'PRE_OFF_REQUEST') return 'ขอหยุด / ลาล่วงหน้า';
-  return 'ขอแลกเวร';
+  return REQUEST_TYPE_LABELS[type] || REQUEST_TYPE_LABELS.SWAP;
 }
 
 function getShiftIconSvg(code) {
@@ -498,12 +499,7 @@ function renderHistoryList() {
     return;
   }
 
-  const statusTextMap = {
-    PENDING: 'รอหัวหน้าพยาบาลอนุมัติ',
-    APPROVED: 'อนุมัติแล้ว',
-    REJECTED: 'ปฏิเสธแล้ว',
-    CANCELLED: 'ผู้ยื่นยกเลิก'
-  };
+  const statusTextMap = SWAP_STATUS_LABELS;
 
   box.innerHTML = filtered.map(sw => {
     const roleCls = sw.requester_type === 'PN' ? 'pn' : 'rn';

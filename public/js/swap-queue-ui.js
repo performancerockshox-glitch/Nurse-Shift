@@ -11,6 +11,8 @@
     NIGHT_ICON_SVG,
     VAC_V_ICON_SVG,
     ICONS,
+    SWAP_STATUS_LABELS,
+    REQUEST_TYPE_LABELS,
     isAutoApproveRecord,
     esc,
     formatDMY,
@@ -331,25 +333,25 @@
     container.innerHTML = list.map(swapItem => {
       const isAutoApproved = isAutoApproveRecord(swapItem);
       const statusBadge = swapItem.status === 'PENDING'
-        ? `<span class="kpi-pill warn">รอหัวหน้าพยาบาลอนุมัติ</span>`
+        ? `<span class="kpi-pill warn">${esc(SWAP_STATUS_LABELS.PENDING)}</span>`
         : (swapItem.status === 'APPROVED'
           ? (isAutoApproved
-            ? `<span class="kpi-pill ok" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">อนุมัติอัตโนมัติ (ในโควตา)</span>`
-            : `<span class="kpi-pill ok">✅ อนุมัติแล้ว</span>`)
+            ? `<span class="kpi-pill ok" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">${esc(SWAP_STATUS_LABELS.APPROVED_AUTO)}</span>`
+            : `<span class="kpi-pill ok">✅ ${esc(SWAP_STATUS_LABELS.APPROVED)}</span>`)
           : (swapItem.status === 'CANCELLED'
-            ? `<span class="kpi-pill" style="background:transparent; border:none; color:#475569; padding:0;">🚫 ยกเลิกโดยผู้ยื่น</span>`
-            : `<span class="kpi-pill crit">❌ ปฏิเสธ</span>`));
+            ? `<span class="kpi-pill" style="background:transparent; border:none; color:#475569; padding:0;">🚫 ${esc(SWAP_STATUS_LABELS.CANCELLED)}</span>`
+            : `<span class="kpi-pill crit">❌ ${esc(SWAP_STATUS_LABELS.REJECTED)}</span>`));
 
       const getShiftIcon = (code) => ICONS.shiftIconSvg(code, 15);
       let detailHtml = '';
       if (swapItem.request_type === 'PRE_OFF_REQUEST') {
         const endD = swapItem.requester_end_date || swapItem.requester_date;
         const rangeTxt = endD !== swapItem.requester_date ? `${formatDMY(swapItem.requester_date)} ถึง ${formatDMY(endD)}` : formatDMY(swapItem.requester_date);
-        detailHtml = `<div><strong>${VAC_V_ICON_SVG}ขอหยุด/ลาล่วงหน้า:</strong> ${esc(swapItem.requester_name)} (${esc(swapItem.requester_type)}) ขอ <strong>${esc(swapItem.requester_shift_code)}</strong> ช่วงวันที่ <strong>${esc(rangeTxt)}</strong></div>`;
+        detailHtml = `<div><strong>${VAC_V_ICON_SVG}${esc(REQUEST_TYPE_LABELS.PRE_OFF_REQUEST)}:</strong> ${esc(swapItem.requester_name)} (${esc(swapItem.requester_type)}) ขอ <strong>${esc(swapItem.requester_shift_code)}</strong> ช่วงวันที่ <strong>${esc(rangeTxt)}</strong></div>`;
       } else if (swapItem.request_type === 'SHIFT_BOOKING') {
-        detailHtml = `<div><strong>${ICONS.bookingImg(15)}ขอจองเวรล่วงหน้า:</strong> ${esc(swapItem.requester_name)} (${esc(swapItem.requester_type)}) จองเวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong></div>`;
+        detailHtml = `<div><strong>${ICONS.bookingImg(15)}${esc(REQUEST_TYPE_LABELS.SHIFT_BOOKING)}:</strong> ${esc(swapItem.requester_name)} (${esc(swapItem.requester_type)}) จองเวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong></div>`;
       } else {
-        detailHtml = `<div><strong>${ICONS.swapArrowsImg(15)}ขอแลกเวร [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]:</strong> ${esc(swapItem.requester_name)} (วันที่ ${esc(formatDMY(swapItem.requester_date))} เวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong>) ↔ ${esc(swapItem.target_name)} (วันที่ ${esc(formatDMY(swapItem.target_date))} เวร <strong>${getShiftIcon(swapItem.target_shift_code)}${esc(swapItem.target_shift_code)}</strong>)</div>`;
+        detailHtml = `<div><strong>${ICONS.swapArrowsImg(15)}${esc(REQUEST_TYPE_LABELS.SWAP)} [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]:</strong> ${esc(swapItem.requester_name)} (วันที่ ${esc(formatDMY(swapItem.requester_date))} เวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong>) ↔ ${esc(swapItem.target_name)} (วันที่ ${esc(formatDMY(swapItem.target_date))} เวร <strong>${getShiftIcon(swapItem.target_shift_code)}${esc(swapItem.target_shift_code)}</strong>)</div>`;
       }
 
       const actionBtns = swapItem.status === 'PENDING'

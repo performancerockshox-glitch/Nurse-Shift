@@ -56,6 +56,9 @@ const state = {
   currentMonth: '',
   showLookbackDays: localStorage.getItem('snr_show_lookback_days') === '1',
   simulatePendingMode: localStorage.getItem('snr_simulate_pending_mode') === '1',
+  unitsCollapsed: (() => {
+    try { return localStorage.getItem('snr_units_collapsed') === '1'; } catch (e) { return false; }
+  })(),
   matrixRoleView: ['ALL', 'RN', 'PN'].includes(localStorage.getItem('snr_matrix_role_view'))
     ? localStorage.getItem('snr_matrix_role_view')
     : 'ALL',
@@ -330,6 +333,7 @@ async function initAuthGate(forceLoginOnly = false) {
       return;
     }
     state.currentUser = me.user;
+    applyUnitsDrawerCollapsed(state.unitsCollapsed, false);
     if (gate) gate.style.display = 'none';
     if (shell) shell.style.display = '';
     if (noticeEl) noticeEl.style.display = 'none';
@@ -2863,6 +2867,26 @@ function exportMonthlyCsv() {
   URL.revokeObjectURL(url);
 }
 
+function applyUnitsDrawerCollapsed(isCollapsed, persist = true) {
+  const collapsed = Boolean(isCollapsed);
+  state.unitsCollapsed = collapsed;
+  const appShell = document.getElementById('app-shell');
+  const btnCollapseUnits = document.getElementById('btn-collapse-units');
+  if (appShell) {
+    appShell.classList.toggle('units-collapsed', collapsed);
+  }
+  if (btnCollapseUnits) {
+    btnCollapseUnits.textContent = collapsed ? '›' : '‹';
+    btnCollapseUnits.title = collapsed ? 'ขยายแถบเมนู (ศูนย์ควบคุมและรายชื่อแผนก)' : 'ย่อแถบเมนูเพื่อขยายตาราง';
+    btnCollapseUnits.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  }
+  if (persist) {
+    try {
+      localStorage.setItem('snr_units_collapsed', collapsed ? '1' : '0');
+    } catch (e) { /* ignore storage errors */ }
+  }
+}
+
 // ==================== EVENT BINDINGS ====================
 function bindEvents() {
   if (state._eventsBound) return;
@@ -2873,15 +2897,10 @@ function bindEvents() {
     });
   });
 
-  const appShell = document.getElementById('app-shell');
   const btnCollapseUnits = document.getElementById('btn-collapse-units');
+  applyUnitsDrawerCollapsed(state.unitsCollapsed, false);
   const toggleUnitsDrawer = () => {
-    if (!appShell) return;
-    const isCollapsed = appShell.classList.toggle('units-collapsed');
-    if (btnCollapseUnits) {
-      btnCollapseUnits.textContent = isCollapsed ? '›' : '‹';
-      btnCollapseUnits.title = isCollapsed ? 'ขยายแถบเมนู (ศูนย์ควบคุมและรายชื่อแผนก)' : 'ย่อแถบเมนูเพื่อขยายตาราง';
-    }
+    applyUnitsDrawerCollapsed(!state.unitsCollapsed, true);
   };
   btnCollapseUnits?.addEventListener('click', toggleUnitsDrawer);
 

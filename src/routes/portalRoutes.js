@@ -778,6 +778,7 @@ async function handlePortalRoutes(req, res, ctx) {
 
     sendJson(res, 200, {
       success: true,
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour()),
       unit: { ...unit, pending_count: pendingByUnit[unit.unit_id] || 0 },
       units: units.map(u => ({
         unit_id: u.unit_id,

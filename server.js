@@ -87,7 +87,8 @@ function createNurseRosterServer(options = {}) {
   const storage = options.storage || new StorageEngine({
     dataDir: options.dataDir || (process.env.DATA_DIR ? path.resolve(__dirname, process.env.DATA_DIR) : path.join(__dirname, 'data')),
     mode: options.dbMode || process.env.DB_MODE || 'auto',
-    seedDemoData: options.seedDemoData
+    seedDemoData: options.seedDemoData,
+    allowAutoPostgres: !options.dataDir
   });
 
   const hospitalName = options.hospitalName || resolveHospitalName(storage);
@@ -202,7 +203,7 @@ if (require.main === module) {
       server.listen(PORT, '0.0.0.0', () => {
         console.log('==================================================================');
         console.log('🏥 Smart Nurse Roster System (RN & PN | D 07:00-19:00, N 19:00-07:00)');
-        console.log(`🗄️  Storage Engine : ${storage.driverName}`);
+        console.log(`🗄️  Storage Engine : ${storage.driverName} (DB_MODE=${storage.requestedMode} | DATABASE_URL=${process.env.DATABASE_URL ? 'set' : 'empty'} | PGHOST=${process.env.PGHOST ? 'set' : 'empty'})`);
         console.log(`🌐 Web Application: http://localhost:${PORT}`);
         console.log('==================================================================');
       });

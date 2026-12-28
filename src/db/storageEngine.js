@@ -78,7 +78,7 @@ class StorageEngine {
       fs.mkdirSync(this.dataDir, { recursive: true });
     }
 
-    this.requestedMode = String(options.mode || process.env.DB_MODE || 'auto').toLowerCase();
+    this.requestedMode = String(options.mode || process.env.DB_MODE || 'auto').trim().toLowerCase();
     const envSeed = String(process.env.SEED_DEMO_DATA || 'false').toLowerCase();
     this.seedDemoData = options.seedDemoData !== undefined
       ? Boolean(options.seedDemoData)
@@ -102,7 +102,7 @@ class StorageEngine {
     if (opts.pgPool || opts.pgOptions || opts.connectionString) {
       return true;
     }
-    if (this.requestedMode === 'auto' && !opts.dataDir && !opts.disableAutoPostgres) {
+    if (this.requestedMode === 'auto' && (opts.allowAutoPostgres || !opts.dataDir) && !opts.disableAutoPostgres) {
       const hasEnvPg = Boolean(
         (process.env.DATABASE_URL && String(process.env.DATABASE_URL).trim()) ||
         (process.env.PGHOST && String(process.env.PGHOST).trim())

@@ -29,12 +29,16 @@ const npState = {
 
 const {
   DUTY_ROLE_LABELS,
+  REQUEST_TYPE_LABELS,
   DAY_ICON_SVG,
   NIGHT_ICON_SVG,
   VAC_V_ICON_SVG: npVacVIconSvg,
   ICONS,
   syncRuntimePolicy,
+  getRuntimePolicy,
   resolveStaffMinHours,
+  formatShiftTimeLabel,
+  buildBookingRuleSummaryText,
   isAutoFillNote,
   esc,
   formatDMY,
@@ -204,9 +208,11 @@ function renderHeader() {
     mRoleDot.textContent = p.staff_type;
   }
 
+  const rtPol = getRuntimePolicy();
   const limitEnabled = r.policy?.advanceBookingLimitEnabled !== false && r.advanceBookingLimitEnabled !== false && Boolean(r.maxAllowedMonth);
-  const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || 2);
-  const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
+  const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || rtPol.advanceBookingMaxMonths);
+  const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || rtPol.bookingOpenDay);
+  const openTime = r.bookingOpenTime || r.policy?.bookingOpenTime || rtPol.bookingOpenTime;
 
   const monthInp = document.getElementById('np-input-month');
   if (monthInp) {
@@ -220,9 +226,9 @@ function renderHeader() {
     const horizonTxt = !limitEnabled
       ? 'เปิดจองเวรล่วงหน้าไม่จำกัดเดือน (Admin ปิดกติกาจำกัดรอบ)'
       : (r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
-        ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น. (ขณะนี้จองได้ถึง ${formatThaiMonth(r.maxAllowedMonth)})`
-        : `จองล่วงหน้าไม่เกิน ${maxMonths} เดือน ได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime} น.)`);
-    const ruleTxt = 'ขอเวรได้: DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN (≤ 5 เวรติด) • ห้ามกดขอ ND, N_D และ 6 เวรติด (DDDNNN) • D/N ≤ 3 วันติด • หยุด ≤ 9 วันติด';
+        ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${openTime} น. (ขณะนี้จองได้ถึง ${formatThaiMonth(r.maxAllowedMonth)})`
+        : `จองล่วงหน้าไม่เกิน ${maxMonths} เดือน ได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ ${openDay} เวลา ${openTime} น.)`);
+    const ruleTxt = buildBookingRuleSummaryText(r.policy || rtPol, r.unit);
     hBar.innerHTML = `<span>${esc(horizonTxt)}</span><span style="color:#64748b;">${esc(ruleTxt)}</span>`;
   }
 
@@ -459,7 +465,7 @@ function renderActionPanel(iso) {
             <span class="req-status-pill PENDING">#${esc(av.pendingReq.swap_id)}</span>
           </div>
           <div style="font-size:13px;">
-            รายการที่ยื่นไว้: <strong>${esc(av.pendingReq.shift_code)}</strong> (${esc(av.pendingReq.request_type === 'SHIFT_BOOKING' ? 'จองเวรล่วงหน้า' : (av.pendingReq.request_type === 'PRE_OFF_REQUEST' ? 'ขอหยุด/ลาล่วงหน้า' : 'ขอแลกเวร'))})
+            รายการที่ยื่นไว้: <strong>${esc(av.pendingReq.shift_code)}</strong> (${esc(REQUEST_TYPE_LABELS[av.pendingReq.request_type] || REQUEST_TYPE_LABELS.SWAP)})
           </div>
           <div style="font-size:12px; color:#64748b;">เหตุผล: ${esc(av.pendingReq.reason)}</div>
         </div>
@@ -585,7 +591,7 @@ function renderActionPanel(iso) {
       </form>
     `;
   } else if (npState.actionMode === 'PRE_OFF_REQUEST') {
-    const maxOff = r.unit.max_consecutive_off_days || 9;
+    const maxOff = Number(r.unit.max_consecutive_off_days || getRuntimePolicy().maxConsecutiveOffDaysHardCap);
     const maxDateIso = getLastDayOfMonthIso(r.maxAllowedMonth);
     const dynamicLeaveDefs = Array.isArray(r.shifts)
       ? r.shifts.filter(s => s && (s.shift_category === 'OFF' || s.shift_category === 'LEAVE'))
@@ -691,7 +697,7 @@ function renderActionPanel(iso) {
       const hint = document.getElementById('np-off-days-hint');
       if (!hint) return;
       const diff = Math.round((new Date(`${endDateInp.value}T00:00:00Z`) - new Date(`${iso}T00:00:00Z`)) / 86400000) + 1;
-      const maxOff = r.unit.max_consecutive_off_days || 9;
+      const maxOff = Number(r.unit.max_consecutive_off_days || getRuntimePolicy().maxConsecutiveOffDaysHardCap);
       if (diff <= 0) {
         hint.textContent = '⚠️ วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น';
         hint.style.color = '#dc2626';
@@ -902,14 +908,14 @@ function renderPersonalSummary() {
   container.innerHTML = `
     <div class="summary-grid">
       <div class="summary-box">
-        <h3><img src="/assets/profit.png" alt="" width="18" height="18" style="vertical-align:-0.22em; margin-right:6px;">สรุปชั่วโมงและจำนวนเวร (${esc(formatThaiMonth(r.month))})</h3>
-        <div class="summary-row"><span>${DAY_ICON_SVG}เวรกลางวัน (D: 07:00–19:00)</span><strong>${st.count_d} กะ</strong></div>
-        <div class="summary-row"><span>${NIGHT_ICON_SVG}เวรกลางคืน (N: 19:00–07:00)</span><strong>${st.count_n} กะ</strong></div>
+        <h3>${ICONS.profitImg(18)}สรุปชั่วโมงและจำนวนเวร (${esc(formatThaiMonth(r.month))})</h3>
+        <div class="summary-row"><span>${DAY_ICON_SVG}${esc(formatShiftTimeLabel('D', r.shifts))}</span><strong>${st.count_d} กะ</strong></div>
+        <div class="summary-row"><span>${NIGHT_ICON_SVG}${esc(formatShiftTimeLabel('N', r.shifts))}</span><strong>${st.count_n} กะ</strong></div>
         <div class="summary-row"><span>🇹🇭 เวรตรงวันหยุดราชการไทย</span><strong style="color:#dc2626;">${st.count_holiday_work || 0} กะ</strong></div>
         <div class="summary-row"><span>วันที่ขึ้นเวรตรงวันหยุดไทย</span><small style="color:#475569; text-align:right;">${esc(holDatesTxt)}</small></div>
         <div class="summary-row"><span>${ICONS.thunderImg(15, 'vertical-align:-0.2em; margin-right:5px;')}เวรเสริมล่วงเวลา (OT)</span><strong style="color:#ffcc00;">${st.count_ot || 0} กะ</strong></div>
         <div class="summary-row"><span>${npVacVIconSvg}วันหยุดใช้ไป / โควตาเดือนนี้</span><strong>${st.used_off_total} / ${st.off_quota} วัน</strong></div>
-        <div class="summary-row total"><span><img src="/assets/vecteezy_clock-icon-illustration-clock-with-blue-style-flat-icon_83072746.png" alt="" width="18" height="18" style="vertical-align:-0.24em; margin-right:5px;">ชั่วโมงทำงานรวม</span><span>${Number(st.total_hours || 0).toLocaleString()} ชม.</span></div>
+        <div class="summary-row total"><span>${ICONS.clockImg(18)}ชั่วโมงทำงานรวม</span><span>${Number(st.total_hours || 0).toLocaleString()} ชม.</span></div>
       </div>
     </div>
   `;
@@ -922,14 +928,19 @@ function renderAccountPanel() {
   if (!container || !r) return;
 
   const p = r.profile;
+  const rtPol = getRuntimePolicy();
   const isManager = npState.currentUser && NP_MANAGER_ROLES.has(npState.currentUser.rbac_role);
   const limitEnabled = r.policy?.advanceBookingLimitEnabled !== false && r.advanceBookingLimitEnabled !== false && Boolean(r.maxAllowedMonth);
-  const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
+  const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || rtPol.bookingOpenDay);
+  const openTime = r.bookingOpenTime || r.policy?.bookingOpenTime || rtPol.bookingOpenTime;
+  const maxPrefShifts = Number(r.policy?.preferredMaxConsecutiveShifts || rtPol.preferredMaxConsecutiveShifts);
+  const maxSameShift = Number(r.policy?.maxConsecutiveSameShift || rtPol.maxConsecutiveSameShift);
+  const maxOffDays = Number(r.unit.max_consecutive_off_days || rtPol.maxConsecutiveOffDaysHardCap);
   const horizonTxt = !limitEnabled
     ? 'เปิดจองล่วงหน้าได้ไม่จำกัดเดือน'
     : (r.isWaitingFor0800OnDay1 && r.nextUnlockMonth
-      ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${r.bookingOpenTime} น.`
-      : `เปิดจองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime} น.)`);
+      ? `รอบเดือน ${formatThaiMonth(r.nextUnlockMonth)} เปิดให้จองวันนี้เวลา ${openTime} น.`
+      : `เปิดจองล่วงหน้าได้ถึง ${formatThaiMonth(r.maxAllowedMonth)} (เปิดรอบใหม่วันที่ ${openDay} เวลา ${openTime} น.)`);
 
   container.innerHTML = `
     <div class="account-profile-banner">
@@ -942,8 +953,8 @@ function renderAccountPanel() {
 
     <div class="account-info-box">
       <div class="account-info-row"><span>รอบการจองเวร</span><strong style="text-align:right; color:#ea580c;">${esc(horizonTxt)}</strong></div>
-      <div class="account-info-row"><span>เกณฑ์เวรต่อเนื่อง</span><strong style="text-align:right;">ขอเวรได้สูงสุด 5 เวรติด (D/N ≤ 3)</strong></div>
-      <div class="account-info-row"><span>เกณฑ์หยุดต่อเนื่อง</span><strong style="text-align:right;">ไม่เกิน ${r.unit.max_consecutive_off_days || 9} วันติด</strong></div>
+      <div class="account-info-row"><span>เกณฑ์เวรต่อเนื่อง</span><strong style="text-align:right;">ขอเวรได้สูงสุด ${maxPrefShifts} เวรติด (D/N ≤ ${maxSameShift})</strong></div>
+      <div class="account-info-row"><span>เกณฑ์หยุดต่อเนื่อง</span><strong style="text-align:right;">ไม่เกิน ${maxOffDays} วันติด</strong></div>
     </div>
 
     <div class="account-menu-list">
@@ -995,9 +1006,11 @@ async function shiftNpMonth(delta) {
   const r = npState.roster;
   const limitEnabled = r?.policy?.advanceBookingLimitEnabled !== false && r?.advanceBookingLimitEnabled !== false;
   if (delta > 0 && limitEnabled && r?.maxAllowedMonth && nextMonth > r.maxAllowedMonth) {
-    const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || 2);
-    const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
-    showToast(`🔒 ห้ามจองล่วงหน้าเกิน ${maxMonths} เดือน (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime || '08:00'} น.)`, 'error');
+    const rtPol = getRuntimePolicy();
+    const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || rtPol.advanceBookingMaxMonths);
+    const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || rtPol.bookingOpenDay);
+    const openTime = r.bookingOpenTime || r.policy?.bookingOpenTime || rtPol.bookingOpenTime;
+    showToast(`🔒 ห้ามจองล่วงหน้าเกิน ${maxMonths} เดือน (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${openTime} น.)`, 'error');
     return;
   }
   npState.currentMonth = nextMonth;
@@ -1076,9 +1089,11 @@ function bindEvents() {
     const limitEnabled = r?.policy?.advanceBookingLimitEnabled !== false && r?.advanceBookingLimitEnabled !== false;
     if (limitEnabled && r?.maxAllowedMonth && chosen > r.maxAllowedMonth) {
       e.target.value = npState.currentMonth;
-      const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || 2);
-      const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || 1);
-      showToast(`🔒 ห้ามจองล่วงหน้าเกิน ${maxMonths} เดือน (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${r.bookingOpenTime || '08:00'} น.)`, 'error');
+      const rtPol = getRuntimePolicy();
+      const maxMonths = Number(r.maxAdvanceMonths || r.policy?.advanceBookingMaxMonths || rtPol.advanceBookingMaxMonths);
+      const openDay = Number(r.bookingOpenDay || r.policy?.bookingOpenDay || rtPol.bookingOpenDay);
+      const openTime = r.bookingOpenTime || r.policy?.bookingOpenTime || rtPol.bookingOpenTime;
+      showToast(`🔒 ห้ามจองล่วงหน้าเกิน ${maxMonths} เดือน (เปิดรอบเดือนใหม่วันที่ ${openDay} เวลา ${openTime} น.)`, 'error');
       return;
     }
     npState.currentMonth = chosen;

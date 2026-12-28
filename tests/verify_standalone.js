@@ -3272,6 +3272,8 @@ async function runVerification() {
         { token: '/assets/star.png', desc: 'star.png inline HTML' },
         { token: '/assets/thunder.png', desc: 'thunder.png inline HTML' },
         { token: '/assets/up-and-down-arrows.png', desc: 'up-and-down-arrows.png inline HTML' },
+        { token: '/assets/profit.png', desc: 'profit.png inline HTML' },
+        { token: 'vecteezy_clock-icon', desc: 'vecteezy_clock inline HTML' },
         { token: '[Auto-Fill]', desc: '[Auto-Fill] string literal' },
         { token: '[Auto-Approve]', desc: '[Auto-Approve] string literal' },
         { token: 'ศูนย์การแพทย์กาญจนาภิเษก', desc: 'Default hospital name literal' },
@@ -3287,9 +3289,13 @@ async function runVerification() {
       const uiUtilsSrc = stripComments(fs.readFileSync(path.join(publicJsDir, 'ui-utils.js'), 'utf8'));
       assert.ok(
         uiUtilsSrc.includes('DEFAULT_FAIR_TIER_POLICY') &&
+        uiUtilsSrc.includes('SWAP_STATUS_LABELS') &&
+        uiUtilsSrc.includes('REQUEST_TYPE_LABELS') &&
+        uiUtilsSrc.includes('function formatShiftTimeLabel(') &&
+        uiUtilsSrc.includes('function buildBookingRuleSummaryText(') &&
         uiUtilsSrc.includes('function resolveStaffMinHours(') &&
         uiUtilsSrc.includes("ot_calc_mode: 'SHIFT_FLAG'"),
-        'ui-utils.js ต้องเป็น SSOT ฝั่ง Frontend สำหรับ DEFAULT_FAIR_TIER_POLICY, ot_calc_mode และ resolveStaffMinHours'
+        'ui-utils.js ต้องเป็น SSOT ฝั่ง Frontend สำหรับ DEFAULT_FAIR_TIER_POLICY, SWAP_STATUS_LABELS, REQUEST_TYPE_LABELS, formatShiftTimeLabel, buildBookingRuleSummaryText, ot_calc_mode และ resolveStaffMinHours'
       );
 
       for (const f of frontendFiles) {
@@ -3304,13 +3310,30 @@ async function runVerification() {
         }
       }
 
-      // ตรวจลำดับการโหลด SSOT Scripts ในทุกหน้า HTML Entrypoint
+      // ตรวจลำดับการโหลด SSOT Scripts และเวอร์ชัน Cache-Buster ของ ui-utils.js ให้ตรงกันทุกหน้า HTML Entrypoint (Web + Mobile)
+      const uiUtilsTags = new Set();
       for (const htmlName of ['index.html', 'nurse.html', 'admin.html', 'mobile-login.html']) {
         const htmlContent = fs.readFileSync(path.join(projectRoot, 'public', htmlName), 'utf8');
         const idxUi = htmlContent.indexOf('/js/ui-utils.js');
         const idxAuth = htmlContent.indexOf('/js/auth-session.js');
         assert.ok(idxUi > -1 && idxAuth > -1, `${htmlName} ต้องโหลดทั้ง /js/ui-utils.js และ /js/auth-session.js`);
+        const mUi = htmlContent.match(/\/js\/ui-utils\.js(?:\?v=[^"'\s>]+)?/);
+        assert.ok(mUi && mUi[0], `${htmlName} ต้องอ้างอิง /js/ui-utils.js`);
+        uiUtilsTags.add(mUi[0]);
       }
+      assert.strictEqual(
+        uiUtilsTags.size,
+        1,
+        `[SSOT HTML DRIFT] เวอร์ชัน /js/ui-utils.js ใน index/nurse/admin/mobile-login ต้องตรงกันทุกหน้า (พบ: ${Array.from(uiUtilsTags).join(', ')})`
+      );
+
+      // ตรวจว่า /api/admin/dashboard (Mobile Admin) ส่ง policy กลับมาให้ syncRuntimePolicy ได้เหมือน Web และ /nurse
+      const adminDashPolRes = await requestJson(baseUrl, '/api/admin/dashboard');
+      assert.strictEqual(adminDashPolRes.status, 200);
+      assert.ok(
+        adminDashPolRes.json.policy && typeof adminDashPolRes.json.policy.advanceBookingMaxMonths === 'number',
+        '/api/admin/dashboard ต้องส่ง policy จาก SSOT กลับมาให้ Mobile Admin ซิงก์สดทุกครั้ง'
+      );
 
       console.log('✅ 29. มาตรฐาน Single Source of Truth (SSOT Policy Sync, Live Settings Propagation & Static Zero-Drift Guard ทั้ง Backend/Frontend) ผ่าน 100%');
     }

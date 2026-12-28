@@ -22,6 +22,20 @@
     IN_CHARGE_ZONE: 'หัวหน้าเวรรวม'
   };
 
+  const SWAP_STATUS_LABELS = Object.freeze({
+    PENDING: 'รอหัวหน้าพยาบาลอนุมัติ',
+    APPROVED: 'อนุมัติแล้ว',
+    APPROVED_AUTO: 'อนุมัติอัตโนมัติ (ในโควตา)',
+    REJECTED: 'ปฏิเสธแล้ว',
+    CANCELLED: 'ยกเลิกโดยผู้ยื่น'
+  });
+
+  const REQUEST_TYPE_LABELS = Object.freeze({
+    SHIFT_BOOKING: 'ขอจองเวรล่วงหน้า',
+    PRE_OFF_REQUEST: 'ขอหยุด / ลาล่วงหน้า',
+    SWAP: 'ขอแลกเวร'
+  });
+
   const SYSTEM_NOTES = {
     AUTO_FILL_PREFIX: '[Auto-Fill]',
     AUTO_APPROVE_TAG: '[Auto-Approve]',
@@ -228,6 +242,40 @@
     return `<img src="/assets/booking.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
   }
 
+  function profitImg(size = 18, style = 'vertical-align:-0.22em; margin-right:6px;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/profit.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function clockImg(size = 18, style = 'vertical-align:-0.24em; margin-right:5px;') {
+    const styleAttr = style ? ` style="${style}"` : '';
+    return `<img src="/assets/vecteezy_clock-icon-illustration-clock-with-blue-style-flat-icon_83072746.png" alt="" width="${size}" height="${size}"${styleAttr}>`;
+  }
+
+  function formatShiftTimeLabel(code, shifts = [], fallbackLabel = '') {
+    const upper = String(code || '').toUpperCase();
+    const match = Array.isArray(shifts)
+      ? shifts.find(s => s && String(s.shift_code || '').toUpperCase() === upper)
+      : null;
+    if (match && match.start_time && match.end_time) {
+      const prefix = upper === 'D' ? 'เวรกลางวัน' : (upper === 'N' ? 'เวรกลางคืน' : (match.short_label || upper));
+      return `${prefix} (${upper}: ${match.start_time}–${match.end_time})`;
+    }
+    if (fallbackLabel) return fallbackLabel;
+    if (upper === 'D') return 'เวรกลางวัน (D: 07:00–19:00)';
+    if (upper === 'N') return 'เวรกลางคืน (N: 19:00–07:00)';
+    return upper;
+  }
+
+  function buildBookingRuleSummaryText(policy = null, unit = null) {
+    const pol = policy && typeof policy === 'object' ? policy : getRuntimePolicy();
+    const maxPref = Number(pol?.preferredMaxConsecutiveShifts || 5);
+    const maxSame = Number(pol?.maxConsecutiveSameShift || 3);
+    const maxTotal = Number(pol?.maxConsecutiveShiftsDefault || 6);
+    const maxOff = Number(unit?.max_consecutive_off_days || pol?.maxConsecutiveOffDaysHardCap || 9);
+    return `ขอเวรได้: DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN (≤ ${maxPref} เวรติด) • ห้ามกดขอ ND, N_D และ ${maxTotal} เวรติด (DDDNNN) • D/N ≤ ${maxSame} วันติด • หยุด ≤ ${maxOff} วันติด`;
+  }
+
   function simClockSvg(size = null) {
     const dimAttr = size ? ` width="${size}" height="${size}"` : '';
     return `<svg${dimAttr} viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.8 13.9A9 9 0 1 1 18.4 5.6" stroke="#1e2c3a" stroke-width="2.6" stroke-linecap="round"/><path d="M19.8 2.8L20.5 7.2L16.1 6.5Z" fill="#1e2c3a" stroke="#1e2c3a" stroke-width="1" stroke-linejoin="round"/><g stroke="#1e2c3a" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.2" x2="12" y2="6.6"/><line x1="12" y1="17.4" x2="12" y2="18.8"/><line x1="5.2" y1="12" x2="6.6" y2="12"/><line x1="17.4" y1="12" x2="18.8" y2="12"/></g><polyline points="9.2 7.2 12 12.2 15.6 10.2" stroke="#d6303c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -253,6 +301,8 @@
     swapArrowsImg,
     clipboardImg,
     bookingImg,
+    profitImg,
+    clockImg,
     simClockSvg
   });
 
@@ -542,6 +592,8 @@
     THAI_DOW_FULL,
     THAI_DOW_SHORT,
     DUTY_ROLE_LABELS,
+    SWAP_STATUS_LABELS,
+    REQUEST_TYPE_LABELS,
     SYSTEM_NOTES,
     POLICY_DEFAULTS,
     DAY_ICON_SVG,
@@ -552,6 +604,8 @@
     getRuntimePolicy,
     getDefaultFairTierPolicy,
     resolveStaffMinHours,
+    formatShiftTimeLabel,
+    buildBookingRuleSummaryText,
     isAutoFillNote,
     stripAutoFillPrefix,
     isAutoApproveRecord,
