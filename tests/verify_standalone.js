@@ -3988,8 +3988,8 @@ async function runVerification() {
       const { StorageEngine } = require('../src/db/storageEngine');
       const { PostgresAdapter, TABLE_SPECS, NOTIFY_CHANNEL } = require('../src/db/postgresAdapter');
 
-      // 33A. ตรวจความครบถ้วนของ TABLE_SPECS ทั้ง 21 ตาราง, DDL 2 ตำแหน่ง, Docker, Migration Script และเอกสารสถาปัตยกรรม
-      assert.strictEqual(TABLE_SPECS.length, 21, 'TABLE_SPECS ของ PostgresAdapter ต้องครอบคลุมครบทั้ง 21 ตาราง');
+      // 33A. ตรวจความครบถ้วนของ TABLE_SPECS ทั้ง 23 ตาราง (รวม 1NF Junction Tables Phase 3), DDL 2 ตำแหน่ง, Docker, Migration Script และเอกสารสถาปัตยกรรม
+      assert.strictEqual(TABLE_SPECS.length, 23, 'TABLE_SPECS ของ PostgresAdapter ต้องครอบคลุมครบทั้ง 23 ตาราง');
 
       const rootDir = path.resolve(__dirname, '..');
       const schemaPrimaryPath = path.join(rootDir, 'schemas', '001_nurse_roster_postgres.sql');
@@ -4125,8 +4125,13 @@ async function runVerification() {
             state.ddlExecutedCount++;
             return { rows: [], rowCount: 0 };
           }
-      // 33/34 compatibility: Mock PG also executes idempotent UPDATE clinical_ladder migration as a no-op
-          if (/^ALTER\s+TABLE\s+/i.test(trimmed) || /^UPDATE\s+m_nursing_staff\s+SET\s+(clinical_ladder|prefix)/i.test(trimmed) || /^UPDATE\s+sys_users_auth\s+SET\s+display_name/i.test(trimmed)) {
+      // 33/34/Norm compatibility: Mock PG also executes idempotent CREATE INDEX and UPDATE sync migrations as a no-op
+          if (
+            /^ALTER\s+TABLE\s+/i.test(trimmed) ||
+            /^CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+/i.test(trimmed) ||
+            /^UPDATE\s+m_nursing_staff(?:\s+s)?\s+SET\s+(clinical_ladder|prefix|system_role|pin_hash)/i.test(trimmed) ||
+            /^UPDATE\s+sys_users_auth(?:\s+a)?\s+SET\s+(display_name|sap_id|is_active)/i.test(trimmed)
+          ) {
             return { rows: [], rowCount: 0 };
           }
           if (/^SELECT\s+1\s+AS\s+ok$/i.test(trimmed)) {
@@ -4368,15 +4373,44 @@ async function runVerification() {
           'Cold Restart ต้องโหลดตารางเวรที่เคยบันทึกใน PostgreSQL กลับเข้า L1 Memory ได้ครบถ้วน'
         );
 
-        // 33J. ทดสอบฟังก์ชันรองรับ Migration Script (exportAllMemoryState, getTableRowCounts, syncIdentitySequences)
+        // 33J. ทดสอบฟังก์ชันรองรับ Migration Script (exportAllMemoryState, getTableRowCounts, syncIdentitySequences) และ Phase 3 1NF Dual-Write
+        const firstSeedUnit = pgStorage.getUnits()[0];
+        const skillStaff = pgStorage.upsertStaff({
+          employee_code: 'EMP-1NF-SK01',
+          prefix: 'พว.',
+          first_name: 'ทักษะ',
+          last_name: 'วันเอ็นเอฟ',
+          staff_type: 'RN',
+          clinical_ladder: 'RN',
+          primary_unit_id: firstSeedUnit.unit_id,
+          skills: ['ACLS', 'ECMO Specialist'],
+          abac_unit_scope: [firstSeedUnit.unit_id],
+          status: 'ACTIVE'
+        });
+        await pgStorage.flushWrites();
+        assert.ok(
+          pgStorage.getStaffIdsBySkill('RN', 'ECMO Specialist').includes(skillStaff.staff_id),
+          'Phase 3: m_staff_skills ต้องซิงก์ Dual-Write และค้นหา getStaffIdsBySkill() ได้แม่นยำ'
+        );
+        const authForSkillStaff = pgStorage.getUserAuthByStaffId(skillStaff.staff_id);
+        assert.deepStrictEqual(
+          pgStorage.getUserScopedUnitIds(authForSkillStaff.auth_id),
+          [firstSeedUnit.unit_id],
+          'Phase 3: sys_user_unit_scopes ต้องซิงก์ Dual-Write และคืนค่า getUserScopedUnitIds() ตรงกัน'
+        );
+
         const exportedSnapshot = storage.exportAllMemoryState();
         assert.ok(exportedSnapshot && typeof exportedSnapshot === 'object');
         assert.ok(Array.isArray(exportedSnapshot.units) && exportedSnapshot.units.length >= 1);
         assert.ok(Array.isArray(exportedSnapshot.staff) && exportedSnapshot.staff.length >= 10);
+        assert.ok(Array.isArray(exportedSnapshot.staffSkills), 'exportAllMemoryState ต้องแนบ staffSkills (1NF Junction)');
+        assert.ok(Array.isArray(exportedSnapshot.userUnitScopes), 'exportAllMemoryState ต้องแนบ userUnitScopes (1NF Junction)');
 
         const rowCounts = await pgStorage.pgAdapter.getTableRowCounts();
-        assert.strictEqual(Object.keys(rowCounts).length, 21);
+        assert.strictEqual(Object.keys(rowCounts).length, 23);
         assert.ok(rowCounts.m_nursing_staff >= 10);
+        assert.ok(rowCounts.m_staff_skills >= 2, 'PostgreSQL mock table m_staff_skills ต้องได้รับข้อมูล Dual-Write');
+        assert.ok(rowCounts.sys_user_unit_scopes >= 1, 'PostgreSQL mock table sys_user_unit_scopes ต้องได้รับข้อมูล Dual-Write');
         await pgStorage.pgAdapter.syncIdentitySequences();
 
         // 33K. (Optional) หากผู้พัฒนาตั้งค่า TEST_DATABASE_URL สำหรับเชื่อมต่อ PostgreSQL จริง ให้ทดสอบ Live Probe ด้วย
@@ -4398,7 +4432,7 @@ async function runVerification() {
         try { fs.rmSync(pgTmpDir, { recursive: true, force: true }); } catch (e) {}
       }
 
-      console.log('✅ 33. ระบบฐานข้อมูล Enterprise PostgreSQL (21-Table DDL, Health Probes, Write-Through, Retry 40001, ACID Memory Rollback & Hydration) ผ่าน 100%');
+      console.log('✅ 33. ระบบฐานข้อมูล Enterprise PostgreSQL (23-Table 1NF–3NF DDL, Health Probes, Write-Through, Retry 40001, ACID Memory Rollback & Hydration) ผ่าน 100%');
     }
 
     // 34. ระบบนำเข้า / ส่งออกข้อมูลบุคลากร (Staff Import/Export & Template .xlsx/.csv — Zero-Dependency + RBAC/In-Charge Guard)

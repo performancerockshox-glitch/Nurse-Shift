@@ -291,19 +291,30 @@ const TABLE_SPECS = [
       const nowIso = new Date().toISOString();
       const seen = new Set();
       const out = [];
-      for (const s of (mem.skills || [])) {
-        const type = String(s.staff_type || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
-        const name = String(s.skill_name || '').trim();
-        if (!name) continue;
+      const addOne = (rawType, rawName, isActive = true, createdAt = nowIso) => {
+        const type = String(rawType || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+        const name = String(rawName || '').trim();
+        if (!name) return;
         const k = `${type}::${name.toLowerCase()}`;
-        if (seen.has(k)) continue;
+        if (seen.has(k)) return;
         seen.add(k);
         out.push({
           staff_type: type,
           skill_name: name,
-          is_active: s.is_active !== false,
-          created_at: toIsoTs(s.created_at, nowIso)
+          is_active: isActive !== false,
+          created_at: toIsoTs(createdAt, nowIso)
         });
+      };
+      for (const s of (mem.skills || [])) {
+        addOne(s.staff_type, s.skill_name, s.is_active, s.created_at);
+      }
+      // รับประกันให้ทักษะทั้งหมดที่บุคลากรถืออยู่มีใน Master m_nursing_skills ก่อน upsert m_staff_skills (FK-Safe 100%)
+      for (const st of (mem.staff || [])) {
+        const skList = Array.isArray(st.skills) ? st.skills : parseJsonSafe(st.skills_json, []);
+        for (const skName of skList) addOne(st.staff_type, skName, true, nowIso);
+      }
+      for (const link of (mem.staffSkills || [])) {
+        addOne(link.staff_type, link.skill_name, true, link.assigned_at || nowIso);
       }
       return out;
     },
@@ -1095,6 +1106,96 @@ const TABLE_SPECS = [
         created_at: toIsoTs(r.created_at)
       }));
     }
+  },
+
+  // 22. m_staff_skills (1NF Junction: m_nursing_staff ↔ m_nursing_skills)
+  {
+    table: 'm_staff_skills',
+    conflictCols: ['staff_id', 'staff_type', 'skill_name'],
+    columns: ['staff_id', 'staff_type', 'skill_name', 'assigned_at'],
+    extractFromMem(mem) {
+      const nowIso = new Date().toISOString();
+      const validStaffMap = new Map((mem.staff || []).map(s => [String(s.staff_id), s]));
+      const out = [];
+      const seen = new Set();
+      const pushRow = (sid, rawType, rawName, assignedAt) => {
+        if (!validStaffMap.has(sid)) return;
+        const type = String(rawType || validStaffMap.get(sid).staff_type || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+        const name = String(rawName || '').trim();
+        if (!name) return;
+        const k = `${sid}::${type}::${name.toLowerCase()}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push({
+          staff_id: sid,
+          staff_type: type,
+          skill_name: name,
+          assigned_at: toIsoTs(assignedAt, nowIso)
+        });
+      };
+      if (Array.isArray(mem.staffSkills) && mem.staffSkills.length > 0) {
+        for (const r of mem.staffSkills) {
+          pushRow(String(r.staff_id || ''), r.staff_type, r.skill_name, r.assigned_at);
+        }
+      } else {
+        for (const st of (mem.staff || [])) {
+          const skList = Array.isArray(st.skills) ? st.skills : parseJsonSafe(st.skills_json, []);
+          for (const skName of skList) pushRow(String(st.staff_id), st.staff_type, skName, nowIso);
+        }
+      }
+      return out;
+    },
+    applyToMem(mem, rows) {
+      mem.staffSkills = rows.map(r => ({
+        staff_id: String(r.staff_id),
+        staff_type: String(r.staff_type || 'RN').toUpperCase(),
+        skill_name: String(r.skill_name || ''),
+        assigned_at: toIsoTs(r.assigned_at)
+      }));
+    }
+  },
+
+  // 23. sys_user_unit_scopes (1NF ABAC Junction: sys_users_auth ↔ m_nursing_units)
+  {
+    table: 'sys_user_unit_scopes',
+    conflictCols: ['auth_id', 'unit_id'],
+    columns: ['auth_id', 'unit_id', 'granted_at'],
+    extractFromMem(mem) {
+      const nowIso = new Date().toISOString();
+      const validAuthIds = new Set((mem.usersAuth || []).map(a => String(a.auth_id)));
+      const validUnitIds = new Set((mem.units || []).map(u => String(u.unit_id)));
+      const out = [];
+      const seen = new Set();
+      const pushRow = (aid, uid, grantedAt) => {
+        if (!validAuthIds.has(aid) || !validUnitIds.has(uid)) return;
+        const k = `${aid}::${uid}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push({
+          auth_id: aid,
+          unit_id: uid,
+          granted_at: toIsoTs(grantedAt, nowIso)
+        });
+      };
+      if (Array.isArray(mem.userUnitScopes) && mem.userUnitScopes.length > 0) {
+        for (const r of mem.userUnitScopes) {
+          pushRow(String(r.auth_id || ''), String(r.unit_id || ''), r.granted_at);
+        }
+      } else {
+        for (const a of (mem.usersAuth || [])) {
+          const scope = Array.isArray(a.abac_unit_scope) ? a.abac_unit_scope : parseJsonSafe(a.abac_unit_scope_json, []);
+          for (const uid of scope) pushRow(String(a.auth_id), String(uid || ''), a.updated_at || nowIso);
+        }
+      }
+      return out;
+    },
+    applyToMem(mem, rows) {
+      mem.userUnitScopes = rows.map(r => ({
+        auth_id: String(r.auth_id),
+        unit_id: String(r.unit_id),
+        granted_at: toIsoTs(r.granted_at)
+      }));
+    }
   }
 ];
 
@@ -1174,12 +1275,50 @@ class PostgresAdapter {
     try {
       await client.query(schemaSql);
       await client.query('ALTER TABLE m_nursing_staff ADD COLUMN IF NOT EXISTS count_in_shift_quota BOOLEAN DEFAULT NULL');
-      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2', 'PN2', 'PN1', 'SR_PN', 'NEW_PN', 'PN0')");
-      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N1', 'RN1', '')");
-      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN2', 'PN1', 'HEAD', 'N4', 'N3', 'N2', 'N1', 'SR_RN', 'NEW_RN', '')");
+      await client.query('CREATE INDEX IF NOT EXISTS idx_pg_swaps_requester_date ON nurse_shift_swap_requests (requester_staff_id, requester_date)');
+      // Idempotent 7-Level Clinical Ladder SSOT Migration (HEAD, SR_RN, RN, NEW_RN, SR_PN, PN, NEW_PN)
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'RN4', 'RN3')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N2', 'RN2', 'PN2', 'PN1', 'SR_PN', 'PN', 'NEW_PN', 'PN0', '')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N1', 'RN1')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN2')");
+      await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN1', 'HEAD', 'N4', 'N3', 'N2', 'N1', 'SR_RN', 'RN', 'NEW_RN', '')");
       await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN0')");
       await client.query("UPDATE m_nursing_staff SET prefix = 'น.ส.' WHERE TRIM(COALESCE(prefix, '')) IN ('นางสาว', 'นางสาว.', 'น.ส')");
       await client.query("UPDATE sys_users_auth SET display_name = 'น.ส.' || SUBSTRING(display_name FROM 7) WHERE display_name LIKE 'นางสาว%'");
+      // Idempotent SSOT Sync: m_nursing_staff (sap_id/status) ↔ sys_users_auth (pin_hash/rbac_role)
+      await client.query(`
+        UPDATE sys_users_auth a
+        SET sap_id = s.sap_id,
+            updated_at = NOW()
+        FROM m_nursing_staff s
+        WHERE a.staff_id = s.staff_id
+          AND COALESCE(s.sap_id, '') <> ''
+          AND COALESCE(a.sap_id, '') <> s.sap_id
+      `);
+      await client.query(`
+        UPDATE m_nursing_staff s
+        SET system_role = UPPER(a.rbac_role)
+        FROM sys_users_auth a
+        WHERE a.staff_id = s.staff_id
+          AND COALESCE(a.rbac_role, '') <> ''
+          AND UPPER(COALESCE(s.system_role, '')) <> UPPER(a.rbac_role)
+      `);
+      await client.query(`
+        UPDATE m_nursing_staff s
+        SET pin_hash = a.pin_hash
+        FROM sys_users_auth a
+        WHERE a.staff_id = s.staff_id
+          AND COALESCE(a.pin_hash, '') <> ''
+          AND COALESCE(s.pin_hash, '') <> a.pin_hash
+      `);
+      await client.query(`
+        UPDATE sys_users_auth a
+        SET is_active = (s.status = 'ACTIVE'),
+            updated_at = NOW()
+        FROM m_nursing_staff s
+        WHERE a.staff_id = s.staff_id
+          AND a.is_active <> (s.status = 'ACTIVE')
+      `);
     } finally {
       client.release();
     }

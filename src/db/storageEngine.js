@@ -301,6 +301,11 @@ class StorageEngine {
       );
 
       CREATE INDEX IF NOT EXISTS idx_roster_unit_date ON nurse_roster_schedules(unit_id, work_date);
+      CREATE INDEX IF NOT EXISTS idx_roster_staff_date ON nurse_roster_schedules(staff_id, work_date);
+      CREATE INDEX IF NOT EXISTS idx_staff_sap_id ON m_nursing_staff(sap_id);
+      CREATE INDEX IF NOT EXISTS idx_swaps_unit_status_created ON nurse_shift_swap_requests(unit_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_swaps_requester_date ON nurse_shift_swap_requests(requester_staff_id, requester_date);
+      CREATE INDEX IF NOT EXISTS idx_audit_unit_logid ON nurse_roster_audit_logs(unit_id, log_id DESC);
 
       CREATE TABLE IF NOT EXISTS nurse_shift_swap_requests (
         swap_id TEXT PRIMARY KEY,
@@ -502,6 +507,26 @@ class StorageEngine {
         assigned_at TEXT NOT NULL,
         PRIMARY KEY (unit_id, staff_id)
       );
+
+      -- Phase 3: 1NF Normalized Junction Tables (Dual-Write คู่กับ JSON เดิมเพื่อ Zero-Regression)
+      CREATE TABLE IF NOT EXISTS m_staff_skills (
+        staff_id TEXT NOT NULL,
+        staff_type TEXT NOT NULL,
+        skill_name TEXT NOT NULL,
+        assigned_at TEXT NOT NULL,
+        PRIMARY KEY (staff_id, staff_type, skill_name)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_staff_skills_lookup ON m_staff_skills(staff_type, skill_name, staff_id);
+
+      CREATE TABLE IF NOT EXISTS sys_user_unit_scopes (
+        auth_id TEXT NOT NULL,
+        unit_id TEXT NOT NULL,
+        granted_at TEXT NOT NULL,
+        PRIMARY KEY (auth_id, unit_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_user_unit_scopes_unit ON sys_user_unit_scopes(unit_id, auth_id);
     `);
 
     // Safe migration for existing SQLite databases
@@ -725,6 +750,238 @@ class StorageEngine {
 
     // ประกันกลุ่มค่าอาหารมาตรฐานตามไฟล์ Excel รพ. (D=40/N=0, หัวหน้าหน่วย=0) และเติมกลุ่มให้บุคลากรที่ยังว่าง
     this._ensureDefaultMealGroupsAndBackfill();
+
+    // Idempotent SSOT Sync: ลด Drift ระหว่าง m_nursing_staff กับ sys_users_auth (Zero Breaking Changes)
+    this._reconcileStaffAuthConsistency();
+
+    // Idempotent 1NF Backfill (Phase 3): เติมตารางเชื่อม m_staff_skills และ sys_user_unit_scopes จาก JSON เดิม
+    this._backfillNormalizedJunctionTables();
+  }
+
+  _syncStaffSkillsJunction(staffId, staffType, skills = []) {
+    const sid = String(staffId || '').trim();
+    if (!sid) return;
+    const type = String(staffType || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+    const cleanSkills = Array.from(new Set(
+      (Array.isArray(skills) ? skills : []).map(x => String(x || '').trim()).filter(Boolean)
+    ));
+    const nowIso = new Date().toISOString();
+
+    for (const skName of cleanSkills) {
+      this.addSkill({ staff_type: type, skill_name: skName });
+    }
+
+    if (this.sqliteDb) {
+      this.sqliteDb.prepare('DELETE FROM m_staff_skills WHERE staff_id = ?').run(sid);
+      const ins = this.sqliteDb.prepare(`
+        INSERT OR IGNORE INTO m_staff_skills (staff_id, staff_type, skill_name, assigned_at)
+        VALUES (?, ?, ?, ?)
+      `);
+      for (const skName of cleanSkills) {
+        ins.run(sid, type, skName, nowIso);
+      }
+      return;
+    }
+
+    if (!Array.isArray(this.mem.staffSkills)) this.mem.staffSkills = [];
+    this.mem.staffSkills = this.mem.staffSkills.filter(r => String(r.staff_id) !== sid);
+    for (const skName of cleanSkills) {
+      this.mem.staffSkills.push({
+        staff_id: sid,
+        staff_type: type,
+        skill_name: skName,
+        assigned_at: nowIso
+      });
+    }
+    this._flushJson();
+  }
+
+  _syncUserUnitScopesJunction(authId, scopeArr = []) {
+    const aid = String(authId || '').trim();
+    if (!aid) return;
+    const rawUnits = Array.from(new Set(
+      (Array.isArray(scopeArr) ? scopeArr : []).map(x => String(x || '').trim()).filter(Boolean)
+    ));
+    const nowIso = new Date().toISOString();
+
+    if (this.sqliteDb) {
+      const validUnits = new Set(
+        this.sqliteDb.prepare('SELECT unit_id FROM m_nursing_units').all().map(u => String(u.unit_id))
+      );
+      this.sqliteDb.prepare('DELETE FROM sys_user_unit_scopes WHERE auth_id = ?').run(aid);
+      const ins = this.sqliteDb.prepare(`
+        INSERT OR IGNORE INTO sys_user_unit_scopes (auth_id, unit_id, granted_at)
+        VALUES (?, ?, ?)
+      `);
+      for (const uid of rawUnits) {
+        if (validUnits.has(uid)) ins.run(aid, uid, nowIso);
+      }
+      return;
+    }
+
+    const validUnits = new Set((this.mem?.units || []).map(u => String(u.unit_id)));
+    if (!Array.isArray(this.mem.userUnitScopes)) this.mem.userUnitScopes = [];
+    this.mem.userUnitScopes = this.mem.userUnitScopes.filter(r => String(r.auth_id) !== aid);
+    for (const uid of rawUnits) {
+      if (validUnits.has(uid)) {
+        this.mem.userUnitScopes.push({
+          auth_id: aid,
+          unit_id: uid,
+          granted_at: nowIso
+        });
+      }
+    }
+    this._flushJson();
+  }
+
+  _backfillNormalizedJunctionTables() {
+    if (this.sqliteDb) {
+      const staffRows = this.sqliteDb.prepare('SELECT staff_id, staff_type, skills_json FROM m_nursing_staff').all();
+      for (const s of staffRows) {
+        let skList = [];
+        try { skList = JSON.parse(s.skills_json || '[]'); } catch { skList = []; }
+        this._syncStaffSkillsJunction(s.staff_id, s.staff_type, skList);
+      }
+      const authRows = this.sqliteDb.prepare('SELECT auth_id, abac_unit_scope_json FROM sys_users_auth').all();
+      for (const a of authRows) {
+        let scope = [];
+        try { scope = JSON.parse(a.abac_unit_scope_json || '[]'); } catch { scope = []; }
+        this._syncUserUnitScopesJunction(a.auth_id, scope);
+      }
+      return;
+    }
+    if (!this.mem) return;
+    const prevStaffSkillsCount = Array.isArray(this.mem.staffSkills) ? this.mem.staffSkills.length : 0;
+    const prevScopesCount = Array.isArray(this.mem.userUnitScopes) ? this.mem.userUnitScopes.length : 0;
+    const nextStaffSkills = [];
+    const nextScopes = [];
+    const nowIso = new Date().toISOString();
+    const validUnits = new Set((this.mem.units || []).map(u => String(u.unit_id)));
+
+    for (const s of (this.mem.staff || [])) {
+      const type = String(s.staff_type || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+      const skList = Array.isArray(s.skills) ? s.skills : [];
+      const seen = new Set();
+      for (const rawSk of skList) {
+        const skName = String(rawSk || '').trim();
+        if (!skName || seen.has(skName.toLowerCase())) continue;
+        seen.add(skName.toLowerCase());
+        this.addSkill({ staff_type: type, skill_name: skName });
+        nextStaffSkills.push({ staff_id: s.staff_id, staff_type: type, skill_name: skName, assigned_at: nowIso });
+      }
+    }
+    for (const a of (this.mem.usersAuth || [])) {
+      const scope = Array.isArray(a.abac_unit_scope) ? a.abac_unit_scope : [];
+      const seen = new Set();
+      for (const rawUid of scope) {
+        const uid = String(rawUid || '').trim();
+        if (!uid || !validUnits.has(uid) || seen.has(uid)) continue;
+        seen.add(uid);
+        nextScopes.push({ auth_id: a.auth_id, unit_id: uid, granted_at: nowIso });
+      }
+    }
+    this.mem.staffSkills = nextStaffSkills;
+    this.mem.userUnitScopes = nextScopes;
+    if (nextStaffSkills.length !== prevStaffSkillsCount || nextScopes.length !== prevScopesCount) {
+      this._flushJson();
+    }
+  }
+
+  getStaffIdsBySkill(staffType, skillName) {
+    const type = String(staffType || 'RN').toUpperCase() === 'PN' ? 'PN' : 'RN';
+    const name = String(skillName || '').trim();
+    if (!name) return [];
+    if (this.sqliteDb) {
+      return this.sqliteDb.prepare(
+        'SELECT staff_id FROM m_staff_skills WHERE staff_type = ? AND LOWER(skill_name) = LOWER(?) ORDER BY staff_id ASC'
+      ).all(type, name).map(r => r.staff_id);
+    }
+    return (this.mem?.staffSkills || [])
+      .filter(r => String(r.staff_type || '').toUpperCase() === type && String(r.skill_name || '').toLowerCase() === name.toLowerCase())
+      .map(r => r.staff_id)
+      .sort();
+  }
+
+  getUserScopedUnitIds(authId) {
+    const aid = String(authId || '').trim();
+    if (!aid) return [];
+    if (this.sqliteDb) {
+      return this.sqliteDb.prepare(
+        'SELECT unit_id FROM sys_user_unit_scopes WHERE auth_id = ? ORDER BY unit_id ASC'
+      ).all(aid).map(r => r.unit_id);
+    }
+    return (this.mem?.userUnitScopes || [])
+      .filter(r => String(r.auth_id) === aid)
+      .map(r => r.unit_id)
+      .sort();
+  }
+
+  /**
+   * Idempotent SSOT Sync (Phase 1):
+   * - m_nursing_staff เป็น SSOT ของ sap_id และ status ('ACTIVE'/'INACTIVE')
+   * - sys_users_auth เป็น SSOT ของ pin_hash และ rbac_role
+   * ซิงก์เฉพาะจุดที่ข้อมูลไม่ตรงกันโดยไม่ลบคอลัมน์เดิม (Backward Compatible 100%)
+   */
+  _reconcileStaffAuthConsistency() {
+    if (!this.sqliteDb) return 0;
+    const nowIso = new Date().toISOString();
+    let changed = 0;
+
+    try {
+      const r1 = this.sqliteDb.prepare(`
+        UPDATE sys_users_auth
+        SET sap_id = (SELECT s.sap_id FROM m_nursing_staff s WHERE s.staff_id = sys_users_auth.staff_id),
+            updated_at = ?
+        WHERE staff_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM m_nursing_staff s
+            WHERE s.staff_id = sys_users_auth.staff_id
+              AND COALESCE(s.sap_id, '') != ''
+              AND COALESCE(sys_users_auth.sap_id, '') != s.sap_id
+          )
+      `).run(nowIso);
+      changed += Number(r1?.changes || 0);
+
+      const r2 = this.sqliteDb.prepare(`
+        UPDATE m_nursing_staff
+        SET system_role = (SELECT UPPER(a.rbac_role) FROM sys_users_auth a WHERE a.staff_id = m_nursing_staff.staff_id)
+        WHERE EXISTS (
+          SELECT 1 FROM sys_users_auth a
+          WHERE a.staff_id = m_nursing_staff.staff_id
+            AND COALESCE(a.rbac_role, '') != ''
+            AND UPPER(COALESCE(m_nursing_staff.system_role, '')) != UPPER(a.rbac_role)
+        )
+      `).run();
+      changed += Number(r2?.changes || 0);
+
+      const r3 = this.sqliteDb.prepare(`
+        UPDATE m_nursing_staff
+        SET pin_hash = (SELECT a.pin_hash FROM sys_users_auth a WHERE a.staff_id = m_nursing_staff.staff_id)
+        WHERE EXISTS (
+          SELECT 1 FROM sys_users_auth a
+          WHERE a.staff_id = m_nursing_staff.staff_id
+            AND COALESCE(a.pin_hash, '') != ''
+            AND COALESCE(m_nursing_staff.pin_hash, '') != a.pin_hash
+        )
+      `).run();
+      changed += Number(r3?.changes || 0);
+
+      const r4 = this.sqliteDb.prepare(`
+        UPDATE sys_users_auth
+        SET is_active = CASE WHEN (SELECT s.status FROM m_nursing_staff s WHERE s.staff_id = sys_users_auth.staff_id) = 'ACTIVE' THEN 1 ELSE 0 END,
+            updated_at = ?
+        WHERE staff_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM m_nursing_staff s
+            WHERE s.staff_id = sys_users_auth.staff_id
+              AND sys_users_auth.is_active != CASE WHEN s.status = 'ACTIVE' THEN 1 ELSE 0 END
+          )
+      `).run(nowIso);
+      changed += Number(r4?.changes || 0);
+    } catch (e) {
+      console.warn('[SQLite Auth-Staff Sync Warning]', e?.message || e);
+    }
+    return changed;
   }
 
   _initJsonStore({ skipDiskIo = false } = {}) {
@@ -773,12 +1030,14 @@ class StorageEngine {
         payrollSnapshots: [],
         notifications: [],
         unitStaffAssignments: [],
-        mealAllowanceGroups: []
+        mealAllowanceGroups: [],
+        staffSkills: [],
+        userUnitScopes: []
       };
       this._flushJson();
     }
     let jsonChanged = false;
-    for (const arrKey of ['usersAuth', 'sessions', 'attendanceLogs', 'biometricPunches', 'attendanceVerifications', 'handoverSbars', 'payrollSnapshots', 'notifications', 'unitStaffAssignments', 'mealAllowanceGroups']) {
+    for (const arrKey of ['usersAuth', 'sessions', 'attendanceLogs', 'biometricPunches', 'attendanceVerifications', 'handoverSbars', 'payrollSnapshots', 'notifications', 'unitStaffAssignments', 'mealAllowanceGroups', 'staffSkills', 'userUnitScopes']) {
       if (!Array.isArray(this.mem[arrKey])) {
         this.mem[arrKey] = [];
         jsonChanged = true;
@@ -931,6 +1190,7 @@ class StorageEngine {
     if (jsonChanged && !skipDiskIo) this._flushJson();
     syncShiftCodeSets(this.getShifts({ includeInactive: true }));
     this._ensureDefaultMealGroupsAndBackfill();
+    this._backfillNormalizedJunctionTables();
   }
 
   _refreshDerivedRuntimeSets() {
@@ -953,6 +1213,7 @@ class StorageEngine {
       await this.pgAdapter.init(this);
       this._refreshDerivedRuntimeSets();
       this._ensureDefaultMealGroupsAndBackfill();
+      this._backfillNormalizedJunctionTables();
       if (this.pgAdapter.dirty) {
         await this.pgAdapter.flushWrites();
       }
@@ -1033,7 +1294,9 @@ class StorageEngine {
       attendanceVerifications: this.sqliteDb.prepare('SELECT * FROM nurse_attendance_verifications ORDER BY verify_id ASC').all(),
       handoverSbars: this.sqliteDb.prepare('SELECT * FROM nurse_shift_handover_sbar ORDER BY created_at DESC').all(),
       payrollSnapshots: this.sqliteDb.prepare('SELECT * FROM nurse_payroll_monthly_snapshots ORDER BY snapshot_id ASC').all(),
-      notifications: this.sqliteDb.prepare('SELECT * FROM notification_outbox ORDER BY created_at DESC').all()
+      notifications: this.sqliteDb.prepare('SELECT * FROM notification_outbox ORDER BY created_at DESC').all(),
+      staffSkills: this.sqliteDb.prepare('SELECT * FROM m_staff_skills ORDER BY staff_id ASC, skill_name ASC').all(),
+      userUnitScopes: this.sqliteDb.prepare('SELECT * FROM sys_user_unit_scopes ORDER BY auth_id ASC, unit_id ASC').all()
     };
   }
 
@@ -1968,6 +2231,7 @@ class StorageEngine {
         record.base_off_quota, record.meal_group_id,
         record.pin_hash, record.system_role, record.status
       );
+      this._syncStaffSkillsJunction(record.staff_id, record.staff_type, record.skills);
       if (record.primary_unit_id) {
         this.assignStaffToUnit(record.primary_unit_id, record.staff_id);
       }
@@ -1998,6 +2262,7 @@ class StorageEngine {
     const idx = this.mem.staff.findIndex(x => x.staff_id === record.staff_id);
     if (idx >= 0) this.mem.staff[idx] = record;
     else this.mem.staff.push(record);
+    this._syncStaffSkillsJunction(record.staff_id, record.staff_type, record.skills);
     this._flushJson();
     if (record.primary_unit_id) {
       this.assignStaffToUnit(record.primary_unit_id, record.staff_id);
@@ -3190,6 +3455,7 @@ class StorageEngine {
         JSON.stringify(scopeArr), failedAttempts, lockedUntil,
         existing?.last_login_at || null, isActive ? 1 : 0, existing?.created_at || nowIso, nowIso
       );
+      this._syncUserUnitScopesJunction(authId, scopeArr);
       if (!isActive) {
         this.sqliteDb.prepare('UPDATE sys_sessions SET revoked_at = ? WHERE auth_id = ? AND revoked_at IS NULL')
           .run(nowIso, authId);
@@ -3217,6 +3483,7 @@ class StorageEngine {
     const idx = this.mem.usersAuth.findIndex(u => u.auth_id === authId);
     if (idx >= 0) this.mem.usersAuth[idx] = row;
     else this.mem.usersAuth.push(row);
+    this._syncUserUnitScopesJunction(authId, scopeArr);
     if (!isActive) {
       for (const s of (this.mem.sessions || [])) {
         if (s.auth_id === authId && !s.revoked_at) s.revoked_at = nowIso;

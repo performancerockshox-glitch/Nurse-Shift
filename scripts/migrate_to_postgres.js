@@ -1,5 +1,5 @@
 /**
- * เครื่องมือโอนย้ายข้อมูลจาก SQLite / JSON ขึ้นสู่ฐานข้อมูล PostgreSQL (ครบทั้ง 21 ตารางแบบ Idempotent)
+ * เครื่องมือโอนย้ายข้อมูลจาก SQLite / JSON ขึ้นสู่ฐานข้อมูล PostgreSQL (ครบทั้ง 23 ตารางแบบ Idempotent)
  *
  * วิธีใช้งาน:
  *   1) ตรวจสอบการเชื่อมต่อและจำนวนแถวใน PostgreSQL:
@@ -52,13 +52,13 @@ async function runMigration() {
   }
   console.log(`✅ เชื่อมต่อ PostgreSQL สำเร็จ (Latency: ${health.latencyMs} ms)`);
 
-  // สร้าง/อัปเดตสคีมาทั้ง 21 ตารางแบบ Idempotent ก่อนเสมอ
+  // สร้าง/อัปเดตสคีมาทั้ง 23 ตารางแบบ Idempotent ก่อนเสมอ
   const schemaSql = fs.readFileSync(adapter.schemaPath, 'utf8');
   await adapter._ensurePool().query(schemaSql);
 
   if (checkOnly) {
     const pgCounts = await adapter.getTableRowCounts();
-    console.log('\n📊 สรุปจำนวนแถวปัจจุบันในฐานข้อมูล PostgreSQL (21 ตาราง):');
+    console.log(`\n📊 สรุปจำนวนแถวปัจจุบันในฐานข้อมูล PostgreSQL (${TABLE_SPECS.length} ตาราง):`);
     for (const spec of TABLE_SPECS) {
       console.log(`  • ${spec.table.padEnd(36, ' ')} : ${pgCounts[spec.table] ?? 0} แถว`);
     }
