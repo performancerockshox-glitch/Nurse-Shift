@@ -515,6 +515,9 @@ function updateStageUnitHeader() {
 function switchMainTab(tabName) {
   if (!tabName) return;
   state.activeTab = tabName;
+  if (tabName !== 'matrix' && document.body.classList.contains('roster-focus-fullscreen')) {
+    setRosterFullscreenMode(false, { syncBrowser: true });
+  }
   const isCommandTab = COMMAND_TABS.has(tabName);
   document.querySelectorAll('.tab-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tabName);
@@ -538,6 +541,7 @@ function switchMainTab(tabName) {
     window.AttendanceReconcileModule?.loadReconcileTab().catch(() => { });
   } else if (tabName === 'attendance-master') {
     loadHorizonPolicyCard().catch(() => { });
+    renderAutoApprovePolicyCard();
     window.AttendanceReconcileModule?.loadMasterTab().catch(() => { });
   } else if (tabName === 'workforce') {
     window.WorkforcePlannerModule?.loadTab().catch(() => { });
@@ -1351,8 +1355,9 @@ function renderRosterMatrix() {
 
   const toggleLookbackBtn = document.getElementById('btn-toggle-lookback');
   if (toggleLookbackBtn) {
-    toggleLookbackBtn.classList.toggle('is-active', Boolean(state.showLookbackDays));
-    toggleLookbackBtn.textContent = state.showLookbackDays ? '✓ รอยต่อ 6 วันก่อน' : '+ รอยต่อ 6 วันก่อน';
+    const lbOn = Boolean(state.showLookbackDays);
+    toggleLookbackBtn.classList.toggle('is-active', lbOn);
+    toggleLookbackBtn.setAttribute('aria-checked', lbOn ? 'true' : 'false');
   }
 
   const pendingSim = d.pendingSimulation || {
@@ -1370,11 +1375,19 @@ function renderRosterMatrix() {
   state._cellTooltipMap = cellTooltipMap;
   const simToggleBtn = document.getElementById('btn-toggle-simulate-pending');
   const simCountBadge = document.getElementById('sim-pending-count-badge');
-  if (simCountBadge) simCountBadge.textContent = String(pendingSim.totalPendingRequests || 0);
+  const pendingReqCount = Number(pendingSim.totalPendingRequests || 0);
+  if (simCountBadge) simCountBadge.textContent = String(pendingReqCount);
   if (simToggleBtn) {
     simToggleBtn.classList.toggle('is-active', simActive);
-    simToggleBtn.innerHTML = `${simActive ? '✓ ' : ''}จำลองคำขอรออนุมัติ (<span id="sim-pending-count-badge">${pendingSim.totalPendingRequests || 0}</span>)`;
+    simToggleBtn.setAttribute('aria-checked', simActive ? 'true' : 'false');
   }
+  const mvFilterBtn = document.getElementById('btn-matrix-view-filter');
+  const mvFilterLbl = document.getElementById('matrix-view-filter-label');
+  const mvPendingDot = document.getElementById('matrix-view-pending-dot');
+  const activeViewFilterCount = (state.showLookbackDays ? 1 : 0) + (simActive ? 1 : 0);
+  if (mvFilterBtn) mvFilterBtn.classList.toggle('has-active-filters', activeViewFilterCount > 0);
+  if (mvFilterLbl) mvFilterLbl.textContent = activeViewFilterCount > 0 ? `แสดงผล (${activeViewFilterCount})` : 'แสดงผล';
+  if (mvPendingDot) mvPendingDot.hidden = !(pendingReqCount > 0 && !simActive);
   const rnStaff = d.staff.filter(s => s.staff_type === 'RN');
   const pnStaff = d.staff.filter(s => s.staff_type === 'PN');
   const roleView = ['ALL', 'RN', 'PN'].includes(state.matrixRoleView) ? state.matrixRoleView : 'ALL';
@@ -1949,12 +1962,6 @@ function renderRosterMatrix() {
     const rnDeltaHtml = (simActive && delta.rn !== 0) ? `<span class="sim-hm-delta">→${simRn}</span>` : '';
     const pnDeltaHtml = (simActive && delta.pn !== 0) ? `<span class="sim-hm-delta">→${simPn}</span>` : '';
 
-    const nonHcRn = Number(b.nonHeadcountRn || 0);
-    const nonHcPn = Number(b.nonHeadcountPn || 0);
-    const nonHcTipAll = (nonHcRn + nonHcPn) > 0 ? ` (+${nonHcRn + nonHcPn} ไม่นับกำลัง: R:${nonHcRn}, P:${nonHcPn})` : '';
-    const nonHcTipRn = nonHcRn > 0 ? ` (+${nonHcRn} ไม่นับกำลัง)` : '';
-    const nonHcTipPn = nonHcPn > 0 ? ` (+${nonHcPn} ไม่นับกำลัง)` : '';
-
     let cellStatus = b.status;
     let tip = '';
     let cellHtml = '';
@@ -1964,24 +1971,24 @@ function renderRosterMatrix() {
         : '';
       tip = (b.issues.length > 0
         ? `${formatDisplayTextDates(b.issues.join(' | '))} (คลิกเพื่อปรับโควตากะ RN/PN เฉพาะวันนี้)`
-        : `${formatDMY(iso)} เวร ${shiftCode}: RN ${b.regularRn}/${b.rnLabel} คน, PN ${b.regularPn}/${b.pnLabel} คน (รวม ${b.regularTotal}/${b.totalLabel}${b.ot ? ` +${b.ot} OT` : ''}${nonHcTipAll}) — คลิกเพื่อปรับโควตาเฉพาะวันนี้`) + simTipSuffix;
-      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${nonHcRn > 0 ? `<span class="hm-nonhc-tag">+${nonHcRn}</span>` : ''}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>
-      <div style="font-weight:500; font-size:8px;">P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${nonHcPn > 0 ? `<span class="hm-nonhc-tag">+${nonHcPn}</span>` : ''}${b.ot ? `+${b.ot}` : ''}</div>`;
+        : `${formatDMY(iso)} เวร ${shiftCode}: RN ${b.regularRn}/${b.rnLabel} คน, PN ${b.regularPn}/${b.pnLabel} คน (รวม ${b.regularTotal}/${b.totalLabel}${b.ot ? ` +${b.ot} OT` : ''}) — คลิกเพื่อปรับโควตาเฉพาะวันนี้`) + simTipSuffix;
+      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>
+      <div style="font-weight:500; font-size:8px;">P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${b.ot ? `+${b.ot}` : ''}</div>`;
     } else if (showRn) {
       if (b.rn === 0 && b.minRn > 0) cellStatus = 'EMPTY';
       else if (b.rn < b.minRn) cellStatus = 'CRITICAL';
       else if (b.regularRn > b.maxRn || (b.rn > 0 && b.inCharge === 0)) cellStatus = 'WARNING';
       else cellStatus = 'OK';
       const simTipSuffix = (simActive && delta.rn !== 0) ? ` | จำลองหลังอนุมัติคำขอในโควตา: RN=${simRn}` : '';
-      tip = `${formatDMY(iso)} เวร ${shiftCode} (RN): ${b.regularRn}/${b.rnLabel} คน${nonHcTipRn}${b.rn > 0 && b.inCharge === 0 ? ' • ยังไม่ตั้งหัวหน้าเวร' : ''} — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
-      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${nonHcRn > 0 ? `<span class="hm-nonhc-tag">+${nonHcRn}</span>` : ''}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
+      tip = `${formatDMY(iso)} เวร ${shiftCode} (RN): ${b.regularRn}/${b.rnLabel} คน${b.rn > 0 && b.inCharge === 0 ? ' • ยังไม่ตั้งหัวหน้าเวร' : ''} — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
+      cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
     } else {
       if (b.pn === 0 && b.minPn > 0) cellStatus = 'EMPTY';
       else if (b.pn < b.minPn || b.regularPn > b.maxPn) cellStatus = 'WARNING';
       else cellStatus = 'OK';
       const simTipSuffix = (simActive && delta.pn !== 0) ? ` | จำลองหลังอนุมัติคำขอในโควตา: PN=${simPn}` : '';
-      tip = `${formatDMY(iso)} เวร ${shiftCode} (PN): ${b.regularPn}/${b.pnLabel} คน${nonHcTipPn} — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
-      cellHtml = `<div>P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${nonHcPn > 0 ? `<span class="hm-nonhc-tag">+${nonHcPn}</span>` : ''}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
+      tip = `${formatDMY(iso)} เวร ${shiftCode} (PN): ${b.regularPn}/${b.pnLabel} คน — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTipSuffix}`;
+      cellHtml = `<div>P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div>`;
     }
 
     return `<td class="hm-cell clickable hm-${cellStatus} ${singleRoleClass}" data-hm-date="${esc(iso)}" data-hm-shift="${esc(shiftCode)}" onclick="window.openDailyQuotaModal('${esc(iso)}')" title="${esc(tip)}">${cellHtml}</td>`;
@@ -2898,6 +2905,47 @@ function applyUnitsDrawerCollapsed(isCollapsed, persist = true) {
 }
 
 // ==================== EVENT BINDINGS ====================
+function syncRosterFullscreenButtonUi(isActive) {
+  const btn = document.getElementById('btn-roster-fullscreen');
+  const lbl = document.getElementById('btn-roster-fullscreen-label');
+  if (!btn) return;
+  btn.classList.toggle('is-active', isActive);
+  btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  btn.title = isActive
+    ? 'ออกจากโหมดเต็มหน้าจอ (หรือกด Esc)'
+    : 'ขยายตารางเวรเต็มหน้าจอ (กด Esc เพื่อออก)';
+  if (lbl) lbl.textContent = isActive ? 'ออกจากเต็มจอ' : 'เต็มจอ';
+}
+
+function setRosterFullscreenMode(enable, opts = {}) {
+  const nextActive = Boolean(enable);
+  const syncBrowser = opts.syncBrowser !== false;
+  document.body.classList.toggle('roster-focus-fullscreen', nextActive);
+  syncRosterFullscreenButtonUi(nextActive);
+
+  if (syncBrowser) {
+    if (nextActive) {
+      if (!document.fullscreenElement && typeof document.documentElement?.requestFullscreen === 'function') {
+        document.documentElement.requestFullscreen().catch(() => { });
+      }
+    } else if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      document.exitFullscreen().catch(() => { });
+    }
+  }
+}
+
+function hasVisibleModalOrPopoverForEsc() {
+  const openModal = Array.from(document.querySelectorAll('.modal-backdrop')).some(el => {
+    const cs = window.getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden';
+  });
+  if (openModal) return true;
+  const rulesPop = document.getElementById('roster-rules-popover');
+  if (rulesPop && window.getComputedStyle(rulesPop).display !== 'none') return true;
+  if (document.getElementById('matrix-view-filter-group')?.classList.contains('open')) return true;
+  return false;
+}
+
 function bindEvents() {
   if (state._eventsBound) return;
   state._eventsBound = true;
@@ -2982,12 +3030,53 @@ function bindEvents() {
   };
   document.getElementById('btn-prev-month').addEventListener('click', () => shiftMonth(-1));
   document.getElementById('btn-next-month').addEventListener('click', () => shiftMonth(1));
+  document.getElementById('btn-matrix-view-filter')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wrap = document.getElementById('matrix-view-filter-group');
+    const trigger = document.getElementById('btn-matrix-view-filter');
+    if (!wrap || !trigger) return;
+    const nextOpen = !wrap.classList.contains('open');
+    wrap.classList.toggle('open', nextOpen);
+    trigger.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  });
+  document.addEventListener('click', (e) => {
+    const wrap = document.getElementById('matrix-view-filter-group');
+    if (!wrap || !wrap.classList.contains('open')) return;
+    if (e.target.closest('#matrix-view-filter-group')) return;
+    wrap.classList.remove('open');
+    document.getElementById('btn-matrix-view-filter')?.setAttribute('aria-expanded', 'false');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const wrap = document.getElementById('matrix-view-filter-group');
+    if (wrap && wrap.classList.contains('open')) {
+      wrap.classList.remove('open');
+      document.getElementById('btn-matrix-view-filter')?.setAttribute('aria-expanded', 'false');
+    }
+  });
+
   document.getElementById('btn-toggle-lookback')?.addEventListener('click', () => {
     state.showLookbackDays = !state.showLookbackDays;
     try {
       localStorage.setItem('snr_show_lookback_days', state.showLookbackDays ? '1' : '0');
     } catch (e) { /* ignore */ }
     renderRosterMatrix();
+  });
+
+  document.getElementById('btn-roster-fullscreen')?.addEventListener('click', () => {
+    const isNowActive = document.body.classList.contains('roster-focus-fullscreen');
+    setRosterFullscreenMode(!isNowActive, { syncBrowser: true });
+  });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.body.classList.contains('roster-focus-fullscreen')) {
+      setRosterFullscreenMode(false, { syncBrowser: false });
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.body.classList.contains('roster-focus-fullscreen') && !document.fullscreenElement && !hasVisibleModalOrPopoverForEsc()) {
+      setRosterFullscreenMode(false, { syncBrowser: false });
+    }
   });
 
   document.getElementById('matrix-role-switch')?.addEventListener('click', (e) => {

@@ -1034,7 +1034,8 @@ function previewDeficitAndFairnessFill({
     };
   });
 
-  const deficitStaffList = staffProposals.filter(p => p.shifts_needed > 0 && !p.skipped_by_headcount_policy);
+  const eligibleProposals = staffProposals.filter(p => !p.skipped_by_headcount_policy && p.counts_in_shift_quota !== false);
+  const deficitStaffList = eligibleProposals.filter(p => p.shifts_needed > 0);
   const totalProposedShifts = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.length, 0);
   const totalProposedHours = Math.round(
     deficitStaffList.reduce(
@@ -1047,8 +1048,8 @@ function previewDeficitAndFairnessFill({
   const totalProposedPartial = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.is_partial_shift).length, 0);
   const totalProposedOt = deficitStaffList.reduce((acc, p) => acc + p.proposed_shifts.filter(x => x.is_overtime).length, 0);
   const fullyResolvedCount = deficitStaffList.filter(p => p.after_hours >= p.target_hours).length;
-  const minHoursMetCount = staffProposals.filter(p => p.after_hours >= p.personal_min_hours).length;
-  const imbalancedAfterCount = staffProposals.filter(p => !p.is_day_only && Math.abs(p.after_dn_diff) > clampedSpread).length;
+  const minHoursMetCount = eligibleProposals.filter(p => p.after_hours >= p.personal_min_hours).length;
+  const imbalancedAfterCount = eligibleProposals.filter(p => !p.is_day_only && Math.abs(p.after_dn_diff) > clampedSpread).length;
 
   return {
     unit: {
@@ -1080,6 +1081,8 @@ function previewDeficitAndFairnessFill({
     },
     summary: {
       total_active_staff: staffList.length,
+      eligible_staff_count: eligibleProposals.length,
+      skipped_headcount_staff_count: staffProposals.length - eligibleProposals.length,
       deficit_staff_count: deficitStaffList.length,
       fully_resolved_staff_count: fullyResolvedCount,
       min_hours_met_staff_count: minHoursMetCount,
@@ -1094,6 +1097,7 @@ function previewDeficitAndFairnessFill({
       existing_autofill_cells_count: existingAutoFillCount
     },
     deficit_staff: deficitStaffList,
+    eligible_staff: eligibleProposals,
     all_staff: staffProposals
   };
 }
@@ -1117,6 +1121,7 @@ function applyDeficitAndFairnessFill({
   const validDaySet = new Set(days);
   const activeStaff = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
   const staffMap = Object.fromEntries(activeStaff.map(s => [s.staff_id, s]));
+  const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
 
   // ดึงข้อมูลช่องเวรทั้งหมดในเดือนนี้เพื่อป้องกันการเขียนทับ 100%
   const existingRows = storage.getRosterRange({ startDate: days[0], endDate: days[days.length - 1] });
@@ -1143,6 +1148,20 @@ function applyDeficitAndFairnessFill({
     const shiftCode = String(item?.shift_code || '').trim().toUpperCase();
     const st = staffMap[staffId];
     if (!st || !validDaySet.has(workDate) || (shiftCode !== 'D' && shiftCode !== 'N')) continue;
+
+    // SSOT Defense-in-Depth: ห้าม Auto-Fill ลงกะให้บุคลากรที่ไม่นับเป็นอัตรากำลังเสมอ
+    if (!isStaffCountedInShiftQuota(st, shiftHeadcountPolicy)) {
+      skippedRuleConflictCount++;
+      skippedConflicts.push({
+        staff_id: staffId,
+        full_name: st.full_name,
+        work_date: workDate,
+        shift_code: shiftCode,
+        code: 'SKIPPED_NON_HEADCOUNT_POLICY',
+        message: 'ข้ามตามนโยบายไม่นับอัตรากำลังในการลงกะ (SSOT)'
+      });
+      continue;
+    }
 
     const cellKey = `${staffId}_${workDate}`;
     if (occupiedKeySet.has(cellKey)) {

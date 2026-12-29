@@ -326,7 +326,18 @@
         if (typeof deps?.switchMainTab === 'function') {
           deps.switchMainTab('attendance-master');
           setTimeout(() => {
-            document.getElementById('card-shift-headcount-policy')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const sec = document.getElementById('card-shift-headcount-policy');
+            const body = sec?.querySelector('.att-master-sec-body');
+            const toggleBtn = sec?.querySelector('[data-att-sec-toggle]');
+            if (body && body.hidden) {
+              body.hidden = false;
+              sec.classList.add('is-expanded');
+              if (toggleBtn) {
+                toggleBtn.setAttribute('aria-expanded', 'true');
+                toggleBtn.classList.add('is-active');
+              }
+            }
+            sec?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }, 120);
         }
         return;

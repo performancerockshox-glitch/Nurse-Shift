@@ -5,9 +5,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN &amp; PN | เวร D 07:00-19:00 / N 19:00-07:00)</title>
-  <link rel="stylesheet" href="/css/app.css?v=20261228strictskip" />
+  <link rel="stylesheet" href="/css/app.css?v=20261229singlescroll" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261226cleanarch" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261226otgold" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20261228hidefix" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
@@ -526,13 +526,52 @@
                   <button type="button" class="btn btn-outline btn-sm month-step-btn" id="btn-next-month"
                     title="เดือนถัดไป">▶</button>
                 </div>
-                <button type="button" class="btn btn-outline btn-sm lookback-toggle-btn" id="btn-toggle-lookback"
-                  title="แสดง/ซ่อนคอลัมน์รอยต่อ 6 วันสุดท้ายของเดือนก่อนหน้า (เพื่อเช็กเวรต่อเนื่อง 5-6 วันและรอยต่อกะข้ามเดือนเหมือน Excel)">+
-                  รอยต่อ 6 วันก่อน</button>
-                <button type="button" class="btn btn-outline btn-sm sim-pending-toggle-btn"
-                  id="btn-toggle-simulate-pending"
-                  title="เปิด/ปิดโหมดจำลองคำขอจองกะและขอหยุดที่รออนุมัติ (PENDING) ซ้อนบนตารางเวร เพื่อดูภาพรวมก่อนกดอนุมัติจริง">จำลองคำขอรออนุมัติ
-                  (<span id="sim-pending-count-badge">0</span>)</button>
+                <div class="staff-filter-dropdown matrix-view-filter-dropdown no-print" id="matrix-view-filter-group">
+                  <button type="button" class="btn btn-outline btn-sm btn-matrix-view-filter"
+                    id="btn-matrix-view-filter" title="ตัวเลือกแสดงผลเสริมบนตารางเวร (รอยต่อ 6 วันก่อน / จำลองคำขอรออนุมัติ)"
+                    aria-haspopup="true" aria-expanded="false">
+                    <svg class="staff-filter-funnel-icon" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+                      aria-hidden="true">
+                      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+                    </svg>
+                    <span id="matrix-view-filter-label">แสดงผล</span>
+                    <span class="matrix-view-pending-dot" id="matrix-view-pending-dot" hidden
+                      title="มีคำขอรออนุมัติ (PENDING) ในเดือนนี้"></span>
+                    <span class="staff-filter-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="staff-filter-menu matrix-view-filter-menu" id="matrix-view-filter-menu" role="menu"
+                    aria-label="ตัวเลือกแสดงผลตารางเวร">
+                    <div class="staff-filter-menu-head">ตัวเลือกแสดงผลตารางเวร</div>
+                    <button type="button" class="staff-filter-option lookback-toggle-btn" id="btn-toggle-lookback"
+                      role="menuitemcheckbox" aria-checked="false"
+                      title="แสดง/ซ่อนคอลัมน์รอยต่อ 6 วันสุดท้ายของเดือนก่อนหน้า (เพื่อเช็กเวรต่อเนื่อง 5-6 วันและรอยต่อกะข้ามเดือนเหมือน Excel)">
+                      <span class="mv-check-box" aria-hidden="true">✓</span>
+                      <span class="staff-filter-opt-label">รอยต่อ 6 วันก่อน</span>
+                    </button>
+                    <button type="button" class="staff-filter-option sim-pending-toggle-btn"
+                      id="btn-toggle-simulate-pending" role="menuitemcheckbox" aria-checked="false"
+                      title="เปิด/ปิดโหมดจำลองคำขอจองกะและขอหยุดที่รออนุมัติ (PENDING) ซ้อนบนตารางเวร เพื่อดูภาพรวมก่อนกดอนุมัติจริง">
+                      <span class="mv-check-box" aria-hidden="true">✓</span>
+                      <span class="staff-filter-opt-label">จำลองคำขอรออนุมัติ</span>
+                      <span class="staff-filter-opt-count" id="sim-pending-count-badge">0</span>
+                    </button>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm roster-fs-btn" id="btn-roster-fullscreen"
+                  aria-pressed="false" title="ขยายตารางเวรเต็มหน้าจอ (กด Esc เพื่อออก)">
+                  <svg class="roster-fs-icon-expand" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                    aria-hidden="true">
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
+                  </svg>
+                  <svg class="roster-fs-icon-compress" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                    aria-hidden="true">
+                    <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"></path>
+                  </svg>
+                  <span id="btn-roster-fullscreen-label">เต็มจอ</span>
+                </button>
               </div>
             </div>
           </div>
@@ -647,60 +686,6 @@
 
         <!-- ==================== TAB 3: SHIFT SWAP & PRE-ROSTER LEAVE ==================== -->
         <section id="tab-swaps" class="tab-panel">
-          <!-- Auto-Approve In-Quota Master Policy Control -->
-          <div class="card auto-approve-policy-card no-print" id="auto-approve-policy-card">
-            <div class="aa-card-head">
-              <div class="aa-head-left">
-                <div class="aa-title-row">
-                  <h3>ระบบอนุมัติคำขออัตโนมัติเมื่อมีโควตาเหลือ (Auto-Approve In-Quota)</h3>
-                  <span class="aa-status-pill is-off" id="aa-status-pill">ปิด (รอหัวหน้าอนุมัติ)</span>
-                </div>
-                <p class="aa-sub-text">เมื่อพยาบาลกดจองเวรหรือขอหยุดเข้ามา หากช่องว่าง โควตารายวันเหลือ และผ่านกฎเหล็ก
-                  ระบบจะอนุมัติลงตาราง Draft ให้ทันที (หากโควตาเต็มจะสลับเข้าคิวสำรอง FIFO รอหัวหน้าพิจารณา)</p>
-              </div>
-              <div class="aa-head-right">
-                <label class="aa-master-switch" title="เปิด/ปิดระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือ">
-                  <input type="checkbox" id="aa-enabled-toggle" />
-                  <span class="aa-switch-slider"></span>
-                  <span class="aa-switch-label" id="aa-switch-label">ปิดใช้งาน</span>
-                </label>
-              </div>
-            </div>
-            <div class="aa-options-bar" id="aa-policy-options-row">
-              <label class="aa-opt-check">
-                <input type="checkbox" id="aa-shift-booking" checked />
-                <span>อนุมัติจองเวร D / N อัตโนมัติ</span>
-              </label>
-              <label class="aa-opt-check">
-                <input type="checkbox" id="aa-pre-off-only" checked />
-                <span>อนุมัติขอหยุด (OFF) อัตโนมัติ</span>
-              </label>
-              <label class="aa-opt-check">
-                <input type="checkbox" id="aa-dn-guard" checked />
-                <span>กันเหมาเวร N เกินกรอบ</span>
-                <select id="aa-max-dn-spread" title="กรอบผลต่าง N นำ D สูงสุดที่อนุมัติอัตโนมัติได้">
-                  <option value="3">±3 เวร</option>
-                  <option value="4" selected>±4 เวร</option>
-                  <option value="5">±5 เวร</option>
-                </select>
-              </label>
-              <label class="aa-opt-check">
-                <input type="checkbox" id="aa-draft-only" checked />
-                <span>เฉพาะตาราง Draft (ล็อกหลัง Publish)</span>
-              </label>
-              <label class="aa-opt-check">
-                <input type="checkbox" id="aa-self-cancel" checked />
-                <span>ให้เจ้าตัวยกเลิกเองได้ตอน Draft</span>
-              </label>
-              <button type="button" class="btn btn-sm btn-float-blue"
-                id="btn-save-auto-approve-policy">บันทึกนโยบาย</button>
-            </div>
-            <div class="aa-policy-footnote">
-              หมายเหตุ: คำขอแลกเวร (SWAP) และวันลาที่มีเอกสาร (V / SICK / TRN) จะส่งเข้าคิวรอหัวหน้าตรวจสอบเสมอ • หากเวร
-              N นำ D เกินกรอบที่กำหนด ระบบจะส่งเข้าคิวรออนุมัติเพื่อคุ้มครองความเท่าเทียมทั้งวอร์ด
-            </div>
-          </div>
-
           <div class="card swap-queue-card">
             <div class="card-header" style="flex-wrap:wrap; gap:10px;">
               <div>
@@ -1972,11 +1957,16 @@
             <div class="att-master-section" id="card-horizon-master-policy">
               <div class="att-master-sec-head">
                 <div>
-                  <h3>Master กติกาการจอง &amp; การจัดตารางเวรล่วงหน้า (Advance Booking Horizon — SSOT)</h3>
+                  <h3>กติกาการจอง &amp; การจัดตารางเวรล่วงหน้า</h3>
                   <p>เปิด-ปิดการจำกัดรอบการจอง/จัดตารางเวรล่วงหน้า กำหนดจำนวนเดือนสูงสุด วันที่ และเวลาเปิดรอบเดือนใหม่ • มีผลทันทีทั้งหน้าจอหลัก พอร์ทัลพยาบาล (/nurse) และหน้าอนุมัติ (/admin)</p>
                 </div>
+                <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" id="btn-horizon-settings-toggle"
+                  aria-expanded="false" aria-controls="form-horizon-policy"
+                  title="ขยาย/ย่อการตั้งค่ากติกาการจอง &amp; การจัดตารางเวรล่วงหน้า">
+                  <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                </button>
               </div>
-              <form id="form-horizon-policy">
+              <form id="form-horizon-policy" hidden>
                 <div class="att-master-sec-body form-stack horizon-settings-card">
                   <label class="horizon-toggle-label">
                     <input type="checkbox" id="set-horizon-enabled" checked />
@@ -2029,11 +2019,15 @@
             <div class="att-master-section" id="card-shift-headcount-policy">
               <div class="att-master-sec-head">
                 <div>
-                  <h3>Master กติกาการนับอัตรากำลังในการลงกะตามระดับ (Shift Headcount Eligibility — SSOT)</h3>
+                  <h3>กติกาการนับอัตรากำลังในการลงกะตามระดับ</h3>
                   <p>ติ๊กเลือกระดับ (Clinical Ladder) ที่ให้นับรวมเป็นอัตรากำลังกะ Min/Max และเข้า Auto-Fill • ระดับที่ไม่ได้ติ๊กจะ<strong>ไม่ถูกนับเป็นอัตรากำลังและข้ามออกจากระบบ Auto-Fill เสมอ</strong> (ยังจัดเวรมือ คิดเงินเดือน ชั่วโมงทำงาน และสแกนนิ้วได้ตามปกติ) • ปรับยกเว้นรายบุคคลได้ในหน้าแก้ไขบุคลากรและไฟล์ Excel</p>
                 </div>
+                <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                  aria-expanded="false" title="ขยาย/ย่อการตั้งค่า">
+                  <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                </button>
               </div>
-              <div class="att-master-sec-body form-stack">
+              <div class="att-master-sec-body form-stack" hidden>
                 <div class="headcount-ladder-grid" id="headcount-ladder-checkboxes">
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="HEAD" checked /><span><strong>Head Nurse</strong> — หัวหน้าหอผู้ป่วย/แผนก</span></label>
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="SR_RN" checked /><span><strong>Senior RN</strong> — พยาบาลวิชาชีพอาวุโส</span></label>
@@ -2045,17 +2039,84 @@
               </div>
             </div>
 
+            <!-- Section 1C: Auto-Approve In-Quota Master Policy -->
+            <div class="att-master-section" id="auto-approve-policy-card">
+              <div class="att-master-sec-head">
+                <div>
+                  <div class="aa-title-row">
+                    <h3>ระบบอนุมัติคำขออัตโนมัติเมื่อมีโควตาเหลือ (Auto-Approve In-Quota)</h3>
+                    <span class="aa-status-pill is-off" id="aa-status-pill">ปิด (รอหัวหน้าอนุมัติ)</span>
+                  </div>
+                  <p>ควบคุมการอนุมัติจองเวร D/N และขอหยุด (OFF) อัตโนมัติลงตาราง Draft เมื่อโควตารายวันเหลือและผ่านกฎเหล็ก</p>
+                </div>
+                <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                  aria-expanded="false" title="ขยาย/ย่อการตั้งค่าระบบอนุมัติอัตโนมัติ">
+                  <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                </button>
+              </div>
+              <div class="att-master-sec-body form-stack" hidden>
+                <div class="aa-inline-switch-row">
+                  <label class="aa-master-switch" title="เปิด/ปิดระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือ">
+                    <input type="checkbox" id="aa-enabled-toggle" />
+                    <span class="aa-switch-slider"></span>
+                    <span class="aa-switch-label" id="aa-switch-label">ปิดใช้งาน</span>
+                  </label>
+                </div>
+                <div class="aa-options-bar" id="aa-policy-options-row">
+                  <label class="aa-opt-check">
+                    <input type="checkbox" id="aa-shift-booking" checked />
+                    <span>อนุมัติจองเวร D / N อัตโนมัติ</span>
+                  </label>
+                  <label class="aa-opt-check">
+                    <input type="checkbox" id="aa-pre-off-only" checked />
+                    <span>อนุมัติขอหยุด (OFF) อัตโนมัติ</span>
+                  </label>
+                  <label class="aa-opt-check">
+                    <input type="checkbox" id="aa-dn-guard" checked />
+                    <span>กันเหมาเวร N เกินกรอบ</span>
+                    <select id="aa-max-dn-spread" title="กรอบผลต่าง N นำ D สูงสุดที่อนุมัติอัตโนมัติได้">
+                      <option value="3">±3 เวร</option>
+                      <option value="4" selected>±4 เวร</option>
+                      <option value="5">±5 เวร</option>
+                    </select>
+                  </label>
+                  <label class="aa-opt-check">
+                    <input type="checkbox" id="aa-draft-only" checked />
+                    <span>เฉพาะตาราง Draft (ล็อกหลัง Publish)</span>
+                  </label>
+                  <label class="aa-opt-check">
+                    <input type="checkbox" id="aa-self-cancel" checked />
+                    <span>ให้เจ้าตัวยกเลิกเองได้ตอน Draft</span>
+                  </label>
+                  <button type="button" class="btn btn-sm btn-float-blue"
+                    id="btn-save-auto-approve-policy">บันทึกนโยบาย</button>
+                </div>
+                <div class="aa-policy-info-notes">
+                  <p class="aa-sub-text">เมื่อพยาบาลกดจองเวรหรือขอหยุดเข้ามา หากช่องว่าง โควตารายวันเหลือ และผ่านกฎเหล็ก
+                    ระบบจะอนุมัติลงตาราง Draft ให้ทันที (หากโควตาเต็มจะสลับเข้าคิวสำรอง FIFO รอหัวหน้าพิจารณา)</p>
+                  <div class="aa-policy-footnote">
+                    หมายเหตุ: คำขอแลกเวร (SWAP) และวันลาที่มีเอกสาร (V / SICK / TRN) จะส่งเข้าคิวรอหัวหน้าตรวจสอบเสมอ • หากเวร
+                    N นำ D เกินกรอบที่กำหนด ระบบจะส่งเข้าคิวรออนุมัติเพื่อคุ้มครองความเท่าเทียมทั้งวอร์ด
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Section 2: Presets & Shortcut Header -->
             <div class="att-master-section">
               <div class="att-master-sec-head">
                 <div>
-                  <h3>Master Data เกณฑ์การลงเวลาสแกนนิ้ว &amp; การหัก/ระงับค่าตอบแทน (Adjust Master Policy — SSOT)</h3>
+                  <h3>เกณฑ์การลงเวลาสแกนนิ้ว &amp; การหัก/ระงับค่าตอบแทน</h3>
                   <p>ปรับตั้งเวลาผ่อนผันเข้าสาย/ออกก่อน, สูตรหักค่าตอบแทน, การระงับค่าเวรกรณีลืมสแกน
                     และโควตาลืมสแกนรายเดือน • เมื่อบันทึกแล้ว ระบบจะดึงไปคำนวณรายได้ใหม่ทันทีโดยไม่ต้องอัปโหลดไฟล์ Excel
                     ซ้ำ</p>
                 </div>
+                <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                  aria-expanded="false" title="ขยาย/ย่อการตั้งค่า">
+                  <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                </button>
               </div>
-              <div class="att-master-sec-body">
+              <div class="att-master-sec-body" hidden>
                 <div class="att-check-grid" id="att-policy-presets" role="radiogroup" aria-label="เลือกชุดเกณฑ์สำเร็จรูป">
                   <label class="att-check-item">
                     <input type="checkbox" name="att_policy_preset" data-att-preset="HOSPITAL_STRICT" />
@@ -2074,7 +2135,7 @@
             </div>
 
             <!-- Master Policy Form (Sections 3–6) -->
-            <form id="form-attendance-policy" class="att-master-form">
+            <form id="form-attendance-policy" class="att-master-form" novalidate>
               <!-- Section 3: Late & Early-Out Deduction Rules -->
               <div class="att-master-section">
                 <div class="att-master-sec-head">
@@ -2082,8 +2143,12 @@
                     <h3>กติกาการหัก / ตัดค่าตอบแทนเมื่อ "มาสาย" หรือ "ออกก่อนเวลา"</h3>
                     <p>เลือกสูตรคำนวณการหักค่าตอบแทนให้สอดคล้องกับระเบียบของโรงพยาบาล</p>
                   </div>
+                  <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                    aria-expanded="false" title="ขยาย/ย่อการตั้งค่า">
+                    <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                  </button>
                 </div>
-                <div class="att-master-sec-body form-stack">
+                <div class="att-master-sec-body form-stack" hidden>
                   <div class="form-grid-2">
                     <div class="form-row">
                       <label for="att-pol-deduct-mode">รูปแบบการหักค่าตอบแทนเมื่อสาย / ออกก่อน</label>
@@ -2150,8 +2215,12 @@
                     <p>กำหนดช่วงเวลาผ่อนผันและช่วงเวลารับสแกนเข้า-ออกของแต่ละกะ (เวร D 07:00–19:00, เวร N 19:00–07:00
                       และกะเฉพาะกิจ)</p>
                   </div>
+                  <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                    aria-expanded="false" title="ขยาย/ย่อการตั้งค่า">
+                    <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                  </button>
                 </div>
-                <div class="att-master-sec-body form-stack">
+                <div class="att-master-sec-body form-stack" hidden>
                   <div class="wf-profile-grid">
                     <div class="form-row">
                       <label for="att-pol-grace-late">ผ่อนผันเข้าสาย (นาที)</label>
@@ -2215,8 +2284,12 @@
                     <p>ป้องกันการอ้างลืมสแกนซ้ำซ้อน ด้วยการระงับค่าเวรรอหัวหน้ายืนยันพร้อมจำกัดโควตาต่อเดือนและ Audit
                       Trail</p>
                   </div>
+                  <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                    aria-expanded="false" title="ขยาย/ย่อการตั้งค่า">
+                    <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                  </button>
                 </div>
-                <div class="att-master-sec-body form-stack">
+                <div class="att-master-sec-body form-stack" hidden>
                   <div class="wf-profile-grid">
                     <div class="form-row">
                       <label for="att-pol-max-forgot">โควตาอนุโลมลืมสแกนสูงสุด (ครั้ง/คน/เดือน)</label>
@@ -2271,8 +2344,12 @@
                     <h3>🧮 ตัวอย่างการคำนวณจำลองตามเกณฑ์ที่ตั้งค่าอยู่ (Live Preview)</h3>
                     <p>ตรวจสอบผลลัพธ์การคำนวณทันทีก่อนกดบันทึกเกณฑ์ Master</p>
                   </div>
+                  <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                    aria-expanded="false" title="ขยาย/ย่อตัวอย่างการคำนวณ">
+                    <img src="/assets/settings.png" alt="ขยาย/ย่อตัวอย่างการคำนวณ" width="16" height="16" />
+                  </button>
                 </div>
-                <div class="att-master-sec-body" id="att-policy-live-preview"></div>
+                <div class="att-master-sec-body" id="att-policy-live-preview" hidden></div>
                 <div class="att-master-footer">
                   <span id="att-policy-readonly-note"
                     style="font-size:12px; color:#64748b; display:none;">เฉพาะผู้ดูแลระบบ (ADMIN / SUPER_ADMIN)
@@ -3591,12 +3668,12 @@
   <script src="/js/dashboard-overview.js?v=20261226otgold"></script>
   <script src="/js/compensation-ui.js?v=20261226otgold"></script>
   <script src="/js/holidays-audits.js?v=20261222ssot"></script>
-  <script src="/js/deficit-autofill.js?v=20261228strictskip"></script>
-  <script src="/js/roster-popovers.js?v=20261228strictskip"></script>
-  <script src="/js/swap-queue-ui.js?v=20261228ssot"></script>
+  <script src="/js/deficit-autofill.js?v=20261228ssotfull"></script>
+  <script src="/js/roster-popovers.js?v=20261228ssotfebk"></script>
+  <script src="/js/swap-queue-ui.js?v=20261228moveaa"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261226cleanarch"></script>
-  <script src="/js/staff-accounts-ui.js?v=20261228strictskip"></script>
-  <script src="/js/app.js?v=20261228strictskip"></script>
+  <script src="/js/staff-accounts-ui.js?v=20261228allsectoggle"></script>
+  <script src="/js/app.js?v=20261229viewfilter"></script>
 </body>
 
 </html>

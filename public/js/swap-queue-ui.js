@@ -21,6 +21,20 @@
 
   let deps = null;
   let eventsBound = false;
+  let swapCurrentPage = 1;
+  let swapPageSize = 10;
+  let aaResizeObserver = null;
+
+  function syncSwapStickyHeaderOffset() {
+    const tabSwaps = document.getElementById('tab-swaps');
+    if (!tabSwaps) return;
+    tabSwaps.style.setProperty('--swap-head-sticky-top', '0px');
+    const queueHead = document.querySelector('.swap-queue-card > .card-header');
+    const headH = queueHead ? Math.round(queueHead.getBoundingClientRect().height) : 0;
+    if (headH > 0) {
+      tabSwaps.style.setProperty('--swap-thead-sticky-top', `${headH}px`);
+    }
+  }
 
   function getState() {
     return deps ? deps.getState() : {};
@@ -316,7 +330,22 @@
     }
   }
 
+  function buildSwapPaginationItems(currentPage, totalPages) {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+    }
+    const items = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) items.push('...');
+    for (let p = start; p <= end; p++) items.push(p);
+    if (end < totalPages - 1) items.push('...');
+    items.push(totalPages);
+    return items;
+  }
+
   function renderSwapsListView() {
+    syncSwapStickyHeaderOffset();
     const state = getState();
     const container = document.getElementById('swap-requests-list');
     if (!container) return;
@@ -326,66 +355,148 @@
       : (state.swapsList || []);
 
     if (list.length === 0) {
-      container.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:24px;">ยังไม่มีรายการจองเวร ขอหยุด หรือขอแลกเวร</div>`;
+      container.innerHTML = `<div class="swap-empty-state">ยังไม่มีรายการจองเวร ขอหยุด หรือขอแลกเวร</div>`;
       return;
     }
 
-    container.innerHTML = list.map(swapItem => {
+    const totalItems = list.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / swapPageSize));
+    if (swapCurrentPage > totalPages) swapCurrentPage = totalPages;
+    if (swapCurrentPage < 1) swapCurrentPage = 1;
+
+    const startIdx = (swapCurrentPage - 1) * swapPageSize;
+    const endIdx = Math.min(startIdx + swapPageSize, totalItems);
+    const pageRows = list.slice(startIdx, endIdx);
+    const getShiftIcon = (code) => ICONS.shiftIconSvg(code, 14);
+
+    const rowsHtml = pageRows.map((swapItem, idx) => {
+      const rowNo = startIdx + idx + 1;
       const isAutoApproved = isAutoApproveRecord(swapItem);
       const statusBadge = swapItem.status === 'PENDING'
-        ? `<span class="kpi-pill warn">${esc(SWAP_STATUS_LABELS.PENDING)}</span>`
+        ? `<span class="kpi-pill warn swap-status-pill">${esc(SWAP_STATUS_LABELS.PENDING)}</span>`
         : (swapItem.status === 'APPROVED'
           ? (isAutoApproved
-            ? `<span class="kpi-pill ok" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">${esc(SWAP_STATUS_LABELS.APPROVED_AUTO)}</span>`
-            : `<span class="kpi-pill ok">✅ ${esc(SWAP_STATUS_LABELS.APPROVED)}</span>`)
+            ? `<span class="kpi-pill ok swap-status-pill" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">${esc(SWAP_STATUS_LABELS.APPROVED_AUTO)}</span>`
+            : `<span class="kpi-pill ok swap-status-pill">✅ ${esc(SWAP_STATUS_LABELS.APPROVED)}</span>`)
           : (swapItem.status === 'CANCELLED'
-            ? `<span class="kpi-pill" style="background:transparent; border:none; color:#475569; padding:0;">🚫 ${esc(SWAP_STATUS_LABELS.CANCELLED)}</span>`
-            : `<span class="kpi-pill crit">❌ ${esc(SWAP_STATUS_LABELS.REJECTED)}</span>`));
+            ? `<span class="kpi-pill swap-status-pill is-cancelled">🚫 ${esc(SWAP_STATUS_LABELS.CANCELLED)}</span>`
+            : `<span class="kpi-pill crit swap-status-pill">${esc(SWAP_STATUS_LABELS.REJECTED)}</span>`));
 
-      const getShiftIcon = (code) => ICONS.shiftIconSvg(code, 15);
+      let typeCellHtml = '';
       let detailHtml = '';
       if (swapItem.request_type === 'PRE_OFF_REQUEST') {
         const endD = swapItem.requester_end_date || swapItem.requester_date;
-        const rangeTxt = endD !== swapItem.requester_date ? `${formatDMY(swapItem.requester_date)} ถึง ${formatDMY(endD)}` : formatDMY(swapItem.requester_date);
-        detailHtml = `<div><strong>${VAC_V_ICON_SVG}${esc(REQUEST_TYPE_LABELS.PRE_OFF_REQUEST)}:</strong> ${esc(swapItem.requester_name)} (${esc(swapItem.requester_type)}) ขอ <strong>${esc(swapItem.requester_shift_code)}</strong> ช่วงวันที่ <strong>${esc(rangeTxt)}</strong></div>`;
+        const rangeTxt = endD !== swapItem.requester_date
+          ? `${formatDMY(swapItem.requester_date)} – ${formatDMY(endD)}`
+          : formatDMY(swapItem.requester_date);
+        typeCellHtml = `<span class="swap-type-chip is-off">${VAC_V_ICON_SVG}<span>${esc(REQUEST_TYPE_LABELS.PRE_OFF_REQUEST)}</span></span>`;
+        detailHtml = `
+          <div class="swap-detail-main">
+            <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
+            ขอ <strong>${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(rangeTxt)}</strong>
+          </div>`;
       } else if (swapItem.request_type === 'SHIFT_BOOKING') {
-        detailHtml = `<div><strong>${ICONS.bookingImg(15)}${esc(REQUEST_TYPE_LABELS.SHIFT_BOOKING)}:</strong> ${esc(swapItem.requester_name)} (${esc(swapItem.requester_type)}) จองเวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong></div>`;
+        typeCellHtml = `<span class="swap-type-chip is-booking">${ICONS.bookingImg(14)}<span>${esc(REQUEST_TYPE_LABELS.SHIFT_BOOKING)}</span></span>`;
+        detailHtml = `
+          <div class="swap-detail-main">
+            <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
+            จองเวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong>
+          </div>`;
       } else {
-        detailHtml = `<div><strong>${ICONS.swapArrowsImg(15)}${esc(REQUEST_TYPE_LABELS.SWAP)} [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]:</strong> ${esc(swapItem.requester_name)} (วันที่ ${esc(formatDMY(swapItem.requester_date))} เวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong>) ↔ ${esc(swapItem.target_name)} (วันที่ ${esc(formatDMY(swapItem.target_date))} เวร <strong>${getShiftIcon(swapItem.target_shift_code)}${esc(swapItem.target_shift_code)}</strong>)</div>`;
+        typeCellHtml = `<span class="swap-type-chip is-swap">${ICONS.swapArrowsImg(14)}<span>${esc(REQUEST_TYPE_LABELS.SWAP)} [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]</span></span>`;
+        detailHtml = `
+          <div class="swap-detail-main">
+            <strong>${esc(swapItem.requester_name)}</strong> (${esc(formatDMY(swapItem.requester_date))} <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong>)
+            <span class="swap-pair-arrow">↔</span>
+            <strong>${esc(swapItem.target_name)}</strong> (${esc(formatDMY(swapItem.target_date))} <strong>${getShiftIcon(swapItem.target_shift_code)}${esc(swapItem.target_shift_code)}</strong>)
+          </div>`;
       }
 
-      const actionBtns = swapItem.status === 'PENDING'
-        ? `<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
-            <button type="button" class="btn btn-success btn-sm btn-float-green" onclick="window.reviewSwap('${esc(swapItem.swap_id)}', 'APPROVED')">อนุมัติและลงตารางอัตโนมัติ</button>
-            <button type="button" class="btn btn-danger btn-sm btn-float-red" onclick="window.reviewSwap('${esc(swapItem.swap_id)}', 'REJECTED')">ปฏิเสธ</button>
-          </div>`
+      const reasonHtml = swapItem.reason
+        ? `<div class="swap-detail-reason">เหตุผล: ${esc(swapItem.reason)}</div>`
         : '';
 
-      const unitPill = swapItem.unit_name ? `<span style="font-size:11px; font-weight:700; color:#0369a1; padding:2px 4px;">${esc(swapItem.unit_name)}</span>` : '';
+      const unitPill = swapItem.unit_name
+        ? `<div class="swap-unit-label">${esc(swapItem.unit_name)}</div>`
+        : '';
+
       const replyHtml = (swapItem.review_note || swapItem.status === 'REJECTED' || (swapItem.status === 'APPROVED' && swapItem.reviewed_by))
         ? `<div class="swap-reply-note ${swapItem.status === 'REJECTED' ? 'is-rejected' : (swapItem.status === 'APPROVED' ? 'is-approved' : '')}">
-             <strong>${swapItem.status === 'REJECTED' ? 'เหตุผลตอบกลับผู้สร้างคำขอ:' : 'บันทึกการพิจารณา:'}</strong>
-             <span>${esc(swapItem.review_note || (swapItem.status === 'REJECTED' ? 'ไม่ได้ระบุเหตุผลเพิ่มเติม' : 'อนุมัติตามคำขอ'))}</span>
-             ${swapItem.reviewed_by ? `<small>• โดย ${esc(swapItem.reviewed_by)}</small>` : ''}
+             <div class="swap-reply-text">${esc(swapItem.review_note || (swapItem.status === 'REJECTED' ? 'ไม่ได้ระบุเหตุผลเพิ่มเติม' : 'อนุมัติตามคำขอ'))}</div>
+             ${swapItem.reviewed_by ? `<small class="swap-reply-actor">โดย ${esc(swapItem.reviewed_by)}</small>` : ''}
            </div>`
-        : '';
+        : `<span class="swap-muted-dash">—</span>`;
+
+      const actionHtml = swapItem.status === 'PENDING'
+        ? `<div class="swap-row-actions">
+            <button type="button" class="btn btn-success btn-xs btn-float-green" onclick="window.reviewSwap('${esc(swapItem.swap_id)}', 'APPROVED')" title="อนุมัติและลงตารางอัตโนมัติ">อนุมัติ</button>
+            <button type="button" class="btn btn-danger btn-xs btn-float-red" onclick="window.reviewSwap('${esc(swapItem.swap_id)}', 'REJECTED')" title="ปฏิเสธคำขอ">ปฏิเสธ</button>
+          </div>`
+        : `<span class="swap-muted-dash">—</span>`;
 
       return `
-        <div class="swap-item-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
-            <div style="display:flex; align-items:center; gap:6px;">
-              <strong style="font-size:12px; color:#475569;">#${esc(swapItem.swap_id)}</strong>
-              ${unitPill}
-            </div>
-            ${statusBadge}
-          </div>
-          ${detailHtml}
-          <div style="font-size:12px; color:#64748b; margin-top:3px;">เหตุผล: ${esc(swapItem.reason)}</div>
-          ${replyHtml}
-          ${actionBtns}
-        </div>
+        <tr class="swap-data-row${swapItem.status === 'PENDING' ? ' is-pending' : ''}">
+          <td class="swap-col-seq text-center">${rowNo}</td>
+          <td class="swap-col-id">
+            <div class="swap-id-code">#${esc(swapItem.swap_id)}</div>
+            ${unitPill}
+          </td>
+          <td class="swap-col-type">${typeCellHtml}</td>
+          <td class="swap-col-detail">${detailHtml}${reasonHtml}</td>
+          <td class="swap-col-status text-center">${statusBadge}</td>
+          <td class="swap-col-note">${replyHtml}</td>
+          <td class="swap-col-action text-right">${actionHtml}</td>
+        </tr>
       `;
     }).join('');
+
+    const pageItems = buildSwapPaginationItems(swapCurrentPage, totalPages);
+    const pageButtonsHtml = pageItems.map(item => {
+      if (item === '...') {
+        return `<span class="swap-page-ellipsis" aria-hidden="true">…</span>`;
+      }
+      const isActive = item === swapCurrentPage;
+      return `<button type="button" class="swap-page-btn${isActive ? ' is-active' : ''}" data-swap-page="${item}" aria-label="ไปหน้า ${item}" ${isActive ? 'aria-current="page"' : ''}>${item}</button>`;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="table-responsive swap-table-wrap">
+        <table class="data-table swap-data-table" id="swap-requests-table">
+          <thead>
+            <tr>
+              <th class="swap-col-seq text-center">ลำดับ</th>
+              <th class="swap-col-id">รหัส / แผนก</th>
+              <th class="swap-col-type">ประเภทคำขอ</th>
+              <th class="swap-col-detail">รายละเอียดคำขอ</th>
+              <th class="swap-col-status text-center">สถานะ</th>
+              <th class="swap-col-note">บันทึกการพิจารณา</th>
+              <th class="swap-col-action text-right">จัดการ</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <div class="swap-pagination-bar no-print" id="swap-pagination-bar">
+        <div class="swap-pagination-info">
+          <span>แสดง <strong>${startIdx + 1}–${endIdx}</strong> จากทั้งหมด <strong>${totalItems}</strong> รายการ</span>
+          <label class="swap-page-size-label">
+            <span>แถวต่อหน้า</span>
+            <select id="swap-page-size" aria-label="จำนวนรายการต่อหน้า">
+              <option value="10"${swapPageSize === 10 ? ' selected' : ''}>10</option>
+              <option value="20"${swapPageSize === 20 ? ' selected' : ''}>20</option>
+              <option value="50"${swapPageSize === 50 ? ' selected' : ''}>50</option>
+            </select>
+          </label>
+        </div>
+        <div class="swap-pagination-controls" role="navigation" aria-label="แบ่งหน้ารายการคำขอ">
+          <button type="button" class="swap-page-btn" data-swap-page="1" title="หน้าแรก" aria-label="หน้าแรก" ${swapCurrentPage <= 1 ? 'disabled' : ''}>«</button>
+          <button type="button" class="swap-page-btn" data-swap-page="${swapCurrentPage - 1}" title="ก่อนหน้า" aria-label="ก่อนหน้า" ${swapCurrentPage <= 1 ? 'disabled' : ''}>‹</button>
+          ${pageButtonsHtml}
+          <button type="button" class="swap-page-btn" data-swap-page="${swapCurrentPage + 1}" title="ถัดไป" aria-label="ถัดไป" ${swapCurrentPage >= totalPages ? 'disabled' : ''}>›</button>
+          <button type="button" class="swap-page-btn" data-swap-page="${totalPages}" title="หน้าสุดท้าย" aria-label="หน้าสุดท้าย" ${swapCurrentPage >= totalPages ? 'disabled' : ''}>»</button>
+        </div>
+      </div>
+    `;
   }
 
   function openSwapCreateModal() {
@@ -482,7 +593,64 @@
     });
     document.getElementById('swap-requester-end-date')?.addEventListener('change', updateOffRangeHint);
 
-    document.getElementById('swap-filter-unit')?.addEventListener('change', renderSwapsListView);
+    document.getElementById('swap-filter-unit')?.addEventListener('change', () => {
+      swapCurrentPage = 1;
+      renderSwapsListView();
+    });
+    document.getElementById('swap-requests-list')?.addEventListener('click', (e) => {
+      const pageBtn = e.target.closest('[data-swap-page]');
+      if (!pageBtn || pageBtn.disabled) return;
+      const nextPage = Number(pageBtn.dataset.swapPage);
+      if (!Number.isFinite(nextPage) || nextPage === swapCurrentPage) return;
+      swapCurrentPage = nextPage;
+      renderSwapsListView();
+      const contentWrap = document.querySelector('.content-wrap');
+      if (contentWrap) contentWrap.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    document.getElementById('swap-requests-list')?.addEventListener('change', (e) => {
+      if (e.target && e.target.id === 'swap-page-size') {
+        const nextSize = Number(e.target.value);
+        if ([10, 20, 50].includes(nextSize)) {
+          swapPageSize = nextSize;
+          swapCurrentPage = 1;
+          renderSwapsListView();
+        }
+      }
+    });
+    document.getElementById('btn-aa-info-toggle')?.addEventListener('click', () => {
+      const btn = document.getElementById('btn-aa-info-toggle');
+      const panel = document.getElementById('aa-policy-info-panel');
+      const card = document.getElementById('auto-approve-policy-card');
+      if (!btn || !panel) return;
+      const isOpen = panel.hidden;
+      panel.hidden = !isOpen;
+      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      btn.classList.toggle('is-active', isOpen);
+      card?.classList.toggle('is-panel-open', isOpen);
+      syncSwapStickyHeaderOffset();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const panel = document.getElementById('aa-policy-info-panel');
+      const btn = document.getElementById('btn-aa-info-toggle');
+      const card = document.getElementById('auto-approve-policy-card');
+      if (panel && !panel.hidden) {
+        panel.hidden = true;
+        if (btn) {
+          btn.setAttribute('aria-expanded', 'false');
+          btn.classList.remove('is-active');
+        }
+        card?.classList.remove('is-panel-open');
+        syncSwapStickyHeaderOffset();
+      }
+    });
+    const queueHeadForObserve = document.querySelector('.swap-queue-card > .card-header');
+    if (typeof ResizeObserver === 'function' && !aaResizeObserver && queueHeadForObserve) {
+      aaResizeObserver = new ResizeObserver(syncSwapStickyHeaderOffset);
+      aaResizeObserver.observe(queueHeadForObserve);
+    }
+    window.addEventListener('resize', syncSwapStickyHeaderOffset);
+    syncSwapStickyHeaderOffset();
     document.getElementById('aa-enabled-toggle')?.addEventListener('change', saveAutoApprovePolicyFromUi);
     document.getElementById('aa-dn-guard')?.addEventListener('change', (e) => {
       const spreadEl = document.getElementById('aa-max-dn-spread');

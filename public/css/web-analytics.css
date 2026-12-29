@@ -1188,10 +1188,28 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding-bottom: 9px;
   margin-bottom: 14px;
   border-bottom: 2px solid #3385ff;
+}
+
+.att-master-sec-head > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.att-sec-toggle-btn {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.att-master-section:not(.is-expanded) .att-master-sec-head {
+  margin-bottom: 0;
+}
+
+.att-master-section.att-master-section-last:not(.is-expanded) .att-master-footer {
+  margin-top: 14px;
 }
 
 .att-master-sec-head h3 {
@@ -1216,6 +1234,12 @@
 .att-master-sec-body.form-stack {
   display: flex;
   flex-direction: column;
+}
+
+.att-master-sec-body[hidden],
+.att-master-sec-body.form-stack[hidden],
+#form-horizon-policy[hidden] {
+  display: none !important;
 }
 
 .att-master-footer {

@@ -1847,10 +1847,38 @@
 
     document.getElementById('btn-open-accounts-modal')?.addEventListener('click', openMyProfileModal);
     document.getElementById('btn-drawer-mini-profile')?.addEventListener('click', openMyProfileModal);
+    const setHorizonSectionExpanded = (expanded) => {
+      const card = document.getElementById('card-horizon-master-policy');
+      const form = document.getElementById('form-horizon-policy');
+      const btn = document.getElementById('btn-horizon-settings-toggle');
+      if (!form || !btn) return;
+      form.hidden = !expanded;
+      card?.classList.toggle('is-expanded', expanded);
+      btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      btn.classList.toggle('is-active', expanded);
+    };
+    document.getElementById('btn-horizon-settings-toggle')?.addEventListener('click', () => {
+      const form = document.getElementById('form-horizon-policy');
+      if (!form) return;
+      setHorizonSectionExpanded(form.hidden);
+    });
+    document.getElementById('tab-attendance-master')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-att-sec-toggle]');
+      if (!btn) return;
+      const section = btn.closest('.att-master-section');
+      const body = section?.querySelector('.att-master-sec-body');
+      if (!section || !body) return;
+      const nextExpanded = body.hidden;
+      body.hidden = !nextExpanded;
+      section.classList.toggle('is-expanded', nextExpanded);
+      btn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+      btn.classList.toggle('is-active', nextExpanded);
+    });
     document.getElementById('horizon-limit-pill')?.addEventListener('click', () => {
       const state = getState();
       if (['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role)) {
         deps?.switchMainTab?.('attendance-master');
+        setHorizonSectionExpanded(true);
         document.getElementById('card-horizon-master-policy')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     });

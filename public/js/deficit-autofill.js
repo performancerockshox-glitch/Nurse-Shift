@@ -197,7 +197,10 @@
   function collectSelectedPlacements() {
     if (!lastPreview) return [];
     const out = [];
-    for (const row of (lastPreview.all_staff || [])) {
+    const sourceRows = Array.isArray(lastPreview.eligible_staff)
+      ? lastPreview.eligible_staff
+      : (lastPreview.all_staff || []).filter(r => !r.skipped_by_headcount_policy && r.counts_in_shift_quota !== false);
+    for (const row of sourceRows) {
       if (staffEnabledMap[row.staff_id] === false) continue;
       for (const sh of (row.proposed_shifts || [])) {
         const key = `${row.staff_id}_${sh.work_date}`;
@@ -305,16 +308,11 @@
       } else if (wc.pn_staff_count > 0) {
         roleNotes.push(`PN มีสล็อต OT ในกรอบวอร์ดสูงสุด ${wc.pn_ot_pool_slots} กะ`);
       }
-      const nonHcRn = Number(wc.non_headcount_rn_count || 0);
-      const nonHcPn = Number(wc.non_headcount_pn_count || 0);
-      const nonHcNote = (nonHcRn + nonHcPn) > 0
-        ? ` • <span style="color:#475569; font-weight:700;">ไม่นับกำลัง: RN ${nonHcRn}, PN ${nonHcPn} คน</span>`
-        : '';
       const existingAuto = Number(p.summary?.existing_autofill_cells_count || 0);
       const staleAutoWarn = (existingAuto > 0)
         ? ` • <span style="color:#dc2626; font-weight:800;">มีเวร ${esc(SYSTEM_NOTES.AUTO_FILL_PREFIX)} รอบเก่าค้างอยู่ ${existingAuto} ช่อง แนะนำกดปุ่ม "ยกเลิกเวรที่เติมอัตโนมัติ (Undo)" ด้านล่างก่อนคำนวณจัดใหม่</span>`
         : '';
-      capNoteEl.innerHTML = `เกณฑ์ขั้นต่ำเดือนนี้ <strong>${baseMinShifts} เวร</strong> • เป้าหมาย Tier: <strong>RN ${wc.projected_rn_shifts}/${wc.ward_max_rn_slots} กะ</strong>, <strong>PN ${wc.projected_pn_shifts}/${wc.ward_max_pn_slots} กะ</strong>${nonHcNote} • <span style="color:${statusCls}; font-weight:700;">${esc(roleNotes.join(' | ') || wc.fit_label_th)}</span>${staleAutoWarn}`;
+      capNoteEl.innerHTML = `เกณฑ์ขั้นต่ำเดือนนี้ <strong>${baseMinShifts} เวร</strong> • เป้าหมาย Tier: <strong>RN ${wc.projected_rn_shifts}/${wc.ward_max_rn_slots} กะ</strong>, <strong>PN ${wc.projected_pn_shifts}/${wc.ward_max_pn_slots} กะ</strong> • <span style="color:${statusCls}; font-weight:700;">${esc(roleNotes.join(' | ') || wc.fit_label_th)}</span>${staleAutoWarn}`;
     }
 
     if (safetyNoteEl) {
@@ -332,12 +330,18 @@
       }
     }
 
+    const eligibleStaff = Array.isArray(p.eligible_staff)
+      ? p.eligible_staff
+      : (p.all_staff || []).filter(r => !r.skipped_by_headcount_policy && r.counts_in_shift_quota !== false);
+
     let liveImbalanced = 0;
     let liveResolved = 0;
     let liveMinMet = 0;
-    for (const row of (p.all_staff || [])) {
+    let liveDeficitCount = 0;
+    for (const row of eligibleStaff) {
       const proj = computeStaffLiveProjection(row);
       if (!row.is_day_only && Math.abs(proj.afterDiff) > maxSpread) liveImbalanced++;
+      if (row.shifts_needed > 0) liveDeficitCount++;
       if (row.shifts_needed > 0 && proj.afterHours >= row.target_hours) liveResolved++;
       if (proj.afterHours >= resolveStaffMinHours(row, p.standard_monthly_hours)) liveMinMet++;
     }
@@ -348,7 +352,7 @@
         <div class="deficit-kpi-card">
           <span class="dk-label">เกณฑ์ขั้นต่ำเดือนนี้ (หักวันลาอัตโนมัติ)</span>
           <strong class="dk-val is-teal">${p.standard_monthly_hours} ชม. (${baseMinShifts} เวร)</strong>
-          <small class="dk-sub">ครบขั้นต่ำสุทธิแล้ว ${liveMinMet} / ${p.summary.total_active_staff} คน</small>
+          <small class="dk-sub">ครบขั้นต่ำสุทธิแล้ว ${liveMinMet} / ${eligibleStaff.length} คน</small>
         </div>
         <div class="deficit-kpi-card">
           <span class="dk-label">สัดส่วนกลุ่มการขอเวร (D+N+OFF)</span>
@@ -374,7 +378,7 @@
         </div>
         <div class="deficit-kpi-card">
           <span class="dk-label">บุคลากรชั่วโมงไม่ครบเกณฑ์</span>
-          <strong class="dk-val ${p.summary.deficit_staff_count > 0 ? 'is-amber' : 'is-green'}">${p.summary.deficit_staff_count} / ${p.summary.total_active_staff} คน</strong>
+          <strong class="dk-val ${liveDeficitCount > 0 ? 'is-amber' : 'is-green'}">${liveDeficitCount} / ${eligibleStaff.length} คน</strong>
           <small class="dk-sub">เติมครบพอดีเกณฑ์แล้ว ${liveResolved} คน</small>
         </div>
         <div class="deficit-kpi-card">
@@ -395,8 +399,8 @@
     }
 
     const visibleRows = onlyShortfall
-      ? (p.all_staff || []).filter(r => r.shifts_needed > 0)
-      : (p.all_staff || []);
+      ? eligibleStaff.filter(r => r.shifts_needed > 0)
+      : eligibleStaff;
 
     if (selectAllEl) {
       const selectableRows = visibleRows.filter(r => (r.proposed_shifts || []).length > 0);

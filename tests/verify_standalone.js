@@ -4669,6 +4669,17 @@ async function runVerification() {
       assert.strictEqual(skippedRow.skipped_by_headcount_policy, true, 'บุคลากรที่ไม่นับอัตรากำลังต้องถูกข้ามออกจาก Auto-Fill เสมอ');
       assert.strictEqual(skippedRow.proposed_shifts.length, 0, 'บุคลากรที่ไม่นับอัตรากำลังต้องไม่ถูกเสนอเติมกะ');
       assert.ok(!skipPreview.deficit_staff.some(r => r.staff_id === pnSupId), 'ผู้ถูกข้ามต้องไม่อยู่ใน deficit_staff');
+      assert.ok(Array.isArray(skipPreview.eligible_staff) && !skipPreview.eligible_staff.some(r => r.staff_id === pnSupId), 'ผู้ถูกข้ามต้องไม่อยู่ใน eligible_staff (ซ่อนจากหน้าพรีวิว Auto-Fill)');
+      assert.strictEqual(skipPreview.summary.eligible_staff_count, skipPreview.eligible_staff.length, 'summary.eligible_staff_count ต้องตรงกับจำนวนบุคลากรที่นับอัตรากำลังจริง');
+      const { applyDeficitAndFairnessFill } = require('../src/services/deficitFairnessFillService');
+      const applyGuardRes = applyDeficitAndFairnessFill({
+        storage,
+        unit,
+        monthStr: testMonth,
+        placements: [{ staff_id: pnSupId, work_date: `${testMonth}-15`, shift_code: 'D', hours: 12 }]
+      });
+      assert.strictEqual(applyGuardRes.appliedCount, 0, 'Backend applyDeficitAndFairnessFill ต้องปฏิเสธการเติมกะอัตโนมัติให้ผู้ที่ไม่นับอัตรากำลังเสมอ');
+      assert.ok(applyGuardRes.skippedConflicts.some(c => c.code === 'SKIPPED_NON_HEADCOUNT_POLICY'), 'ต้องคืนรหัส SKIPPED_NON_HEADCOUNT_POLICY เพื่อความโปร่งใส');
       assert.strictEqual(skipPreview.options.shift_headcount_policy.auto_fill_non_headcount, 'SKIP', 'SSOT ต้องบังคับ auto_fill_non_headcount = SKIP เสมอ');
 
       // คืนค่าเดิมให้สะอาด
