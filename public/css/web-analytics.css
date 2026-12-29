@@ -952,7 +952,7 @@
 /* Floating Interactive Chart Tooltip */
 .dash-chart-tooltip {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-chart-tooltip, 2200);
   pointer-events: none;
   background: rgba(15, 23, 42, 0.94);
   color: #ffffff;

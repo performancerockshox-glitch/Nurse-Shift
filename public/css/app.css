@@ -1,89 +1,8 @@
 /* ============================================================================
    Smart Nurse Roster System (RN & PN | 12-Hour D 07:00-19:00 / N 19:00-07:00)
    Low-Cognitive Medical UI + A4 Landscape Official Roster Print Stylesheet
+   (@font-face, :root Design Tokens & Z-Index Scale live in /css/tokens.css SSOT)
    ============================================================================ */
-
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Light'),
-    local('SukhumvitSet-Light'),
-    local('Sukhumvit Light'),
-    url('/fonts/prompt-300.ttf') format('truetype');
-  font-weight: 300;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set'),
-    local('Sukhumvit Set Text'),
-    local('SukhumvitSet-Text'),
-    local('Sukhumvit'),
-    url('/fonts/prompt-400.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Medium'),
-    local('SukhumvitSet-Medium'),
-    local('Sukhumvit Medium'),
-    url('/fonts/prompt-500.ttf') format('truetype');
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Semi Bold'),
-    local('SukhumvitSet-SemiBold'),
-    local('Sukhumvit SemiBold'),
-    url('/fonts/prompt-600.ttf') format('truetype');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Bold'),
-    local('SukhumvitSet-Bold'),
-    local('Sukhumvit Bold'),
-    url('/fonts/prompt-700.ttf') format('truetype');
-  font-weight: 700 800;
-  font-style: normal;
-  font-display: swap;
-}
-
-:root {
-  --font-main: 'Sukhumvit Set', 'Sukhumvit', 'Anuphan', 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
-  --bg: #f1f5f9;
-  --surface: #ffffff;
-  --border: #cbd5e1;
-  --border-soft: #e2e8f0;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --primary: #0284c7;
-  --primary-dark: #0369a1;
-  --rn-bg: #eff6ff;
-  --rn-border: #93c5fd;
-  --rn-text: #1d4ed8;
-  --pn-bg: #ecfdf5;
-  --pn-border: #6ee7b7;
-  --pn-text: #047857;
-  --day-bg: #e0f2fe;
-  --day-text: #0369a1;
-  --night-bg: #e0e7ff;
-  --night-text: #3730a3;
-  --danger: #dc2626;
-  --warning: #d97706;
-  --success: #16a34a;
-  --radius: 10px;
-}
 
 *,
 *::before,
@@ -132,7 +51,7 @@ body {
 /* 1. Left Docked Units Drawer Card (ชิดติดกับ Main Card + ปุ่มย่อ/ขยายคร่อมรอยต่อ) */
 .units-drawer-card {
   position: relative;
-  z-index: 30;
+  z-index: var(--z-drawer, 30);
   width: 224px;
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.92);
@@ -1295,7 +1214,7 @@ input[type="number"] {
   border: 1px solid #cbd5e1;
   border-radius: 12px;
   box-shadow: 0 14px 32px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
-  z-index: 300;
+  z-index: var(--z-dropdown-top, 300);
   flex-direction: column;
   gap: 3px;
 }
@@ -2622,7 +2541,7 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   box-shadow:
     0 16px 34px -6px rgba(15, 23, 42, 0.16),
     0 4px 12px rgba(15, 23, 42, 0.06);
-  z-index: 85;
+  z-index: var(--z-dropdown, 85);
   flex-direction: column;
   gap: 2px;
 }
@@ -3960,7 +3879,7 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.55);
-  z-index: 100;
+  z-index: var(--z-modal, 1000);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4186,7 +4105,7 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18), 0 4px 10px rgba(15, 23, 42, 0.08);
-  z-index: 150;
+  z-index: var(--z-dropdown-modal, 150);
   overflow: hidden;
 }
 
@@ -4336,7 +4255,7 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   position: fixed;
   bottom: 20px;
   right: 20px;
-  z-index: 200;
+  z-index: var(--z-toast, 3000);
   display: flex;
   flex-direction: column;
   gap: 8px;

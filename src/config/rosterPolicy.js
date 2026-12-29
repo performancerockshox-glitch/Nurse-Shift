@@ -73,7 +73,8 @@ const ROSTER_STATUS = Object.freeze({
 const REQUEST_TYPES = Object.freeze({
   SHIFT_BOOKING: 'SHIFT_BOOKING',
   PRE_OFF_REQUEST: 'PRE_OFF_REQUEST',
-  SWAP: 'SWAP'
+  SWAP: 'SWAP',
+  CROSS_WARD_SHIFT: 'CROSS_WARD_SHIFT'
 });
 
 const ROLE_GROUPS = Object.freeze({
@@ -300,6 +301,7 @@ const SETTING_KEYS = Object.freeze({
   AUTO_APPROVE_POLICY: 'auto_approve_policy_json',
   FAIR_TIER_POLICY: 'fair_request_tier_policy_json',
   SHIFT_HEADCOUNT_POLICY: 'shift_headcount_policy_json',
+  CROSS_WARD_POLICY: 'cross_ward_policy_json',
   DEFICIT_DAY_ONLY_STAFF: 'deficit_autofill_day_only_staff',
   WORKFORCE_STRATEGY_PROFILE: 'workforce_strategy_profile',
   ADVANCE_BOOKING_LIMIT_ENABLED: 'advance_booking_limit_enabled',
@@ -359,6 +361,14 @@ const SYSTEM_DEFAULTS = Object.freeze({
     // ตัวเลือก A (Whitelist): ระดับที่อยู่ในรายการนี้นับเป็นอัตรากำลังลงกะและเข้า Auto-Fill • ระดับที่ไม่ได้ติ๊กไม่นับและข้าม Auto-Fill เสมอ
     counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),
     auto_fill_non_headcount: 'SKIP'
+  }),
+  DEFAULT_CROSS_WARD_POLICY: Object.freeze({
+    enabled: true,
+    blocked_ladders: Object.freeze(['NEW_RN', 'NEW_PN']),
+    allow_replace_home_off: true,
+    min_monthly_rest_days: 4,
+    default_is_overtime: false,
+    unit_rules: Object.freeze({})
   })
 });
 
@@ -631,10 +641,85 @@ function resolveHospitalName(storage = null, config = null) {
   return SYSTEM_DEFAULTS.HOSPITAL_NAME;
 }
 
+function sanitizeCrossWardPolicy(raw = {}) {
+  const def = SYSTEM_DEFAULTS.DEFAULT_CROSS_WARD_POLICY;
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const enabled = src.enabled === undefined ? def.enabled : Boolean(src.enabled);
+  const blockedRaw = Array.isArray(src.blocked_ladders) ? src.blocked_ladders : [...def.blocked_ladders];
+  const blockedSet = new Set();
+  for (const item of blockedRaw) {
+    const k = String(item || '').trim().toUpperCase();
+    const canonical = CLINICAL_LADDER_BY_CODE[k]
+      ? k
+      : (CLINICAL_LADDER_ALIAS_MAP.get(String(item || '').trim().toLowerCase()) || '');
+    if (canonical && CLINICAL_LADDER_BY_CODE[canonical]) blockedSet.add(canonical);
+  }
+  const minRestRaw = Number(src.min_monthly_rest_days ?? def.min_monthly_rest_days);
+  const minMonthlyRestDays = Number.isFinite(minRestRaw)
+    ? Math.max(0, Math.min(20, Math.round(minRestRaw)))
+    : def.min_monthly_rest_days;
+  const unitRules = {};
+  if (src.unit_rules && typeof src.unit_rules === 'object' && !Array.isArray(src.unit_rules)) {
+    for (const [uidRaw, ruleRaw] of Object.entries(src.unit_rules)) {
+      const uid = String(uidRaw || '').trim();
+      if (!uid || !ruleRaw || typeof ruleRaw !== 'object') continue;
+      const rMinRnRaw = String(ruleRaw.min_rn_ladder || '').trim().toUpperCase();
+      const rMinRn = ['HEAD', 'SR_RN', 'RN'].includes(rMinRnRaw) ? rMinRnRaw : '';
+      const rMinPnRaw = String(ruleRaw.min_pn_ladder || '').trim().toUpperCase();
+      const rMinPn = ['SR_PN', 'PN'].includes(rMinPnRaw) ? rMinPnRaw : '';
+      const reqSkills = Array.isArray(ruleRaw.required_skills)
+        ? [...new Set(ruleRaw.required_skills.map(s => String(s || '').trim()).filter(Boolean))]
+        : [];
+      unitRules[uid] = {
+        accept_cross_ward: ruleRaw.accept_cross_ward === undefined ? true : Boolean(ruleRaw.accept_cross_ward),
+        min_rn_ladder: rMinRn,
+        min_pn_ladder: rMinPn,
+        required_skills: reqSkills
+      };
+    }
+  }
+  return {
+    enabled,
+    blocked_ladders: ALL_CLINICAL_LADDERS.filter(c => blockedSet.has(c)),
+    allow_replace_home_off: src.allow_replace_home_off === undefined
+      ? def.allow_replace_home_off
+      : Boolean(src.allow_replace_home_off),
+    min_monthly_rest_days: minMonthlyRestDays,
+    // กติกาโรงพยาบาล: ลงเป็นเวรปกติไม่นับเป็น OT และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
+    default_is_overtime: false,
+    unit_rules: unitRules
+  };
+}
+
+function loadCrossWardPolicy(storage) {
+  if (!storage || typeof storage.getSetting !== 'function') {
+    return sanitizeCrossWardPolicy({});
+  }
+  const rawJson = storage.getSetting(SETTING_KEYS.CROSS_WARD_POLICY, '');
+  if (!rawJson) return sanitizeCrossWardPolicy({});
+  try {
+    return sanitizeCrossWardPolicy(JSON.parse(rawJson));
+  } catch (e) {
+    return sanitizeCrossWardPolicy({});
+  }
+}
+
+function saveCrossWardPolicy(storage, rawPolicy) {
+  const clean = sanitizeCrossWardPolicy(rawPolicy);
+  if (storage && typeof storage.setSetting === 'function') {
+    storage.setSetting(
+      SETTING_KEYS.CROSS_WARD_POLICY,
+      JSON.stringify(clean),
+      'นโยบายกลางการขอขึ้นเวรข้ามวอร์ด (Cross-Ward Open Shift) และเกณฑ์สมรรถนะรายวอร์ด'
+    );
+  }
+  return clean;
+}
+
 /**
  * ส่งออกสรุปกติการะบบ (SSOT) สำหรับให้ Frontend แสดงผลโดยไม่ต้อง Hardcode
  */
-function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI, headcountPolicy = null) {
+function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI, headcountPolicy = null, crossWardPolicy = null) {
   const isObj = horizonOrHour && typeof horizonOrHour === 'object';
   const limitEnabled = isObj ? (horizonOrHour.enabled !== false) : true;
   const maxMonths = isObj
@@ -647,6 +732,9 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
   const resolvedHeadcount = headcountPolicy
     ? sanitizeShiftHeadcountPolicy(headcountPolicy)
     : sanitizeShiftHeadcountPolicy({});
+  const resolvedCrossWard = crossWardPolicy
+    ? sanitizeCrossWardPolicy(crossWardPolicy)
+    : sanitizeCrossWardPolicy({});
   return {
     defaultHospitalName: SYSTEM_DEFAULTS.HOSPITAL_NAME,
     stdHoursPerDay: SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
@@ -684,6 +772,12 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
       counted_ladders: [...SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY.counted_ladders]
     },
     shiftHeadcountPolicy: resolvedHeadcount,
+    defaultCrossWardPolicy: {
+      ...SYSTEM_DEFAULTS.DEFAULT_CROSS_WARD_POLICY,
+      blocked_ladders: [...SYSTEM_DEFAULTS.DEFAULT_CROSS_WARD_POLICY.blocked_ladders],
+      unit_rules: {}
+    },
+    crossWardPolicy: resolvedCrossWard,
     settingKeys: { ...SETTING_KEYS },
     dutyRoleLabels: { ...DUTY_ROLE_LABELS },
     fairness: {
@@ -768,6 +862,9 @@ module.exports = {
   sanitizeShiftHeadcountPolicy,
   loadShiftHeadcountPolicy,
   saveShiftHeadcountPolicy,
+  sanitizeCrossWardPolicy,
+  loadCrossWardPolicy,
+  saveCrossWardPolicy,
   isStaffCountedInShiftQuota,
   countsTowardDailyQuota,
   computeMinShiftsFromHours,

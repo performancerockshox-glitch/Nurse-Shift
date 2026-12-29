@@ -4988,8 +4988,224 @@ async function runVerification() {
       }
     }
 
+    // 37. Cross-Ward Open Shift (1-Step Host Approval, Exclude New RN/PN, Unit Credential Rules, Normal Shift Cost Center, Replace OFF & Min 4 Rest Days)
+    {
+      const cwTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nurse-roster-cw-'));
+      const { server: cwServer, storage: cwStorage } = createNurseRosterServer({
+        dataDir: cwTmpDir,
+        seedDemoData: false
+      });
+      await new Promise(resolve => cwServer.listen(0, '127.0.0.1', resolve));
+      const cwBase = `http://127.0.0.1:${cwServer.address().port}`;
+      try {
+        const setupCw = await requestJson(cwBase, '/api/auth/setup', {
+          method: 'POST', noAuth: true,
+          body: JSON.stringify({ display_name: 'Admin CW', username: 'cwadmin', password: 'StrongCwPass#2026' })
+        });
+        assert.strictEqual(setupCw.status, 200);
+        const admTok = setupCw.json.session.token;
+
+        await requestJson(cwBase, '/api/units', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'HOME-W', unit_code: 'HW', unit_name: 'หอผู้ป่วยต้นสังกัด', unit_type: 'WARD', min_rn_day: 2, max_rn_day: 4, min_rn_night: 1, max_rn_night: 3, min_pn_day: 1, max_pn_day: 2, min_pn_night: 1, max_pn_night: 2 }) });
+        await requestJson(cwBase, '/api/units', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'TARGET-W', unit_code: 'TW', unit_name: 'หอผู้ป่วยปลายทาง', unit_type: 'WARD', min_rn_day: 2, max_rn_day: 4, min_rn_night: 1, max_rn_night: 3, min_pn_day: 1, max_pn_day: 2, min_pn_night: 1, max_pn_night: 2 }) });
+        await requestJson(cwBase, '/api/units', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'TARGET-ICU', unit_code: 'TICU', unit_name: 'ICU ปลายทาง', unit_type: 'ICU', min_rn_day: 2, max_rn_day: 4, min_rn_night: 1, max_rn_night: 3, min_pn_day: 1, max_pn_day: 2, min_pn_night: 1, max_pn_night: 2 }) });
+
+        const mkStaff = async (payload) => {
+          const r = await requestJson(cwBase, '/api/staff', { method: 'POST', token: admTok, body: JSON.stringify(payload) });
+          assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+          return r.json.data;
+        };
+        const headHome = await mkStaff({ staff_type: 'RN', clinical_ladder: 'HEAD', prefix: 'น.ส.', first_name: 'หัวหน้า', last_name: 'ต้นสังกัด', license_no: 'พย.200001', primary_unit_id: 'HOME-W', rbac_role: 'HEAD_NURSE', abac_unit_scope: ['HOME-W'], username: 'head_home', password: 'HeadHome#1', pin: '1122' });
+        const headTarget = await mkStaff({ staff_type: 'RN', clinical_ladder: 'HEAD', prefix: 'น.ส.', first_name: 'หัวหน้า', last_name: 'ปลายทาง', license_no: 'พย.200002', primary_unit_id: 'TARGET-W', rbac_role: 'HEAD_NURSE', abac_unit_scope: ['TARGET-W'], username: 'head_target', password: 'HeadTarget#1', pin: '2233' });
+        const srRn = await mkStaff({ staff_type: 'RN', clinical_ladder: 'SR_RN', prefix: 'น.ส.', first_name: 'พี่ใหญ่', last_name: 'พร้อมลุย', license_no: 'พย.200003', primary_unit_id: 'HOME-W', skills: ['ICU Critical'], username: 'srrn_cw', password: 'SrRnPass#1', pin: '3344' });
+        const regRn = await mkStaff({ staff_type: 'RN', clinical_ladder: 'RN', prefix: 'น.ส.', first_name: 'ทั่วไป', last_name: 'ใจสู้', license_no: 'พย.200004', primary_unit_id: 'HOME-W', skills: [], username: 'rn_cw', password: 'RnPass#123', pin: '4455' });
+        const newRn = await mkStaff({ staff_type: 'RN', clinical_ladder: 'NEW_RN', prefix: 'น.ส.', first_name: 'น้องใหม่', last_name: 'อาร์เอ็น', license_no: 'พย.200005', primary_unit_id: 'HOME-W', username: 'newrn_cw', password: 'NewRnPass#1', pin: '5566' });
+        const newPn = await mkStaff({ staff_type: 'PN', clinical_ladder: 'NEW_PN', prefix: 'น.ส.', first_name: 'น้องใหม่', last_name: 'พีเอ็น', primary_unit_id: 'HOME-W', username: 'newpn_cw', password: 'NewPnPass#1', pin: '6677' });
+
+        // 37A. ตั้งเกณฑ์ ICU บังคับระดับ Senior RN ขึ้นไป + ทักษะ ICU Critical และทดสอบ ABAC HEAD_NURSE
+        const setCwPol = await requestJson(cwBase, '/api/cross-ward/policy', {
+          method: 'PUT', token: admTok,
+          body: JSON.stringify({
+            policy: {
+              enabled: true,
+              blocked_ladders: ['NEW_RN', 'NEW_PN'],
+              allow_replace_home_off: true,
+              min_monthly_rest_days: 4,
+              unit_rules: {
+                'TARGET-ICU': { accept_cross_ward: true, min_rn_ladder: 'SR_RN', min_pn_ladder: 'SR_PN', required_skills: ['ICU Critical'] }
+              }
+            }
+          })
+        });
+        assert.strictEqual(setCwPol.status, 200);
+        assert.strictEqual(setCwPol.json.policy.default_is_overtime, false);
+
+        const headTargetTok = (await requestJson(cwBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'head_target', password: 'HeadTarget#1' }) })).json.session.token;
+        const headCrossPolDeny = await requestJson(cwBase, '/api/cross-ward/policy', {
+          method: 'PUT', token: headTargetTok,
+          body: JSON.stringify({ policy: { unit_rules: { 'HOME-W': { accept_cross_ward: false } } } })
+        });
+        assert.strictEqual(headCrossPolDeny.status, 403, 'HEAD_NURSE ห้ามแก้เกณฑ์ข้ามวอร์ดของแผนกอื่น');
+
+        // 37B. NEW_RN และ NEW_PN ต้องถูกบล็อก 403 CROSS_WARD_LADDER_BLOCKED
+        const cwMonth = plus1M;
+        const dOffReplace = `${cwMonth}-10`;
+        const dLeaveProtect = `${cwMonth}-11`;
+        const dWorkClash = `${cwMonth}-12`;
+        const dNightBefore = `${cwMonth}-15`;
+        const dDayAfterNight = `${cwMonth}-16`;
+
+        const newRnTok = (await requestJson(cwBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'newrn_cw', password: 'NewRnPass#1' }) })).json.session.token;
+        const newPnTok = (await requestJson(cwBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'newpn_cw', password: 'NewPnPass#1' }) })).json.session.token;
+        const rnTok = (await requestJson(cwBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'rn_cw', password: 'RnPass#123' }) })).json.session.token;
+        const srTok = (await requestJson(cwBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'srrn_cw', password: 'SrRnPass#1' }) })).json.session.token;
+
+        const blockNewRn = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: newRnTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: newRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockNewRn.status, 403);
+        assert.strictEqual(blockNewRn.json.code, 'CROSS_WARD_LADDER_BLOCKED');
+
+        const blockNewPn = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: newPnTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: newPn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockNewPn.status, 403);
+        assert.strictEqual(blockNewPn.json.code, 'CROSS_WARD_LADDER_BLOCKED');
+
+        // 37C. RN ทั่วไปไม่มีระดับ SR_RN / ทักษะ ICU Critical -> บล็อกเข้า TARGET-ICU แต่เข้า TARGET-W ได้
+        const blockIcuRegRn = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: rnTok,
+          body: JSON.stringify({ unit_id: 'TARGET-ICU', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockIcuRegRn.status, 403);
+        assert.strictEqual(blockIcuRegRn.json.code, 'CROSS_WARD_LADDER_REQUIREMENT_NOT_MET');
+
+        // 37D. เตรียมช่องต้นสังกัดของ SR_RN: OFF (ทับได้), V (ห้ามทับ), D (ห้ามทับ), N วัน 15 (กัน N->D วัน 16)
+        await requestJson(cwBase, '/api/roster/cell', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'HOME-W', staff_id: srRn.staff_id, work_date: dOffReplace, shift_code: 'OFF' }) });
+        await requestJson(cwBase, '/api/roster/cell', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'HOME-W', staff_id: srRn.staff_id, work_date: dLeaveProtect, shift_code: 'V' }) });
+        await requestJson(cwBase, '/api/roster/cell', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'HOME-W', staff_id: srRn.staff_id, work_date: dWorkClash, shift_code: 'D' }) });
+        await requestJson(cwBase, '/api/roster/cell', { method: 'POST', token: admTok, body: JSON.stringify({ unit_id: 'HOME-W', staff_id: srRn.staff_id, work_date: dNightBefore, shift_code: 'N' }) });
+
+        const blockLeave = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: srTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: srRn.staff_id, requester_date: dLeaveProtect, requester_shift_code: 'D', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockLeave.status, 400);
+        assert.strictEqual(blockLeave.json.code, 'LEAVE_DATE_PROTECTED');
+
+        const blockWork = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: srTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: srRn.staff_id, requester_date: dWorkClash, requester_shift_code: 'N', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockWork.status, 400);
+        assert.strictEqual(blockWork.json.code, 'ALREADY_WORKING_DATE');
+
+        const blockNtoD = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: srTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: srRn.staff_id, requester_date: dDayAfterNight, requester_shift_code: 'D', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockNtoD.status, 400);
+        assert.strictEqual(blockNtoD.json.code, 'N_TO_D_24H_CLASH');
+
+        // 37E. SR_RN ค้นหาเวรว่างข้ามวอร์ด (ต้องเห็นทั้ง TARGET-W และ TARGET-ICU แบบ DEFICIT ขึ้นก่อน) แล้วกดขอทับวัน OFF
+        const openRes = await requestJson(cwBase, `/api/cross-ward/open-shifts?staffId=${encodeURIComponent(srRn.staff_id)}&month=${cwMonth}`, { token: srTok });
+        assert.strictEqual(openRes.status, 200);
+        assert.strictEqual(openRes.json.eligible, true);
+        assert.ok(openRes.json.opportunities.some(o => o.unit_id === 'TARGET-W' && o.work_date === dOffReplace && o.shift_code === 'D' && o.will_replace_home_off === true));
+        assert.ok(openRes.json.opportunities.some(o => o.unit_id === 'TARGET-ICU'), 'SR_RN ที่มีทักษะ ICU Critical ต้องเห็นเวรว่าง ICU');
+        assert.ok(!openRes.json.opportunities.some(o => o.work_date === dLeaveProtect || o.work_date === dWorkClash || (o.work_date === dDayAfterNight && o.shift_code === 'D')), 'ต้องคัดกรองวันลา วันทำงาน และ N->D ออกจากรายการอัตโนมัติ');
+
+        const reqOk = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: srTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: srRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', source: 'NURSE_PORTAL', reason: 'ว่างและอยากช่วยเวร' })
+        });
+        assert.strictEqual(reqOk.status, 200);
+        assert.strictEqual(reqOk.json.autoApproved, false, 'คำขอข้ามวอร์ดต้องรอหัวหน้าวอร์ดปลายทางอนุมัติ ไม่ Auto-Approve');
+        assert.strictEqual(reqOk.json.crossWardMeta.will_replace_home_off, true);
+        const cwSwapId = reqOk.json.data.swap_id;
+
+        // ตรวจ Publish Preview วอร์ดปลายทางต้องข้ามคำขอข้ามวอร์ดให้หัวหน้าพิจารณาเอง
+        const pubPrev = await requestJson(cwBase, '/api/roster/publish/preview', {
+          method: 'POST', token: headTargetTok,
+          body: JSON.stringify({ unitId: 'TARGET-W', month: cwMonth })
+        });
+        assert.strictEqual(pubPrev.status, 200);
+        assert.ok(pubPrev.json.blockedItems.some(b => b.swap_id === cwSwapId && b.reason_code === 'SWAP_REQUIRES_MANUAL_REVIEW'));
+
+        // ตรวจ Mobile Admin Dashboard วอร์ดปลายทางเห็น home_unit_name และอนุมัติได้
+        const mobDashCw = await requestJson(cwBase, `/api/admin/dashboard?unitId=TARGET-W&month=${cwMonth}`, { token: headTargetTok });
+        assert.strictEqual(mobDashCw.status, 200);
+        const cwCard = mobDashCw.json.swaps.find(s => s.swap_id === cwSwapId);
+        assert.ok(cwCard && cwCard.can_approve === true && cwCard.home_unit_name === 'หอผู้ป่วยต้นสังกัด');
+
+        // 37F. หัวหน้าวอร์ดปลายทางอนุมัติ 1 ชั้น -> ลงเป็นเวรปกติไม่นับ OT + จ่ายงบวอร์ดปลายทาง + แจ้งเตือนหัวหน้าต้นสังกัด
+        const approveCw = await requestJson(cwBase, `/api/swaps/${encodeURIComponent(cwSwapId)}/review`, {
+          method: 'POST', token: headTargetTok,
+          body: JSON.stringify({ decision: 'APPROVED', review_note: 'ยินดีต้อนรับครับ' })
+        });
+        assert.strictEqual(approveCw.status, 200);
+
+        const targetRoster = await requestJson(cwBase, `/api/roster?unitId=TARGET-W&month=${cwMonth}`, { token: headTargetTok });
+        const placedCell = targetRoster.json.rosterEntries.find(e => e.staff_id === srRn.staff_id && e.work_date === dOffReplace);
+        assert.ok(placedCell, 'ต้องลงช่องเวรในตารางวอร์ดปลายทาง');
+        assert.strictEqual(placedCell.shift_code, 'D');
+        assert.strictEqual(placedCell.is_overtime, false, 'เวรข้ามวอร์ดต้องลงเป็นเวรปกติไม่นับ OT');
+        assert.strictEqual(placedCell.roster_status, 'SWAPPED');
+        assert.ok(String(placedCell.note || '').includes('หอผู้ป่วยต้นสังกัด'));
+
+        const homeRoster = await requestJson(cwBase, `/api/roster?unitId=HOME-W&month=${cwMonth}`, { token: admTok });
+        assert.strictEqual(homeRoster.json.crossUnitCellsMap[srRn.staff_id]?.[dOffReplace]?.unit_id, 'TARGET-W', 'ตารางวอร์ดต้นสังกัดต้องขึ้นป้าย crossUnitCellsMap');
+
+        const homeNotifs = cwStorage.getNotificationOutbox({ unitId: 'HOME-W', limit: 20 });
+        assert.ok(homeNotifs.some(n => n.event_type === 'CROSS_WARD_APPROVED_HOME_NOTICE' && n.recipient_staff_id === headHome.staff_id), 'ต้องส่งแจ้งเตือนให้หัวหน้าวอร์ดต้นสังกัดทราบ');
+
+        // ตรวจ /api/nurse/me-roster รวมเวรข้ามวอร์ด + ชั่วโมงรวมทุกวอร์ด
+        const meCw = await requestJson(cwBase, `/api/nurse/me-roster?staffId=${encodeURIComponent(srRn.staff_id)}&month=${cwMonth}`, { token: srTok });
+        assert.strictEqual(meCw.status, 200);
+        assert.strictEqual(meCw.json.dayAvailability[dOffReplace].isCrossWard, true);
+        assert.strictEqual(meCw.json.dayAvailability[dOffReplace].myUnitId, 'TARGET-W');
+        assert.strictEqual(meCw.json.myCrossWardSummary.cross_ward_shifts, 1);
+        assert.strictEqual(meCw.json.myCrossWardSummary.combined_total_hours, meCw.json.myStats.total_hours + 12);
+        assert.ok(meCw.json.myRequests.some(r => r.swap_id === cwSwapId && r.request_type === 'CROSS_WARD_SHIFT'));
+
+        // 37G. Anti-Burnout: เหลือวันหยุดจริงต่ำกว่า 4 วัน/เดือนต้องถูกบล็อก
+        const { getMonthDays } = require('../src/services/rosterValidator');
+        const cwDays = getMonthDays(cwMonth).days;
+        const rnDaysToFill = cwDays.slice(0, cwDays.length - 4); // ทำงานเหลือวันหยุด 4 วันพอดี
+        for (const d of rnDaysToFill) {
+          cwStorage.upsertRosterCell({ unit_id: 'HOME-W', staff_id: regRn.staff_id, work_date: d, shift_code: d.endsWith('0') ? 'N' : 'D', roster_status: 'DRAFT' });
+        }
+        const restDayTry = cwDays[cwDays.length - 1];
+        const blockBurnout = await requestJson(cwBase, '/api/swaps', {
+          method: 'POST', token: rnTok,
+          body: JSON.stringify({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: regRn.staff_id, requester_date: restDayTry, requester_shift_code: 'D', source: 'NURSE_PORTAL' })
+        });
+        assert.strictEqual(blockBurnout.status, 400);
+        assert.strictEqual(blockBurnout.json.code, 'MIN_MONTHLY_REST_DAYS_VIOLATED', 'ต้องบล็อกเมื่อรับเวรแล้วเหลือวันหยุดน้อยกว่า 4 วัน/เดือน');
+
+        // 37H. UI Feature-Presence Guard ทั้ง Desktop, /nurse และ /admin
+        const [idxHtmlCw, nurseHtmlCw, adminHtmlCw] = await Promise.all([
+          (await fetch(`${cwBase}/`)).text(),
+          (await fetch(`${cwBase}/nurse`)).text(),
+          (await fetch(`${cwBase}/admin`)).text()
+        ]);
+        assert.ok(idxHtmlCw.includes('id="card-cross-ward-policy"') && idxHtmlCw.includes('cross-ward-policy-ui.js'));
+        assert.ok(nurseHtmlCw.includes('id="np-panel-crossward"') && nurseHtmlCw.includes('data-np-tab="crossward"'));
+        assert.ok(adminHtmlCw.includes('data-type-filter="CROSS_WARD_SHIFT"'));
+
+        console.log('✅ 37. ระบบตลาดเวรว่าง & ขอขึ้นเวรข้ามวอร์ด (Cross-Ward Open Shift: อนุมัติ 1 ชั้น, ยกเว้น New RN/PN, เกณฑ์ ICU, เวรปกติ Cost Center, ทับ OFF & วันหยุด ≥4 วัน/ด.) ผ่าน 100%');
+      } finally {
+        await new Promise(resolve => cwServer.close(resolve));
+        try {
+          if (cwStorage.sqliteDb) cwStorage.sqliteDb.close();
+          fs.rmSync(cwTmpDir, { recursive: true, force: true });
+        } catch (e) {}
+      }
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 36 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 37 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

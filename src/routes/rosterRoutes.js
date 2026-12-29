@@ -6,6 +6,7 @@
 const {
   DUTY_ROLE_LABELS,
   loadShiftHeadcountPolicy,
+  loadCrossWardPolicy,
   resolveHospitalName,
   getPublicPolicySummary
 } = require('../config/rosterPolicy');
@@ -117,6 +118,7 @@ async function handleRosterRoutes(req, res, ctx) {
       booking_open_hour: horizonPolicy.openHour
     };
     const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
+    const crossWardPolicy = loadCrossWardPolicy(storage);
     sendJson(res, 200, {
       success: true,
       hospitalName: publicSettings.hospital_name,
@@ -126,7 +128,8 @@ async function handleRosterRoutes(req, res, ctx) {
       autoApprovePolicy: loadAutoApprovePolicy(storage),
       fairTierPolicy: loadFairTierPolicy(storage),
       shiftHeadcountPolicy,
-      policy: getPublicPolicySummary(horizonPolicy, shiftHeadcountPolicy),
+      crossWardPolicy,
+      policy: getPublicPolicySummary(horizonPolicy, shiftHeadcountPolicy, crossWardPolicy),
       skillsByType: storage.getSkillsByType ? storage.getSkillsByType() : { RN: [], PN: [] },
       mealGroups: storage.getMealGroups ? storage.getMealGroups({ includeInactive: true }) : [],
       compensationPolicy: storage.getCompensationPolicy ? storage.getCompensationPolicy() : {},

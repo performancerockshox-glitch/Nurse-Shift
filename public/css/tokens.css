@@ -1,0 +1,126 @@
+/* ============================================================================
+   Single Source of Truth (SSOT) — Design Tokens, Typography & Z-Index Scale
+   ใช้ร่วมกันทั้งระบบ Desktop (/) และ Mobile (/mobile, /nurse, /admin)
+   ============================================================================ */
+
+@font-face {
+  font-family: 'Sukhumvit Set';
+  src: local('Sukhumvit Set Light'),
+    local('SukhumvitSet-Light'),
+    local('Sukhumvit Light'),
+    url('/fonts/prompt-300.ttf') format('truetype');
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sukhumvit Set';
+  src: local('Sukhumvit Set'),
+    local('Sukhumvit Set Text'),
+    local('SukhumvitSet-Text'),
+    local('Sukhumvit'),
+    url('/fonts/prompt-400.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sukhumvit Set';
+  src: local('Sukhumvit Set Medium'),
+    local('SukhumvitSet-Medium'),
+    local('Sukhumvit Medium'),
+    url('/fonts/prompt-500.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sukhumvit Set';
+  src: local('Sukhumvit Set Semi Bold'),
+    local('SukhumvitSet-SemiBold'),
+    local('Sukhumvit SemiBold'),
+    url('/fonts/prompt-600.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sukhumvit Set';
+  src: local('Sukhumvit Set Bold'),
+    local('SukhumvitSet-Bold'),
+    local('Sukhumvit Bold'),
+    url('/fonts/prompt-700.ttf') format('truetype');
+  font-weight: 700 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Typography */
+  --font-main: 'Sukhumvit Set', 'Sukhumvit', 'Anuphan', 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Core Neutral Palette */
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --border: #cbd5e1;
+  --border-soft: #e2e8f0;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --muted: #64748b;
+
+  /* Brand & Semantic Colors */
+  --primary: #0284c7;
+  --primary-dark: #0369a1;
+  --primary-soft: #eff6ff;
+  --primary-border: #bfdbfe;
+  --danger: #dc2626;
+  --danger-dark: #b91c1c;
+  --warning: #d97706;
+  --warn: #f59e0b;
+  --success: #16a34a;
+  --success-dark: #15803d;
+
+  /* Clinical Role & Shift Palette (RN / PN / D / N) */
+  --rn-bg: #eff6ff;
+  --rn-border: #93c5fd;
+  --rn-text: #1d4ed8;
+  --pn-bg: #ecfdf5;
+  --pn-border: #6ee7b7;
+  --pn-text: #047857;
+  --day-bg: #e0f2fe;
+  --day-text: #0369a1;
+  --night-bg: #e0e7ff;
+  --night-text: #3730a3;
+
+  /* Radii & Elevation */
+  --radius: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --shadow-card: 0 12px 32px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03);
+
+  /* Unified Z-Index Layering Scale (Zero Overlap Conflict) */
+  --z-sticky: 20;
+  --z-drawer: 30;
+  --z-header: 40;
+  --z-nav: 60;
+  --z-dropdown: 85;
+  --z-context-menu: 95;
+  --z-tooltip: 98;
+  --z-dropdown-modal: 150;
+  --z-dropdown-top: 300;
+  --z-sheet-backdrop: 900;
+  --z-sheet: 910;
+  --z-modal: 1000;
+  --z-modal-top: 1250;
+  --z-popover: 2000;
+  --z-popover-top: 2100;
+  --z-chart-tooltip: 2200;
+  --z-toast: 3000;
+  --z-picker: 4000;
+  --z-picker-portal: 4100;
+}

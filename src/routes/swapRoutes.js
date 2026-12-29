@@ -27,6 +27,11 @@ const {
   evaluateAutoApproveEligibility
 } = require('../services/autoApprovePolicyService');
 const { inspectSwapCellCollision } = require('../services/publishRosterService');
+const {
+  getStaffHomeUnitIds,
+  checkCrossWardEligibility,
+  notifyHomeWardHeadsAfterApproval
+} = require('../services/crossWardShiftService');
 
 function createSwapReviewDecisionApplier({ storage, getCurrentAuth, logAudit }) {
   return function applySwapReviewDecision({
@@ -137,6 +142,33 @@ function createSwapReviewDecisionApplier({ storage, getCurrentAuth, logAudit }) 
             note: `อนุมัติจองเวรล่วงหน้า: ${swap.reason}`
           });
         }
+      } else if (swap.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
+        const requester = storage.getStaffById(swap.requester_staff_id);
+        const crossCheck = checkCrossWardEligibility({
+          storage,
+          staff: requester,
+          targetUnit: unit,
+          workDate: swap.requester_date,
+          shiftCode: swap.requester_shift_code,
+          excludeSwapId: swap.swap_id
+        });
+        if (!crossCheck.valid) {
+          return { ok: false, statusCode: 409, code: crossCheck.code, message: crossCheck.message };
+        }
+        const homeUnitId = getStaffHomeUnitIds(requester)[0] || '';
+        const homeUnitName = homeUnitId ? (storage.getUnitById(homeUnitId)?.unit_name || homeUnitId) : 'ไม่ระบุสังกัด';
+        // กติกาโรงพยาบาล: ลงเป็นเวรปกติไม่นับ OT และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
+        storage.upsertRosterCell({
+          unit_id: swap.unit_id,
+          staff_id: swap.requester_staff_id,
+          work_date: swap.requester_date,
+          shift_code: swap.requester_shift_code,
+          duty_role: 'BEDSIDE',
+          is_overtime: false,
+          ot_in_quota: false,
+          roster_status: ROSTER_STATUS.SWAPPED,
+          note: `ขึ้นเวรข้ามวอร์ด (จาก ${homeUnitName})${swap.reason ? `: ${swap.reason}` : ''}`
+        });
       } else {
         const requester = storage.getStaffById(swap.requester_staff_id);
         const target = storage.getStaffById(swap.target_staff_id);
@@ -227,6 +259,20 @@ function createSwapReviewDecisionApplier({ storage, getCurrentAuth, logAudit }) 
       message: `คำขอ ${updated.swap_id} (${updated.request_type} วันที่ ${updated.requester_date}) ${isApproved ? 'ได้รับการอนุมัติและลงตารางแล้ว' : `ถูกปฏิเสธ${updated.review_note ? `: ${updated.review_note}` : ''}`}`,
       payload: { swap_id: updated.swap_id, status: updated.status, work_date: updated.requester_date }
     });
+    if (isApproved && updated.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
+      const reqStaff = storage.getStaffById(updated.requester_staff_id);
+      if (reqStaff) {
+        notifyHomeWardHeadsAfterApproval({
+          storage,
+          staff: reqStaff,
+          targetUnit: unit,
+          workDate: updated.requester_date,
+          shiftCode: updated.requester_shift_code,
+          swapId: updated.swap_id,
+          reviewedBy: updated.reviewed_by
+        });
+      }
+    }
 
     return { ok: true, data: updated };
   };
@@ -262,14 +308,21 @@ async function handleSwapRoutes(req, res, ctx) {
       for (const unitItem of storage.getUnits()) unitMap[unitItem.unit_id] = unitItem;
       const list = storage.getSwaps(query.unitId || null)
         .filter(swapItem => !allowedUnits || allowedUnits.has(swapItem.unit_id))
-        .map(swapItem => ({
-          ...swapItem,
-          unit_name: unitMap[swapItem.unit_id]?.unit_name || swapItem.unit_id || '-',
-          requester_name: staffMap[swapItem.requester_staff_id]?.full_name || swapItem.requester_staff_id,
-          requester_type: staffMap[swapItem.requester_staff_id]?.staff_type || '',
-          target_name: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.full_name || swapItem.target_staff_id) : '-',
-          target_type: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.staff_type || '') : ''
-        }));
+        .map(swapItem => {
+          const reqStaff = staffMap[swapItem.requester_staff_id];
+          const homeUnitId = reqStaff ? (getStaffHomeUnitIds(reqStaff)[0] || '') : '';
+          return {
+            ...swapItem,
+            unit_name: unitMap[swapItem.unit_id]?.unit_name || swapItem.unit_id || '-',
+            home_unit_id: homeUnitId,
+            home_unit_name: homeUnitId ? (unitMap[homeUnitId]?.unit_name || homeUnitId) : '-',
+            requester_name: reqStaff?.full_name || swapItem.requester_staff_id,
+            requester_type: reqStaff?.staff_type || '',
+            requester_ladder: reqStaff?.clinical_ladder || '',
+            target_name: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.full_name || swapItem.target_staff_id) : '-',
+            target_type: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.staff_type || '') : ''
+          };
+        });
       sendJson(res, 200, { success: true, data: list });
       return true;
     }
@@ -531,7 +584,70 @@ async function handleSwapRoutes(req, res, ctx) {
         return true;
       }
 
-      // โหมดที่ 3: ขอแลกเวร (SWAP)
+      // โหมดที่ 3: ขอขึ้นเวรข้ามวอร์ด (CROSS_WARD_SHIFT — อนุมัติ 1 ชั้นโดยหัวหน้าวอร์ดปลายทาง, ลงปกติไม่นับ OT)
+      if (reqType === REQUEST_TYPES.CROSS_WARD_SHIFT) {
+        const targetUnitId = String(body.unit_id || body.target_unit_id || '').trim();
+        const targetUnit = targetUnitId ? storage.getUnitById(targetUnitId) : null;
+        if (!targetUnit) {
+          sendJson(res, 400, { success: false, code: 'TARGET_UNIT_NOT_FOUND', message: 'กรุณาระบุหอผู้ป่วย/แผนกปลายทางที่ต้องการขอขึ้นเวรข้ามวอร์ด' });
+          return true;
+        }
+        if (!body.requester_date) {
+          sendJson(res, 400, { success: false, message: 'กรุณาระบุวันที่ต้องการขอขึ้นเวรข้ามวอร์ด' });
+          return true;
+        }
+        const crossShift = String(body.requester_shift_code || 'D').toUpperCase();
+        const crossCheck = checkCrossWardEligibility({
+          storage,
+          staff: requester,
+          targetUnit,
+          workDate: body.requester_date,
+          shiftCode: crossShift
+        });
+        if (!crossCheck.valid) {
+          const denyStatus = crossCheck.code === 'CROSS_WARD_LADDER_BLOCKED' || crossCheck.code === 'CROSS_WARD_LADDER_REQUIREMENT_NOT_MET' || crossCheck.code === 'CROSS_WARD_SKILL_REQUIRED' ? 403 : 400;
+          sendJson(res, denyStatus, {
+            success: false,
+            code: crossCheck.code,
+            message: crossCheck.message
+          });
+          return true;
+        }
+
+        const homeUnitId = getStaffHomeUnitIds(requester)[0] || '';
+        const homeUnitName = homeUnitId ? (storage.getUnitById(homeUnitId)?.unit_name || homeUnitId) : 'ไม่ระบุสังกัด';
+        const created = storage.createSwapRequest({
+          unit_id: targetUnit.unit_id,
+          request_type: REQUEST_TYPES.CROSS_WARD_SHIFT,
+          requester_staff_id: requester.staff_id,
+          requester_date: body.requester_date,
+          requester_end_date: body.requester_date,
+          requester_shift_code: crossShift,
+          reason: body.reason || `ขอขึ้นเวรข้ามวอร์ดจาก ${homeUnitName}`
+        });
+        storage.addAuditLog({
+          action: REQUEST_TYPES.CROSS_WARD_SHIFT,
+          actor: requester.full_name,
+          unit_id: targetUnit.unit_id,
+          detail: `${requester.full_name} (${requester.staff_type} • จาก ${homeUnitName}) ขอขึ้นเวร ${crossShift} ข้ามวอร์ดที่ ${targetUnit.unit_name} วันที่ ${created.requester_date}`
+        });
+        sendJson(res, 200, {
+          success: true,
+          autoApproved: false,
+          crossWardMeta: {
+            home_unit_id: homeUnitId,
+            home_unit_name: homeUnitName,
+            target_unit_id: targetUnit.unit_id,
+            target_unit_name: targetUnit.unit_name,
+            will_replace_home_off: crossCheck.willReplaceHomeOff,
+            rest_days_after: crossCheck.restDaysAfter
+          },
+          data: created
+        });
+        return true;
+      }
+
+      // โหมดที่ 4: ขอแลกเวร (SWAP)
       const target = storage.getStaffById(body.target_staff_id);
       const check = validateSwapRequest({
         requester,
@@ -581,7 +697,7 @@ async function handleSwapRoutes(req, res, ctx) {
 
     const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
     const pendingSwaps = storage.getSwaps(unitId || null)
-      .filter(s => (!allowedUnits || allowedUnits.has(s.unit_id)) && s.status === SWAP_STATUS.PENDING && (!monthFilter || String(s.requester_date || '').startsWith(monthFilter) || String(s.requester_end_date || '').startsWith(monthFilter)))
+      .filter(s => (!allowedUnits || allowedUnits.has(s.unit_id)) && s.status === SWAP_STATUS.PENDING && s.request_type !== REQUEST_TYPES.CROSS_WARD_SHIFT && (!monthFilter || String(s.requester_date || '').startsWith(monthFilter) || String(s.requester_end_date || '').startsWith(monthFilter)))
       .sort((a, b) => {
         const ta = String(a.created_at || '');
         const tb = String(b.created_at || '');

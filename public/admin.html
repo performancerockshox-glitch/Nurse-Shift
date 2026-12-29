@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#eef2f9" />
   <title>อนุมัติเวรพยาบาล (Mobile Admin) — Smart Nurse Roster</title>
-  <link rel="stylesheet" href="/css/mobile-shared.css?v=20261225kpiunified" />
-  <link rel="stylesheet" href="/css/admin-portal.css?v=20261225kpiunified" />
+  <link rel="stylesheet" href="/css/tokens.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/mobile-shared.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/admin-portal.css?v=20261229ssot1" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
-  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261225dtfloat" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261229ssot1" />
 </head>
 <body>
   <!-- ==================== VIEW 1: ADMIN / HEAD NURSE LOGIN (Unified via /mobile) ==================== -->
@@ -226,6 +227,7 @@
           <button type="button" class="filter-pill active" data-type-filter="ALL">ทุกประเภท</button>
           <button type="button" class="filter-pill" data-type-filter="SHIFT_BOOKING">จองเวร D/N</button>
           <button type="button" class="filter-pill" data-type-filter="PRE_OFF_REQUEST">ขอหยุด/ลา</button>
+          <button type="button" class="filter-pill" data-type-filter="CROSS_WARD_SHIFT">ข้ามวอร์ด</button>
           <button type="button" class="filter-pill" data-type-filter="SWAP">ขอแลกเวร</button>
         </div>
       </section>
@@ -385,9 +387,9 @@
   <!-- Toast Container -->
   <div id="ap-toast-container" class="ap-toast-container"></div>
 
-  <script src="/js/ui-utils.js?v=20261229sec1"></script>
+  <script src="/js/ui-utils.js?v=20261229cw1"></script>
   <script src="/js/auth-session.js?v=20261222ssot"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
-  <script src="/js/admin-portal.js?v=20261229sec1"></script>
+  <script src="/js/admin-portal.js?v=20261229cw1"></script>
 </body>
 </html>

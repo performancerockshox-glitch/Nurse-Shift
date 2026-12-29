@@ -51,7 +51,7 @@ function getPendingBookingsMapForStaff({ storage, staffId, startDate, endDate, e
     s => s.status === 'PENDING' && s.requester_staff_id === staffId && s.swap_id !== excludeSwapId
   );
   for (const req of pendingList) {
-    if (req.request_type === 'SHIFT_BOOKING' && req.requester_date >= startDate && req.requester_date <= endDate) {
+    if ((req.request_type === 'SHIFT_BOOKING' || req.request_type === 'CROSS_WARD_SHIFT') && req.requester_date >= startDate && req.requester_date <= endDate) {
       map[req.requester_date] = String(req.requester_shift_code || '').toUpperCase();
     } else if (req.request_type === 'PRE_OFF_REQUEST') {
       const ds = enumerateDateRange(req.requester_date, req.requester_end_date || req.requester_date);

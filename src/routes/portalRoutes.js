@@ -12,8 +12,10 @@
 const {
   RULES,
   SYSTEM_DEFAULTS,
+  REQUEST_TYPES,
   getDayOfWeekOffCap,
   loadShiftHeadcountPolicy,
+  loadCrossWardPolicy,
   resolveHospitalName,
   getPublicPolicySummary
 } = require('../config/rosterPolicy');
@@ -26,13 +28,20 @@ const {
   checkShiftTotalQuotaRule,
   checkOffDaysRules,
   checkOffPolicyCapOnApprove,
-  validateSwapRequest
+  validateSwapRequest,
+  evaluateUnitMonthRoster
 } = require('../services/rosterValidator');
 const {
   loadAutoApprovePolicy,
   isAutoApprovedSwapRecord,
   canSelfCancelSwap
 } = require('../services/autoApprovePolicyService');
+const {
+  getStaffHomeUnitIds,
+  countMonthlyRestDaysAcrossUnits,
+  checkCrossWardEligibility
+} = require('../services/crossWardShiftService');
+const { loadFairTierPolicy } = require('../services/fairTierPolicyService');
 
 async function handlePortalRoutes(req, res, ctx) {
   const {
@@ -285,9 +294,12 @@ async function handlePortalRoutes(req, res, ctx) {
     };
 
     const staffNameMap = {};
-    for (const s of full.allUnitStaff) staffNameMap[s.staff_id] = s.full_name;
+    for (const s of storage.getStaff()) staffNameMap[s.staff_id] = s.full_name;
+    const unitNameMap = {};
+    for (const u of storage.getUnits({ includeInactive: true })) unitNameMap[u.unit_id] = u.unit_name;
 
-    const allUnitSwaps = storage.getSwaps(unit.unit_id);
+    const allGlobalSwaps = storage.getSwaps(null);
+    const allUnitSwaps = allGlobalSwaps.filter(sw => sw.unit_id === unit.unit_id);
     const fifo = computeFifoBookingQueue({
       storage,
       unit,
@@ -296,15 +308,115 @@ async function handlePortalRoutes(req, res, ctx) {
       swaps: allUnitSwaps
     });
 
+    // ดึงเวรที่ไปช่วยข้ามวอร์ดในเดือนนี้เพื่อแสดงบนปฏิทินและรวมยอดชั่วโมง/ค่าตอบแทนจริงตาม Cost Center
+    const allMonthStaffRows = storage.getRosterRange({
+      startDate: days[0],
+      endDate: days[days.length - 1]
+    }).filter(r => r.staff_id === staff.staff_id);
+    const crossWardCells = {};
+    const crossWardUnitIds = new Set();
+    for (const row of allMonthStaffRows) {
+      if (row.unit_id !== unit.unit_id && row.work_date >= days[0] && row.work_date <= days[days.length - 1]) {
+        crossWardUnitIds.add(row.unit_id);
+        crossWardCells[row.work_date] = {
+          unit_id: row.unit_id,
+          unit_name: unitNameMap[row.unit_id] || row.unit_id,
+          shift_code: row.shift_code,
+          duty_role: row.duty_role || '',
+          assigned_zone: row.assigned_zone || '',
+          is_overtime: Boolean(row.is_overtime),
+          note: row.note || ''
+        };
+      }
+    }
+
+    const crossWardBreakdown = [];
+    let crossWardD = 0;
+    let crossWardN = 0;
+    let crossWardOt = 0;
+    let crossWardHolWork = 0;
+    let crossWardHours = 0;
+    let crossWardAllowance = 0;
+    if (crossWardUnitIds.size > 0) {
+      const cwShiftMap = storage.getShiftMap();
+      const cwQuotaMap = storage.getMonthlyQuotasMap(monthStr);
+      const cwHolMap = storage.getHolidaysMap({ startDate: days[0], endDate: days[days.length - 1], activeOnly: true });
+      const cwMealMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
+      const cwCompPol = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+      const cwFairPol = loadFairTierPolicy(storage);
+      const cwHcPol = loadShiftHeadcountPolicy(storage);
+      for (const cwUid of crossWardUnitIds) {
+        const cwUnit = storage.getUnitById(cwUid);
+        if (!cwUnit) continue;
+        const cwEntries = allMonthStaffRows.filter(r => r.unit_id === cwUid);
+        const cwEval = evaluateUnitMonthRoster({
+          unit: cwUnit,
+          staffList: [staff],
+          rosterEntries: cwEntries,
+          shiftMap: cwShiftMap,
+          monthStr,
+          quotaMap: cwQuotaMap,
+          dailyShiftQuotaMap: storage.getDailyShiftQuotasMap(cwUid, days[0], days[days.length - 1]),
+          holidayMap: cwHolMap,
+          mealGroupMap: cwMealMap,
+          compensationPolicy: cwCompPol,
+          fairTierPolicy: cwFairPol,
+          shiftHeadcountPolicy: cwHcPol
+        });
+        const cwStat = cwEval.staffStats.find(s => s.staff_id === staff.staff_id);
+        if (!cwStat) continue;
+        crossWardD += Number(cwStat.count_d || 0);
+        crossWardN += Number(cwStat.count_n || 0);
+        crossWardOt += Number(cwStat.count_ot || 0);
+        crossWardHolWork += Number(cwStat.count_holiday_work || 0);
+        crossWardHours += Number(cwStat.total_hours || 0);
+        crossWardAllowance += Number(cwStat.total_allowance || 0);
+        crossWardBreakdown.push({
+          unit_id: cwUid,
+          unit_name: cwUnit.unit_name,
+          count_d: Number(cwStat.count_d || 0),
+          count_n: Number(cwStat.count_n || 0),
+          count_ot: Number(cwStat.count_ot || 0),
+          total_hours: Number(cwStat.total_hours || 0),
+          total_allowance: Number(cwStat.total_allowance || 0)
+        });
+      }
+    }
+    const crossWardPolicy = loadCrossWardPolicy(storage);
+    const restDayInfo = countMonthlyRestDaysAcrossUnits({ storage, staffId: staff.staff_id, monthStr });
+    const myCrossWardSummary = {
+      cross_ward_d: crossWardD,
+      cross_ward_n: crossWardN,
+      cross_ward_shifts: crossWardD + crossWardN,
+      cross_ward_ot: crossWardOt,
+      cross_ward_holiday_work: crossWardHolWork,
+      cross_ward_hours: crossWardHours,
+      cross_ward_allowance: crossWardAllowance,
+      combined_count_d: Number(myStats.count_d || 0) + crossWardD,
+      combined_count_n: Number(myStats.count_n || 0) + crossWardN,
+      combined_total_hours: Number(myStats.total_hours || 0) + crossWardHours,
+      combined_total_allowance: Number(myStats.total_allowance || 0) + crossWardAllowance,
+      rest_days_remaining: restDayInfo.restDaysRemaining,
+      min_monthly_rest_days: crossWardPolicy.min_monthly_rest_days,
+      breakdown: crossWardBreakdown
+    };
+
     const autoApprovePolicy = loadAutoApprovePolicy(storage);
-    const myRequests = allUnitSwaps
-      .filter(sw => sw.requester_staff_id === staff.staff_id || sw.target_staff_id === staff.staff_id)
+    const homeUnitIdForReq = getStaffHomeUnitIds(staff)[0] || unit.unit_id;
+    const myRequests = allGlobalSwaps
+      .filter(sw => (
+        (sw.unit_id === unit.unit_id || sw.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) &&
+        (sw.requester_staff_id === staff.staff_id || sw.target_staff_id === staff.staff_id)
+      ))
       .map(sw => ({
         ...sw,
+        unit_name: unitNameMap[sw.unit_id] || sw.unit_id,
+        home_unit_id: homeUnitIdForReq,
+        home_unit_name: unitNameMap[homeUnitIdForReq] || homeUnitIdForReq,
         is_requester: sw.requester_staff_id === staff.staff_id,
         requester_name: staffNameMap[sw.requester_staff_id] || sw.requester_staff_id,
         target_name: sw.target_staff_id ? (staffNameMap[sw.target_staff_id] || sw.target_staff_id) : '-',
-        fifo_queue: fifo.bySwapId[sw.swap_id] || null,
+        fifo_queue: sw.unit_id === unit.unit_id ? (fifo.bySwapId[sw.swap_id] || null) : null,
         is_auto_approved: isAutoApprovedSwapRecord(sw),
         can_self_cancel: canSelfCancelSwap({ storage, swap: sw, staffId: staff.staff_id, policy: autoApprovePolicy })
       }));
@@ -321,7 +433,10 @@ async function handlePortalRoutes(req, res, ctx) {
           swap_id: sw.swap_id,
           request_type: sw.request_type,
           shift_code: sw.requester_shift_code,
-          reason: sw.reason
+          reason: sw.reason,
+          unit_id: sw.unit_id,
+          unit_name: sw.unit_name,
+          is_cross_ward: sw.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT
         };
       }
     }
@@ -336,6 +451,9 @@ async function handlePortalRoutes(req, res, ctx) {
       const dq = hm?.dailyQuotaMeta;
       const horizonDay = checkHorizon(iso);
       const cell = myCells[iso] || null;
+      const cwCell = crossWardCells[iso] || null;
+      const effectiveCell = cwCell || cell;
+      const isCrossWardDay = Boolean(cwCell);
       const myPending = pendingByDate[iso] || null;
 
       // นับโควตาคงเหลือเฉพาะสาย RN หรือ PN ของพยาบาลคนนี้ (รวมคำขอ PENDING ของเพื่อนในแผนก)
@@ -403,6 +521,13 @@ async function handlePortalRoutes(req, res, ctx) {
         canRequestOff = false;
         blockReasonD = blockReasonN = blockReasonOff = horizonDay.message;
         blockCodeD = blockCodeN = blockCodeOff = horizonDay.code;
+      } else if (isCrossWardDay) {
+        canBookD = false;
+        canBookN = false;
+        canRequestOff = false;
+        const cwMsg = `มีเวรข้ามวอร์ด (${cwCell.shift_code}) ที่แผนก ${cwCell.unit_name} ในวันนี้แล้ว`;
+        blockReasonD = blockReasonN = blockReasonOff = cwMsg;
+        blockCodeD = blockCodeN = blockCodeOff = 'CROSS_WARD_ALREADY_ASSIGNED';
       } else if (myPending) {
         canBookD = false;
         canBookN = false;
@@ -454,11 +579,14 @@ async function handlePortalRoutes(req, res, ctx) {
         iso,
         dayNameThai: dq?.dayNameThai || dowInfo.dayNameThai,
         holiday: full.holidayMap[iso] || null,
-        myShift: cell?.shift_code || '',
-        myRole: cell?.duty_role || '',
-        myZone: cell?.assigned_zone || '',
-        myIsOt: Boolean(cell?.is_overtime),
-        myNote: cell?.note || '',
+        myShift: effectiveCell?.shift_code || '',
+        myRole: effectiveCell?.duty_role || '',
+        myZone: effectiveCell?.assigned_zone || '',
+        myIsOt: Boolean(effectiveCell?.is_overtime),
+        myNote: effectiveCell?.note || '',
+        isCrossWard: isCrossWardDay,
+        myUnitId: isCrossWardDay ? cwCell.unit_id : unit.unit_id,
+        myUnitName: isCrossWardDay ? cwCell.unit_name : unit.unit_name,
         pendingReq: myPending,
         quotaD: { current: usedD, min: minD, max: maxD, remaining: Math.max(0, maxD - usedD) },
         quotaN: { current: usedN, min: minN, max: maxN, remaining: Math.max(0, maxN - usedN) },
@@ -504,8 +632,9 @@ async function handlePortalRoutes(req, res, ctx) {
       isBeyondAdvanceLimit: full.isBeyondAdvanceLimit,
       advanceLimitMessage: full.advanceLimitMessage,
       isPublished: full.isPublished,
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage), crossWardPolicy),
       autoApprovePolicy,
+      crossWardPolicy,
       fairTierPolicy: full.fairTierPolicy,
       standardMonthlyHours: full.evaluation.standardMonthlyHours || 0,
       standardWorkdays: full.evaluation.standardWorkdays || 0,
@@ -538,7 +667,9 @@ async function handlePortalRoutes(req, res, ctx) {
       shifts: storage.getShifts(),
       holidayMap: full.holidayMap,
       myCells,
+      crossWardCells,
       myStats,
+      myCrossWardSummary,
       fairnessInfo: (() => {
         const cD = Number(myStats.count_d || 0);
         const cN = Number(myStats.count_n || 0);
@@ -817,6 +948,10 @@ async function handlePortalRoutes(req, res, ctx) {
       }
     }
 
+    const unitMapAll = {};
+    for (const u of units) unitMapAll[u.unit_id] = u;
+    const crossWardPolAdmin = loadCrossWardPolicy(storage);
+
     const unitSwaps = allSwapsGlobal.filter(sw => sw.unit_id === unit.unit_id);
     const adminFifo = computeFifoBookingQueue({
       storage,
@@ -905,6 +1040,24 @@ async function handlePortalRoutes(req, res, ctx) {
             blockCode = capChk.code;
             blockReason = capChk.message;
           }
+        } else if (sw.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
+          const cwChk = checkCrossWardEligibility({
+            storage,
+            staff: reqStaff,
+            targetUnit: unit,
+            workDate: dStr,
+            shiftCode: sw.requester_shift_code,
+            policy: crossWardPolAdmin,
+            excludeSwapId: sw.swap_id
+          });
+          const homeUid = getStaffHomeUnitIds(reqStaff)[0] || '';
+          const homeName = homeUid ? (unitMapAll[homeUid]?.unit_name || homeUid) : 'ไม่ระบุสังกัด';
+          quotaSnapshot = `ข้ามวอร์ดจาก ${homeName} • เวร ${sw.requester_shift_code} (ปกติ ไม่นับ OT)`;
+          if (!cwChk.valid) {
+            canApprove = false;
+            blockCode = cwChk.code;
+            blockReason = cwChk.message;
+          }
         } else {
           quotaSnapshot = 'ตรวจเงื่อนไขแลกเวรสายวิชาชีพเดียวกัน';
           const swapChk = tgtStaff
@@ -925,8 +1078,12 @@ async function handlePortalRoutes(req, res, ctx) {
         }
       }
 
+      const homeUnitId = reqStaff ? (getStaffHomeUnitIds(reqStaff)[0] || '') : '';
       return {
         ...sw,
+        unit_name: unit.unit_name,
+        home_unit_id: homeUnitId,
+        home_unit_name: homeUnitId ? (unitMapAll[homeUnitId]?.unit_name || homeUnitId) : '-',
         requester_name: reqStaff?.full_name || sw.requester_staff_id,
         requester_type: reqStaff?.staff_type || '',
         requester_ladder: reqStaff?.clinical_ladder || '',
@@ -975,7 +1132,7 @@ async function handlePortalRoutes(req, res, ctx) {
 
     sendJson(res, 200, {
       success: true,
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage), crossWardPolAdmin),
       unit: { ...unit, pending_count: pendingByUnit[unit.unit_id] || 0 },
       units: units.map(u => ({
         unit_id: u.unit_id,

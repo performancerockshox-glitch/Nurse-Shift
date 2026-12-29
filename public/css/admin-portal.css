@@ -1,10 +1,5 @@
-/* Base reset, @font-face, body, login screen & mobile shell live in /css/mobile-shared.css (SSOT) */
+/* Base reset, @font-face, tokens & mobile shell live in /css/tokens.css + /css/mobile-shared.css (SSOT) */
 :root {
-  --success: #16a34a;
-  --success-dark: #15803d;
-  --danger: #dc2626;
-  --danger-dark: #b91c1c;
-  --warn: #f59e0b;
   --surface: rgba(255, 255, 255, 0.95);
   --shadow-card: 0 10px 28px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03);
 }
@@ -124,7 +119,7 @@
 .admin-header {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: var(--z-header, 40);
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid rgba(226, 232, 240, 0.9);
@@ -663,7 +658,7 @@
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-sheet-backdrop, 900);
   background: rgba(15, 23, 42, 0.45);
   display: flex;
   align-items: flex-end;
@@ -681,14 +676,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.sheet-drag-bar {
-  width: 38px;
-  height: 4px;
-  border-radius: 999px;
-  background: #cbd5e1;
-  margin: 0 auto;
 }
 
 .reject-sheet-head {
@@ -744,7 +731,7 @@
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 80;
+  z-index: var(--z-toast, 3000);
   display: flex;
   flex-direction: column;
   gap: 8px;

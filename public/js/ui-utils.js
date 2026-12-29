@@ -33,7 +33,8 @@
   const REQUEST_TYPE_LABELS = Object.freeze({
     SHIFT_BOOKING: 'ขอจองเวรล่วงหน้า',
     PRE_OFF_REQUEST: 'ขอหยุด / ลาล่วงหน้า',
-    SWAP: 'ขอแลกเวร'
+    SWAP: 'ขอแลกเวร',
+    CROSS_WARD_SHIFT: 'ขอขึ้นเวรข้ามวอร์ด'
   });
 
   const SYSTEM_NOTES = {
@@ -70,6 +71,14 @@
     DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
       counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),
       auto_fill_non_headcount: 'SKIP'
+    }),
+    DEFAULT_CROSS_WARD_POLICY: Object.freeze({
+      enabled: true,
+      blocked_ladders: Object.freeze(['NEW_RN', 'NEW_PN']),
+      allow_replace_home_off: true,
+      min_monthly_rest_days: 4,
+      default_is_overtime: false,
+      unit_rules: Object.freeze({})
     }),
     ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),
     SENIOR_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN']),

@@ -13,7 +13,7 @@
 
 .cell-context-menu {
   position: fixed;
-  z-index: 95;
+  z-index: var(--z-context-menu, 95);
   min-width: 248px;
   max-width: 296px;
   max-height: calc(100vh - 20px);
@@ -284,7 +284,7 @@
 
 .roster-rules-popover {
   position: fixed;
-  z-index: 9600;
+  z-index: var(--z-popover-top, 2100);
   width: min(1080px, calc(100vw - 24px));
   max-height: calc(100vh - 28px);
   display: flex;
@@ -516,7 +516,7 @@
 /* ==================== DRAGGABLE PERSONAL SUMMARY DETAIL POPOVER ==================== */
 .sum-detail-popover {
   position: fixed;
-  z-index: 9550;
+  z-index: var(--z-popover, 2000);
   width: min(370px, calc(100vw - 20px));
   display: flex;
   flex-direction: column;
@@ -923,7 +923,7 @@ input[type="checkbox"] {
 /* ==================== HOLIDAY HOVER POPOVER (CELL-CTX STYLE) ==================== */
 .holiday-hover-popover {
   position: fixed;
-  z-index: 96;
+  z-index: calc(var(--z-context-menu, 95) + 1);
   min-width: 248px;
   max-width: 320px;
   padding: 6px;
@@ -993,7 +993,7 @@ input[type="checkbox"] {
 /* ==================== SHIFT CELL FLOATING WHITE TOOLTIP ==================== */
 .cell-hover-tooltip {
   position: fixed;
-  z-index: 98;
+  z-index: var(--z-tooltip, 98);
   min-width: 210px;
   max-width: 330px;
   padding: 9px 12px;

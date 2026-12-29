@@ -5,13 +5,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN &amp; PN | เวร D 07:00-19:00 / N 19:00-07:00)</title>
-  <link rel="stylesheet" href="/css/app.css?v=20261229laddersub" />
-  <link rel="stylesheet" href="/css/web-popovers.css?v=20261226cleanarch" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261229secsave" />
+  <link rel="stylesheet" href="/css/tokens.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/web-popovers.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20261229ssot1" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
-  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261225dtfloat" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261229ssot1" />
 </head>
 
 <body>
@@ -2112,6 +2113,67 @@
               </div>
             </div>
 
+            <!-- Section 1D: Cross-Ward Open Shift Master Policy & Per-Ward Rules -->
+            <div class="att-master-section" id="card-cross-ward-policy">
+              <div class="att-master-sec-head">
+                <div>
+                  <div class="aa-title-row">
+                    <h3>กติกาการขอขึ้นเวรข้ามวอร์ด &amp; เกณฑ์สมรรถนะรายวอร์ด</h3>
+                    <span class="aa-status-pill is-on" id="cw-policy-status-pill">เปิดรับข้ามวอร์ด</span>
+                  </div>
+                  <p>อนุมัติ 1 ชั้นโดยหัวหน้าวอร์ดปลายทาง (แจ้งเตือนหัวหน้าวอร์ดต้นสังกัดอัตโนมัติ) • ลงเป็นเวรปกติไม่นับ OT โดยวอร์ดปลายทางจ่ายงบตาม Cost Center • ตรวจกันล้าข้ามทุกวอร์ด 100%</p>
+                </div>
+                <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                  aria-expanded="false" title="ขยาย/ย่อการตั้งค่าขึ้นเวรข้ามวอร์ด">
+                  <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                </button>
+              </div>
+              <div class="att-master-sec-body form-stack" hidden>
+                <div class="form-grid-3" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                  <label class="headcount-ladder-item" style="min-height:42px;">
+                    <input type="checkbox" id="set-cw-enabled" checked />
+                    <span><strong>เปิดระบบขอขึ้นเวรข้ามวอร์ด</strong></span>
+                  </label>
+                  <label class="headcount-ladder-item" style="min-height:42px;">
+                    <input type="checkbox" id="set-cw-replace-off" checked />
+                    <span>อนุญาตรับเวรทับวัน <strong>OFF</strong> ต้นสังกัด</span>
+                  </label>
+                  <div class="form-row" style="margin:0;">
+                    <label for="set-cw-min-rest">วันหยุดจริงขั้นต่ำคงเหลือต่อเดือน (วัน)</label>
+                    <input type="number" id="set-cw-min-rest" min="0" max="20" value="4" />
+                  </div>
+                </div>
+                <div>
+                  <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:6px;">
+                    ระดับสมรรถนะที่ยกเว้น (ห้ามขอขึ้นเวรข้ามวอร์ดเพื่อความปลอดภัยผู้ป่วย)
+                  </div>
+                  <div class="headcount-ladder-grid" id="cw-blocked-ladders-box"></div>
+                </div>
+                <div>
+                  <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:6px;">
+                    เกณฑ์เฉพาะวอร์ดปลายทาง (เช่น ICU / NICU กำหนดระดับขั้นต่ำ หรือทักษะเฉพาะทางคั่นด้วยเครื่องหมายจุลภาค)
+                  </div>
+                  <div class="table-responsive">
+                    <table class="data-table" style="font-size:12px;">
+                      <thead>
+                        <tr>
+                          <th>หอผู้ป่วย / แผนก</th>
+                          <th style="text-align:center; width:90px;">เปิดรับ</th>
+                          <th style="width:190px;">ระดับ RN ขั้นต่ำ</th>
+                          <th style="width:190px;">ระดับ PN ขั้นต่ำ</th>
+                          <th>ทักษะบังคับ (คั่นด้วย ,)</th>
+                        </tr>
+                      </thead>
+                      <tbody id="cw-unit-rules-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div class="att-sec-save-row">
+                  <button type="button" class="btn btn-sm btn-float-blue" id="btn-save-cross-ward-policy-sec">บันทึกกติกาข้ามวอร์ด</button>
+                </div>
+              </div>
+            </div>
+
             <!-- Section 2: Presets & Shortcut Header -->
             <div class="att-master-section">
               <div class="att-master-sec-head">
@@ -3692,7 +3754,7 @@
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
-  <script src="/js/ui-utils.js?v=20261229sec1"></script>
+  <script src="/js/ui-utils.js?v=20261229cw1"></script>
   <script src="/js/auth-session.js?v=20261222ssot"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
   <script src="/js/workforce-planner.js?v=20261229clean1"></script>
@@ -3703,10 +3765,11 @@
   <script src="/js/deficit-autofill.js?v=20261228ssotfull"></script>
   <script src="/js/roster-popovers.js?v=20261229clean1"></script>
   <script src="/js/roster-matrix-renderer.js?v=20261229laddersub"></script>
-  <script src="/js/swap-queue-ui.js?v=20261229clean1"></script>
+  <script src="/js/swap-queue-ui.js?v=20261229cw1"></script>
+  <script src="/js/cross-ward-policy-ui.js?v=20261229cw1"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261229clean1"></script>
   <script src="/js/staff-accounts-ui.js?v=20261229license1"></script>
-  <script src="/js/app.js?v=20261229sec1"></script>
+  <script src="/js/app.js?v=20261229cw1"></script>
 </body>
 
 </html>

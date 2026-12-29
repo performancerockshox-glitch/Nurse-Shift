@@ -26,6 +26,7 @@ const {
   REQUEST_TYPES,
   resolveHorizonSettings,
   loadShiftHeadcountPolicy,
+  loadCrossWardPolicy,
   getPublicPolicySummary
 } = require('../config/rosterPolicy');
 const {
@@ -55,6 +56,7 @@ const { handleAttendanceRoutes } = require('./attendanceRoutes');
 const { handleDashboardRoutes } = require('./dashboardRoutes');
 const { handleDeficitFillRoutes } = require('./deficitFillRoutes');
 const { handleEnterpriseRoutes } = require('./enterpriseRoutes');
+const { handleCrossWardRoutes } = require('./crossWardRoutes');
 const {
   getClientIp,
   buildSessionCookie: buildSecureSessionCookie,
@@ -623,7 +625,7 @@ function createApiHandler(storage, config = {}) {
       if (req.method === 'GET' && pathname === '/api/policy') {
         return sendJson(res, 200, {
           success: true,
-          policy: getPublicPolicySummary(getHorizonPolicy(), loadShiftHeadcountPolicy(storage))
+          policy: getPublicPolicySummary(getHorizonPolicy(), loadShiftHeadcountPolicy(storage), loadCrossWardPolicy(storage))
         });
       }
 
@@ -719,6 +721,11 @@ function createApiHandler(storage, config = {}) {
       // 13A-4. Smart Hour-Deficit & Equitable D:N Balance Auto-Completer (Preview / Apply / Undo)
       if (pathname.startsWith('/api/roster/deficit-fill/')) {
         if (await handleDeficitFillRoutes(req, res, sharedRouteCtx)) return;
+      }
+
+      // 13A-5. Cross-Ward Open Shift Policy & Opportunities
+      if (pathname.startsWith('/api/cross-ward/')) {
+        if (await handleCrossWardRoutes(req, res, sharedRouteCtx)) return;
       }
 
       // 14. Enterprise Integration APIs (Attendance Check-in/Out Logs, SBAR Handover, Notification Outbox)

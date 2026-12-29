@@ -1,11 +1,4 @@
-/* Base reset, @font-face, body, login screen & mobile shell live in /css/mobile-shared.css (SSOT) */
-:root {
-  --primary-soft: #eff6ff;
-  --primary-border: #bfdbfe;
-  --radius-xl: 22px;
-  --radius-lg: 16px;
-  --radius-md: 12px;
-}
+/* Base reset, @font-face, tokens & mobile shell live in /css/tokens.css + /css/mobile-shared.css (SSOT) */
 
 .shift-svg-icon {
   display: inline-block;
@@ -58,7 +51,7 @@
 .portal-header {
   position: sticky;
   top: 0;
-  z-index: 40;
+  z-index: var(--z-header, 40);
   background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -1153,7 +1146,7 @@
   position: fixed;
   top: 16px;
   right: 16px;
-  z-index: 300;
+  z-index: var(--z-toast, 3000);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1185,7 +1178,7 @@
     inset: 0;
     background: rgba(15, 23, 42, 0.45);
     backdrop-filter: blur(2px);
-    z-index: 90;
+    z-index: var(--z-sheet-backdrop, 900);
     display: none;
   }
 
@@ -1199,7 +1192,7 @@
     right: 0;
     bottom: 0;
     top: auto;
-    z-index: 100;
+    z-index: var(--z-sheet, 910);
     max-height: 86vh;
     overflow-y: auto;
     border-radius: 24px 24px 0 0;
@@ -1214,11 +1207,7 @@
 
   .sheet-drag-bar {
     display: block;
-    width: 42px;
-    height: 4px;
-    border-radius: 999px;
-    background: #cbd5e1;
-    margin: 0 auto 10px;
+    margin-bottom: 10px;
   }
 
   .sheet-close-btn {
@@ -1588,4 +1577,194 @@
   .mnav-fab-btn:active {
     box-shadow: 0 4px 12px rgba(35, 179, 174, 0.32), 0 0 0 4px #ffffff;
   }
+}
+
+/* ==================== CROSS-WARD OPEN SHIFT BOARD ==================== */
+.seg-badge.cw-badge,
+.mseg-badge.cw-badge {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.cw-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cw-rest-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.cw-rest-pill.is-low {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.cw-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+}
+
+.cw-filter-bar select {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  background: #ffffff;
+  min-width: 190px;
+}
+
+.cw-opportunities-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.cw-opp-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cw-opp-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+}
+
+.cw-opp-card.is-deficit {
+  border-color: #fdba74;
+  background: linear-gradient(180deg, #fffaf5 0%, #ffffff 38%);
+}
+
+.cw-opp-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cw-opp-ward {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.cw-urgency-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cw-urgency-badge.DEFICIT {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fdba74;
+}
+
+.cw-urgency-badge.OPEN {
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.cw-opp-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.cw-opp-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cw-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+.cw-tag.is-normal {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.cw-tag.is-replace-off {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.cw-blocked-box {
+  grid-column: 1 / -1;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.cal-day-btn.is-cross-ward {
+  background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 65%);
+}
+
+.cal-cw-tag {
+  font-size: 9px;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  padding: 0 5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

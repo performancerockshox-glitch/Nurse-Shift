@@ -142,7 +142,7 @@
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  z-index: 99999;
+  z-index: var(--z-picker, 4000);
   width: 292px;
   background-color: var(--sdt-popover);
   color: var(--sdt-popover-foreground);
@@ -162,7 +162,7 @@
 
 .shadcn-dt-popover.is-portal {
   position: fixed;
-  z-index: 999999;
+  z-index: var(--z-picker-portal, 4100);
   right: auto;
   bottom: auto;
 }

@@ -542,6 +542,7 @@ function switchMainTab(tabName) {
   } else if (tabName === 'attendance-master') {
     loadHorizonPolicyCard().catch(() => { });
     renderAutoApprovePolicyCard();
+    window.CrossWardPolicyUiModule?.load().catch(() => { });
     window.AttendanceReconcileModule?.loadMasterTab().catch(() => { });
   } else if (tabName === 'workforce') {
     window.WorkforcePlannerModule?.loadTab().catch(() => { });
@@ -3340,6 +3341,11 @@ window.addEventListener('DOMContentLoaded', () => {
         refreshAllCurrentUnitViews().catch(() => { });
       }
     }
+  });
+  window.CrossWardPolicyUiModule?.init({
+    api,
+    showToast,
+    getState: () => state
   });
   bindAuthGateEvents();
   initAuthGate().catch(err => {

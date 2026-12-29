@@ -405,6 +405,14 @@ function formatRequestShiftSummary(sw) {
       chipHtml: `<span class="shift-chip ${esc(code)}">${getShiftIconSvg(code)}เวร ${esc(code)}</span>`
     };
   }
+  if (sw.request_type === 'CROSS_WARD_SHIFT') {
+    const code = sw.requester_shift_code || 'D';
+    const homeLbl = sw.home_unit_name && sw.home_unit_name !== '-' ? sw.home_unit_name : 'ไม่ระบุสังกัด';
+    return {
+      dateTxt: `วันที่ ${formatDMY(sw.requester_date)} • จาก ${homeLbl} ➔ ${sw.unit_name || '-'}`,
+      chipHtml: `<span class="shift-chip ${esc(code)}">${getShiftIconSvg(code)}ข้ามวอร์ด ${esc(code)}</span>`
+    };
+  }
   return {
     dateTxt: `${formatDMY(sw.requester_date)} ↔ ${esc(sw.target_name)} (${formatDMY(sw.target_date)})`,
     chipHtml: `<span class="shift-chip ${esc(sw.requester_shift_code)}">${getShiftIconSvg(sw.requester_shift_code)}${esc(sw.requester_shift_code)} ↔ ${getShiftIconSvg(sw.target_shift_code)}${esc(sw.target_shift_code)}</span>`

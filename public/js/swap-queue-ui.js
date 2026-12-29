@@ -416,6 +416,16 @@
             <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
             จองเวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong>
           </div>`;
+      } else if (swapItem.request_type === 'CROSS_WARD_SHIFT') {
+        const homeLbl = swapItem.home_unit_name && swapItem.home_unit_name !== '-' ? swapItem.home_unit_name : 'ไม่ระบุสังกัด';
+        typeCellHtml = `<span class="swap-type-chip is-booking">${ICONS.bookingImg(14)}<span>${esc(REQUEST_TYPE_LABELS.CROSS_WARD_SHIFT)}</span></span>`;
+        detailHtml = `
+          <div class="swap-detail-main">
+            <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
+            จาก <strong>${esc(homeLbl)}</strong> <span class="swap-pair-arrow">➔</span> <strong>${esc(swapItem.unit_name || swapItem.unit_id)}</strong>
+            • เวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong>
+            <span style="margin-left:6px; font-size:11px; color:#1d4ed8; font-weight:700;">(ปกติ ไม่นับ OT)</span>
+          </div>`;
       } else {
         typeCellHtml = `<span class="swap-type-chip is-swap">${ICONS.swapArrowsImg(14)}<span>${esc(REQUEST_TYPE_LABELS.SWAP)} [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]</span></span>`;
         detailHtml = `
@@ -538,7 +548,9 @@
           ? `ขอหยุด/ลาล่วงหน้า (${swapItem.requester_shift_code || 'OFF'})`
           : (swapItem.request_type === 'SHIFT_BOOKING'
             ? `ขอจองเวรล่วงหน้า (${swapItem.requester_shift_code || ''})`
-            : 'ขอแลกเวร');
+            : (swapItem.request_type === 'CROSS_WARD_SHIFT'
+              ? `ขอขึ้นเวรข้ามวอร์ด (${swapItem.requester_shift_code || ''})`
+              : 'ขอแลกเวร'));
         const endD = swapItem.requester_end_date || swapItem.requester_date;
         const dateTxt = swapItem.request_type === 'PRE_OFF_REQUEST' && endD !== swapItem.requester_date
           ? `${formatDMY(swapItem.requester_date)} ถึง ${formatDMY(endD)}`

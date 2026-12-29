@@ -100,7 +100,7 @@ function createVirtualStorageOverlay(baseStorage) {
  */
 function inspectSwapCellCollision({ storage, swap }) {
   if (!swap) return { status: 'EMPTY', matchedDates: [] };
-  if (swap.request_type === 'SWAP') {
+  if (swap.request_type === 'SWAP' || swap.request_type === 'CROSS_WARD_SHIFT') {
     return { status: 'SWAP_MANUAL', matchedDates: [] };
   }
 
@@ -195,11 +195,13 @@ function tryApplyPendingSwapOnVirtual({ virtualStorage, unit, swap }) {
     return { ok: false, code: 'ALREADY_REVIEWED', message: 'คำขอนี้ไม่ได้อยู่ในสถานะรออนุมัติ' };
   }
 
-  if (swap.request_type === 'SWAP') {
+  if (swap.request_type === 'SWAP' || swap.request_type === 'CROSS_WARD_SHIFT') {
     return {
       ok: false,
       code: 'SWAP_REQUIRES_MANUAL_REVIEW',
-      message: 'คำขอแลกเวร (SWAP) ต้องให้หัวหน้าพิจารณาแยกต่างหาก'
+      message: swap.request_type === 'CROSS_WARD_SHIFT'
+        ? 'คำขอขึ้นเวรข้ามวอร์ดต้องให้หัวหน้าวอร์ดปลายทางพิจารณาอนุมัติแยกต่างหาก'
+        : 'คำขอแลกเวร (SWAP) ต้องให้หัวหน้าพิจารณาแยกต่างหาก'
     };
   }
 

@@ -1,46 +1,13 @@
 /**
  * Single Source of Truth (SSOT) — Shared Mobile Base, Login, Hero Card, KPI & Bottom Nav
  * ใช้ร่วมกันเฉพาะฝั่ง Mobile: /mobile (mobile-login.html), /nurse (nurse.html), /admin (admin.html)
- * (แยกออกจากฝั่ง Web อย่างสมบูรณ์ — สี Theme และเลย์เอาต์เฉพาะหน้ายังคงอยู่ที่ nurse-portal.css / admin-portal.css)
+ * (@font-face, Core Design Tokens & Z-Index Scale live in /css/tokens.css SSOT)
  */
 
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set'), local('SukhumvitSet-Text'), url('/fonts/prompt-400.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Medium'), local('SukhumvitSet-Medium'), url('/fonts/prompt-500.ttf') format('truetype');
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set SemiBold'), local('SukhumvitSet-SemiBold'), url('/fonts/prompt-600.ttf') format('truetype');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Sukhumvit Set';
-  src: local('Sukhumvit Set Bold'), local('SukhumvitSet-Bold'), url('/fonts/prompt-700.ttf') format('truetype');
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
 :root {
-  --font-main: 'Sukhumvit Set', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --primary: #2563eb;
-  --text: #0f172a;
-  --muted: #64748b;
   --border: #e2e8f0;
   --surface: rgba(255, 255, 255, 0.94);
-  --shadow-card: 0 12px 32px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03);
 }
 
 *, *::before, *::after {
@@ -567,7 +534,7 @@ body {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 60;
+    z-index: var(--z-nav, 60);
     background: #ffffff;
     border-top: 1px solid #e2e8f0;
     border-radius: 0;
@@ -641,4 +608,13 @@ body {
   .mnav-fab-btn:active {
     transform: scale(0.93);
   }
+}
+
+/* Shared Bottom Sheet Drag Handle */
+.sheet-drag-bar {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  margin: 0 auto;
 }
