@@ -68,17 +68,19 @@
       allow_ot_above_ward_cap: false
     }),
     DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
-      counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']),
+      counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),
       auto_fill_non_headcount: 'SKIP'
     }),
-    ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']),
+    ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),
     SENIOR_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN']),
     CLINICAL_LADDER_CATALOG: Object.freeze([
       Object.freeze({ code: 'HEAD', staffType: 'RN', shortLabel: 'Head Nurse', label: 'Head Nurse — หัวหน้าหอผู้ป่วย/แผนก', rank: 1, isSenior: true }),
       Object.freeze({ code: 'SR_RN', staffType: 'RN', shortLabel: 'Senior RN', label: 'Senior RN — พยาบาลวิชาชีพอาวุโส', rank: 2, isSenior: true }),
-      Object.freeze({ code: 'NEW_RN', staffType: 'RN', shortLabel: 'New RN', label: 'New RN — พยาบาลวิชาชีพใหม่', rank: 3, isSenior: false }),
-      Object.freeze({ code: 'SR_PN', staffType: 'PN', shortLabel: 'Senior PN', label: 'Senior PN — ผู้ช่วยพยาบาลอาวุโส', rank: 4, isSenior: false }),
-      Object.freeze({ code: 'NEW_PN', staffType: 'PN', shortLabel: 'New PN', label: 'New PN — ผู้ช่วยพยาบาลใหม่', rank: 5, isSenior: false })
+      Object.freeze({ code: 'RN', staffType: 'RN', shortLabel: 'RN', label: 'RN — พยาบาลวิชาชีพปฏิบัติการ', rank: 3, isSenior: false }),
+      Object.freeze({ code: 'NEW_RN', staffType: 'RN', shortLabel: 'New RN', label: 'New RN — พยาบาลวิชาชีพใหม่', rank: 4, isSenior: false }),
+      Object.freeze({ code: 'SR_PN', staffType: 'PN', shortLabel: 'Senior PN', label: 'Senior PN — ผู้ช่วยพยาบาลอาวุโส', rank: 5, isSenior: false }),
+      Object.freeze({ code: 'PN', staffType: 'PN', shortLabel: 'PN', label: 'PN — ผู้ช่วยพยาบาลปฏิบัติการ', rank: 6, isSenior: false }),
+      Object.freeze({ code: 'NEW_PN', staffType: 'PN', shortLabel: 'New PN', label: 'New PN — ผู้ช่วยพยาบาลใหม่', rank: 7, isSenior: false })
     ]),
     DEFAULT_SHIFT_BADGE_COLORS: Object.freeze({
       D: '#0284c7',
@@ -574,6 +576,8 @@
   }
 
   const THAI_UTC_OFFSET_MS = 7 * 3600 * 1000;
+  const MS_PER_DAY = 24 * 60 * 60 * 1000;
+  const STANDARD_SHIFT_HOURS = 12;
 
   const RBAC_ROLES = Object.freeze({
     SUPER_ADMIN: 'SUPER_ADMIN',
@@ -583,6 +587,22 @@
     RN: 'RN',
     PN: 'PN'
   });
+
+  const ADMIN_ROLE_SET = Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN]));
+  const MANAGER_ROLE_SET = Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN, RBAC_ROLES.HEAD_NURSE, 'DIRECTOR']));
+
+  function resolveRoleUpper(roleOrUser) {
+    const raw = (roleOrUser && typeof roleOrUser === 'object') ? roleOrUser.rbac_role : roleOrUser;
+    return String(raw || '').trim().toUpperCase();
+  }
+
+  function isAdminRole(roleOrUser) {
+    return ADMIN_ROLE_SET.has(resolveRoleUpper(roleOrUser));
+  }
+
+  function isManagerRole(roleOrUser) {
+    return MANAGER_ROLE_SET.has(resolveRoleUpper(roleOrUser));
+  }
 
   const SWAP_STATUS = Object.freeze({
     PENDING: 'PENDING',
@@ -654,9 +674,11 @@
     const cat = getClinicalLadderCatalog();
     const hit = cat.find(x => String(x.code || '').toUpperCase() === raw);
     if (hit) return hit.shortLabel || hit.code;
-    if (['N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2'].includes(raw)) return 'Senior RN';
+    if (['N4', 'N3', 'RN4', 'RN3'].includes(raw)) return 'Senior RN';
+    if (['N2', 'RN2'].includes(raw)) return 'RN';
     if (raw === 'N1' || raw === 'RN1') return 'New RN';
-    if (['PN2', 'PN1'].includes(raw)) return 'Senior PN';
+    if (raw === 'PN2') return 'Senior PN';
+    if (raw === 'PN1') return 'PN';
     if (raw === 'PN0') return 'New PN';
     return raw;
   }
@@ -675,7 +697,11 @@
 
   global.SmartNurseUI = {
     THAI_UTC_OFFSET_MS,
+    MS_PER_DAY,
+    STANDARD_SHIFT_HOURS,
     RBAC_ROLES,
+    isAdminRole,
+    isManagerRole,
     SWAP_STATUS,
     ROSTER_STATUS,
     THAI_MONTHS_FULL,

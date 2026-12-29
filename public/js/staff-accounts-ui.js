@@ -586,11 +586,11 @@
     const roleEl = document.getElementById('st-rbac-role');
     if (type === 'PN') {
       if (prefixEl && prefixEl.value === 'พว.') prefixEl.value = 'ผช.';
-      if (ladderEl && !['SR_PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'SR_PN';
+      if (ladderEl && !['SR_PN', 'PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'PN';
       if (roleEl && roleEl.value === 'RN') roleEl.value = 'PN';
     } else {
       if (prefixEl && prefixEl.value === 'ผช.') prefixEl.value = 'พว.';
-      if (ladderEl && ['SR_PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'SR_RN';
+      if (ladderEl && ['SR_PN', 'PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'RN';
       if (roleEl && roleEl.value === 'PN') roleEl.value = 'RN';
     }
     renderSkillsMultiSelect();
@@ -623,7 +623,7 @@
     if (fromRoleChange && typeEl) {
       if (role === 'PN') {
         typeEl.value = 'PN';
-        if (ladderEl && !['SR_PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'SR_PN';
+        if (ladderEl && !['SR_PN', 'PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'PN';
         if (prefixEl && (prefixEl.value === 'พว.' || !prefixEl.value)) prefixEl.value = 'ผช.';
       } else if (role === 'HEAD_NURSE') {
         typeEl.value = 'RN';
@@ -631,7 +631,7 @@
         if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
       } else {
         typeEl.value = 'RN';
-        if (ladderEl && ['SR_PN', 'NEW_PN', 'HEAD'].includes(ladderEl.value)) ladderEl.value = 'SR_RN';
+        if (ladderEl && ['SR_PN', 'PN', 'NEW_PN', 'HEAD'].includes(ladderEl.value)) ladderEl.value = 'RN';
         if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
       }
     }
@@ -771,7 +771,7 @@
 
     if (staff) {
       document.getElementById('st-type').value = staff.staff_type || (normalizedRole === 'PN' ? 'PN' : 'RN');
-      document.getElementById('st-ladder').value = staff.clinical_ladder || (normalizedRole === 'PN' ? 'SR_PN' : 'SR_RN');
+      document.getElementById('st-ladder').value = staff.clinical_ladder || (normalizedRole === 'PN' ? 'PN' : 'RN');
       document.getElementById('st-prefix').value = staff.prefix ?? '';
       document.getElementById('st-fname').value = staff.first_name || '';
       document.getElementById('st-lname').value = staff.last_name || '';
@@ -786,7 +786,7 @@
       const isAdminOnly = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
       const parts = splitDisplayNameParts(authUser.display_name || authUser.username, isAdminOnly ? '' : (normalizedRole === 'PN' ? 'ผช.' : 'พว.'));
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'SR_PN' : 'SR_RN');
+      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN' : 'RN');
       document.getElementById('st-prefix').value = parts.prefix;
       document.getElementById('st-fname').value = parts.first_name;
       document.getElementById('st-lname').value = parts.last_name;
@@ -799,7 +799,7 @@
       setStaffModalSkills([]);
     } else {
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'SR_PN' : 'SR_RN');
+      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN' : 'RN');
       document.getElementById('st-prefix').value = normalizedRole === 'PN' ? 'ผช.' : (normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN' ? '' : 'พว.');
       document.getElementById('st-fname').value = '';
       document.getElementById('st-lname').value = '';
@@ -986,7 +986,7 @@
     const fieldsWrap = document.getElementById('horizon-settings-fields');
     if (!enabledEl || !maxMonthsEl || !openDayEl || !openHourEl) return;
 
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role);
+    const isAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const isEnabled = Boolean(enabledEl.checked);
 
     enabledEl.disabled = !isAdmin;
@@ -996,12 +996,13 @@
     if (fieldsWrap) fieldsWrap.classList.toggle('is-disabled', !isEnabled);
   }
 
-  async function saveHorizonPolicySettings() {
+  async function saveHorizonPolicySettings(scope = 'ALL') {
     if (!deps) return;
     const state = getState();
-    if (!['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role)) {
-      throw new Error('เฉพาะผู้ดูแลระบบ (ADMIN / SUPER_ADMIN) เท่านั้นที่แก้ไขกติกาจองเวรล่วงหน้าได้');
+    if (!window.SmartNurseUI?.isAdminRole?.(state.currentUser)) {
+      throw new Error('เฉพาะผู้ดูแลระบบ (ADMIN / SUPER_ADMIN) เท่านั้นที่แก้ไขกติกากลางได้');
     }
+    const normalizedScope = String(scope || 'ALL').toUpperCase();
     const limitEnabled = Boolean(document.getElementById('set-horizon-enabled')?.checked);
     const maxMonths = Math.max(1, Math.min(12, Number(document.getElementById('set-max-months')?.value || 2)));
     const openDay = Math.max(1, Math.min(28, Number(document.getElementById('set-open-day')?.value || 1)));
@@ -1011,18 +1012,23 @@
       .map(el => el.getAttribute('data-hc-ladder'))
       .filter(Boolean);
 
+    const payload = {};
+    if (normalizedScope === 'ALL' || normalizedScope === 'HORIZON') {
+      payload.advance_booking_limit_enabled = limitEnabled;
+      payload.advance_booking_max_months = maxMonths;
+      payload.booking_open_day = openDay;
+      payload.booking_open_hour = openHour;
+    }
+    if (normalizedScope === 'ALL' || normalizedScope === 'HEADCOUNT') {
+      payload.shift_headcount_policy = {
+        counted_ladders: countedLadders,
+        auto_fill_non_headcount: 'SKIP'
+      };
+    }
+
     await deps.api('/api/settings', {
       method: 'PUT',
-      body: JSON.stringify({
-        advance_booking_limit_enabled: limitEnabled,
-        advance_booking_max_months: maxMonths,
-        booking_open_day: openDay,
-        booking_open_hour: openHour,
-        shift_headcount_policy: {
-          counted_ladders: countedLadders,
-          auto_fill_non_headcount: 'SKIP'
-        }
-      })
+      body: JSON.stringify(payload)
     });
 
     const boot = await deps.api('/api/bootstrap');
@@ -1046,7 +1052,7 @@
   async function loadHorizonPolicyCard() {
     if (!deps) return;
     const state = getState();
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role);
+    const isAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     let enabled = state.advanceBookingLimitEnabled !== false;
     let maxMonths = Number(state.maxAdvanceMonths || 2);
     let openDay = Number(state.bookingOpenDay || 1);
@@ -1093,8 +1099,16 @@
       const allowedSet = new Set(headcountPol.counted_ladders.map(x => String(x || '').toUpperCase()));
       document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]').forEach(cb => {
         cb.checked = allowedSet.has(String(cb.getAttribute('data-hc-ladder') || '').toUpperCase());
+        cb.disabled = !isAdmin;
+      });
+    } else {
+      document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]').forEach(cb => {
+        cb.disabled = !isAdmin;
       });
     }
+    document.querySelectorAll('#card-horizon-master-policy [data-sec-admin-only], #card-shift-headcount-policy [data-sec-admin-only]').forEach(row => {
+      row.style.display = isAdmin ? '' : 'none';
+    });
     updateHeadcountPolicyWarning();
 
     updateHorizonSettingsPreview();
@@ -1107,8 +1121,8 @@
       Array.from(document.querySelectorAll('#headcount-ladder-checkboxes input[data-hc-ladder]:checked'))
         .map(el => String(el.getAttribute('data-hc-ladder') || '').toUpperCase())
     );
-    const hasRn = checked.has('HEAD') || checked.has('SR_RN') || checked.has('NEW_RN');
-    const hasPn = checked.has('SR_PN') || checked.has('NEW_PN');
+    const hasRn = checked.has('HEAD') || checked.has('SR_RN') || checked.has('RN') || checked.has('NEW_RN');
+    const hasPn = checked.has('SR_PN') || checked.has('PN') || checked.has('NEW_PN');
     const msgs = [];
     if (!hasRn) msgs.push('ยังไม่ได้ติ๊กระดับฝั่ง RN เลย (ยอดกะ RN จะเป็น 0 และข้าม RN ทุกคนออกจาก Auto-Fill)');
     if (!hasPn) msgs.push('ยังไม่ได้ติ๊กระดับฝั่ง PN เลย (ยอดกะ PN จะเป็น 0 และข้าม PN ทุกคนออกจาก Auto-Fill)');
@@ -1124,7 +1138,7 @@
   async function openAdminAccountsModal() {
     if (!deps) return;
     const state = getState();
-    if (!['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role)) {
+    if (!window.SmartNurseUI?.isAdminRole?.(state.currentUser)) {
       deps.showToast('เฉพาะ Admin / Super Admin เท่านั้นที่เปิดตั้งค่าระบบได้', 'error');
       return;
     }
@@ -1876,7 +1890,7 @@
     });
     document.getElementById('horizon-limit-pill')?.addEventListener('click', () => {
       const state = getState();
-      if (['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role)) {
+      if (window.SmartNurseUI?.isAdminRole?.(state.currentUser)) {
         deps?.switchMainTab?.('attendance-master');
         setHorizonSectionExpanded(true);
         document.getElementById('card-horizon-master-policy')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1889,13 +1903,32 @@
 
     document.getElementById('headcount-ladder-checkboxes')?.addEventListener('change', updateHeadcountPolicyWarning);
 
-    document.getElementById('form-horizon-policy')?.addEventListener('submit', (e) => {
+    document.getElementById('form-horizon-policy')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const attForm = document.getElementById('form-attendance-policy');
-      if (attForm && typeof attForm.requestSubmit === 'function') {
-        attForm.requestSubmit();
-      } else {
-        document.getElementById('btn-att-save-policy')?.click();
+      if (!deps) return;
+      const btn = document.getElementById('btn-save-horizon-policy-sec');
+      if (btn) btn.disabled = true;
+      try {
+        await saveHorizonPolicySettings('HORIZON');
+        deps.showToast('บันทึกกติกาการจอง & การจัดตารางเวรล่วงหน้าเรียบร้อยแล้ว', 'success');
+      } catch (err) {
+        deps.showToast(`⛔ บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById('btn-save-headcount-policy-sec')?.addEventListener('click', async () => {
+      if (!deps) return;
+      const btn = document.getElementById('btn-save-headcount-policy-sec');
+      if (btn) btn.disabled = true;
+      try {
+        await saveHorizonPolicySettings('HEADCOUNT');
+        deps.showToast('บันทึกกติกาการนับอัตรากำลังในการลงกะเรียบร้อยแล้ว', 'success');
+      } catch (err) {
+        deps.showToast(`⛔ บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
 

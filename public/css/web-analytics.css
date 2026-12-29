@@ -1242,6 +1242,16 @@
   display: none !important;
 }
 
+.att-sec-save-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+}
+
 .att-master-footer {
   border-top: 1px solid #e2e8f0;
   padding-top: 14px;

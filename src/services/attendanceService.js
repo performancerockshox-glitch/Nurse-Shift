@@ -8,6 +8,7 @@
  */
 
 const zlib = require('zlib');
+const { MS_PER_DAY } = require('../config/rosterPolicy');
 const { getMonthDays, addDaysIso } = require('./rosterValidator');
 const { clampNum } = require('../utils/numberUtils');
 
@@ -207,7 +208,7 @@ function parseExcelSerialToThaiDateTime(serialVal) {
   if (!Number.isFinite(num) || num < 20000 || num > 400000) return null;
   const days = Math.floor(num);
   const frac = num - days;
-  const utcMs = Date.UTC(1899, 11, 30) + days * 86400000 + Math.round(frac * 86400000);
+  const utcMs = Date.UTC(1899, 11, 30) + days * MS_PER_DAY + Math.round(frac * MS_PER_DAY);
   const dt = new Date(utcMs);
   if (Number.isNaN(dt.getTime())) return null;
   let y = dt.getUTCFullYear();

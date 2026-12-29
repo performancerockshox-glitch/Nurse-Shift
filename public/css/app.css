@@ -5623,19 +5623,6 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   object-fit: contain;
 }
 
-.aa-policy-info-panel {
-  padding: 0;
-  background: #ffffff;
-}
-
-.aa-policy-info-panel[hidden] {
-  display: none !important;
-}
-
-.aa-policy-info-panel .aa-options-bar {
-  padding: 10px 16px;
-}
-
 .aa-inline-switch-row {
   display: flex;
   align-items: center;
@@ -5678,23 +5665,6 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   padding: 9px 16px;
   background: #f8fafc;
   border-top: 1px dashed #cbd5e1;
-}
-
-.aa-policy-info-panel .aa-sub-text {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: #334155;
-}
-
-.aa-policy-info-panel .aa-policy-footnote {
-  margin-top: 5px;
-  padding: 0;
-  font-size: 11px;
-  line-height: 1.45;
-  color: #64748b;
-  background: transparent;
-  border-top: none;
 }
 
 .aa-policy-footnote {

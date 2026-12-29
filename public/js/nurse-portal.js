@@ -696,7 +696,7 @@ function renderActionPanel(iso) {
     endDateInp.addEventListener('change', () => {
       const hint = document.getElementById('np-off-days-hint');
       if (!hint) return;
-      const diff = Math.round((new Date(`${endDateInp.value}T00:00:00Z`) - new Date(`${iso}T00:00:00Z`)) / 86400000) + 1;
+      const diff = Math.round((new Date(`${endDateInp.value}T00:00:00Z`) - new Date(`${iso}T00:00:00Z`)) / (window.SmartNurseUI?.MS_PER_DAY || 86400000)) + 1;
       const maxOff = Number(r.unit.max_consecutive_off_days || getRuntimePolicy().maxConsecutiveOffDaysHardCap);
       if (diff <= 0) {
         hint.textContent = '⚠️ วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น';

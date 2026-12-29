@@ -327,6 +327,114 @@ function canSafelyPlaceSimulatedShift({
 }
 
 /**
+ * คำนวณคะแนน Multi-Objective Fairness + Ward Need + Personal History สำหรับตัวเลือกกะ (dStr, shiftCode)
+ */
+function scoreCandidateShiftOption({
+  stState,
+  dStr,
+  shiftCode,
+  dow,
+  upcomingShortD,
+  currAbs,
+  idealSpread,
+  clampedSpread,
+  enforceStrictSpread,
+  allowExceedQuota,
+  getSimShift,
+  simDayCounts,
+  dailyQuotaByDate
+}) {
+  const { staff, hist, isDayOnly } = stState;
+  const nextD = shiftCode === 'D' ? stState.simD + 1 : stState.simD;
+  const nextN = shiftCode === 'N' ? stState.simN + 1 : stState.simN;
+  const nextAbs = Math.abs((nextD + upcomingShortD) - nextN);
+
+  if (!isDayOnly && enforceStrictSpread && nextAbs > clampedSpread && nextAbs >= currAbs) {
+    return null;
+  }
+
+  const safe = canSafelyPlaceSimulatedShift({
+    staff,
+    dStr,
+    shiftCode,
+    getSimShift,
+    simDayCounts,
+    dailyQuotaByDate,
+    allowExceedQuota,
+    countsInShiftQuota: stState.countsInShiftQuota
+  });
+  if (!safe.ok) return null;
+
+  let score = 0;
+  const reasons = [];
+
+  // 1) คะแนนความเท่าเทียม D:N + ชดเชยเดือนก่อน
+  if (!isDayOnly) {
+    if (nextAbs < currAbs) {
+      score += 75 + (currAbs - nextAbs) * 8;
+      reasons.push(`ดึงสมดุล D:N (${stState.simD}:${stState.simN} ➔ ${nextD}:${nextN})`);
+    } else if (nextAbs <= idealSpread) {
+      score += 36 - nextAbs * 6;
+    } else if (nextAbs <= clampedSpread) {
+      score += 10;
+    } else {
+      score -= (nextAbs - clampedSpread) * 28;
+    }
+
+    if (shiftCode === 'N' && (hist?.night_comp_credit || 0) !== 0) {
+      score += hist.night_comp_credit;
+      if (hist.night_comp_credit >= 8) reasons.push('ชดเชยเวร N จากประวัติเดือนก่อน');
+    }
+  }
+
+  // 2) คะแนนความต้องการอัตรากำลังของหอผู้ป่วยในวันนั้น
+  const isRn = staff.staff_type === 'RN';
+  const dq = dailyQuotaByDate[dStr];
+  const dc = simDayCounts[dStr];
+  const curRole = shiftCode === 'D' ? (isRn ? dc.D.rn : dc.D.pn) : (isRn ? dc.N.rn : dc.N.pn);
+  const minRole = shiftCode === 'D' ? (isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD) : (isRn ? dq.effectiveMinRnN : dq.effectiveMinPnN);
+  const maxRole = shiftCode === 'D' ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD) : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
+
+  if (!stState.countsInShiftQuota) {
+    score += 10;
+    reasons.push('เติมกะครบชั่วโมง (ไม่นับอัตรากำลังวอร์ด)');
+  } else if (curRole < minRole) {
+    score += 68 + (minRole - curRole) * 6;
+    reasons.push(`กะ ${shiftCode} ยังขาดคน (${curRole}/${minRole})`);
+  } else if (!safe.exceedsWardQuota) {
+    score += Math.max(0, (maxRole - curRole)) * 5;
+  } else {
+    score -= (curRole - maxRole + 1) * 14;
+    reasons.push(`เสริม Surge OT เกินเพดาน (${curRole + 1}/${maxRole})`);
+  }
+
+  // 3) ทรงเวรมาตรฐาน & หลีกเลี่ยง N_D
+  if (safe.createsNxd) {
+    score -= 95;
+  } else if (safe.createsSmoothTransition) {
+    score += 18;
+    reasons.push('ต่อเนื่องทรงเวรเดิม');
+  }
+  if (safe.streakLen >= 5) score -= 8;
+
+  // 4) ความชอบวันในสัปดาห์จากประวัติการขอกะ/ขอหยุด
+  const dowAff = hist?.dow_affinity?.[dow] || 0;
+  score += dowAff;
+  if (dowAff >= 6 && reasons.length < 2) reasons.push('ตรงช่วงวันที่มักขึ้นเวร');
+
+  return {
+    date: dStr,
+    shift_code: shiftCode,
+    score,
+    nextD,
+    nextN,
+    exceedsWardQuota: Boolean(safe.exceedsWardQuota),
+    createsNxd: safe.createsNxd,
+    reason_th: reasons.slice(0, 2).join(' • ') || `กะ ${shiftCode} ยังว่าง (${curRole}/${maxRole})`
+  };
+}
+
+/**
  * จำลองการเติมกะอัตโนมัติให้ผู้ที่ชั่วโมงทำงานไม่ครบเกณฑ์ + เกลี่ยความเท่าเทียม D:N (±3–4 เวร)
  */
 function previewDeficitAndFairnessFill({
@@ -667,108 +775,24 @@ function previewDeficitAndFairnessFill({
         for (const dStr of days) {
           if (lockedSet.has(dStr) || simGrid[sid][dStr]) continue;
           const dow = new Date(`${dStr}T00:00:00Z`).getUTCDay();
-          const dq = dailyQuotaByDate[dStr];
-          const dc = simDayCounts[dStr];
-          const isRn = staff.staff_type === 'RN';
-
           for (const sc of shiftChoices) {
-            const nextD = sc === 'D' ? stState.simD + 1 : stState.simD;
-            const nextN = sc === 'N' ? stState.simN + 1 : stState.simN;
-            const nextDiff = (nextD + upcomingShortD) - nextN;
-            const nextAbs = Math.abs(nextDiff);
-
-            if (!isDayOnly && enforceStrictSpread) {
-              // ห้ามขยายผลต่างเกินเพดาน ±maxDnSpread (ยกเว้นเดิมเกินอยู่แล้วและกำลังดึงเข้าหากลาง)
-              if (nextAbs > clampedSpread && nextAbs >= currAbs) {
-                continue;
-              }
-            }
-
-            const safe = canSafelyPlaceSimulatedShift({
-              staff,
+            const candidate = scoreCandidateShiftOption({
+              stState,
               dStr,
               shiftCode: sc,
+              dow,
+              upcomingShortD,
+              currAbs,
+              idealSpread,
+              clampedSpread,
+              enforceStrictSpread,
+              allowExceedQuota,
               getSimShift,
               simDayCounts,
-              dailyQuotaByDate,
-              allowExceedQuota,
-              countsInShiftQuota: stState.countsInShiftQuota
+              dailyQuotaByDate
             });
-            if (!safe.ok) continue;
-
-            // --- คำนวณคะแนน Multi-Objective Fairness + Ward Need + Personal History ---
-            let score = 0;
-            const reasons = [];
-
-            // 1) คะแนนความเท่าเทียม D:N + ชดเชยเดือนก่อน
-            if (!isDayOnly) {
-              if (nextAbs < currAbs) {
-                score += 75 + (currAbs - nextAbs) * 8;
-                reasons.push(`ดึงสมดุล D:N (${stState.simD}:${stState.simN} ➔ ${nextD}:${nextN})`);
-              } else if (nextAbs <= idealSpread) {
-                score += 36 - nextAbs * 6;
-              } else if (nextAbs <= clampedSpread) {
-                score += 10;
-              } else {
-                score -= (nextAbs - clampedSpread) * 28;
-              }
-
-              if (sc === 'N' && (hist?.night_comp_credit || 0) !== 0) {
-                score += hist.night_comp_credit;
-                if (hist.night_comp_credit >= 8) {
-                  reasons.push('ชดเชยเวร N จากประวัติเดือนก่อน');
-                }
-              }
-            }
-
-            // 2) คะแนนความต้องการอัตรากำลังของหอผู้ป่วยในวันนั้น (เฉพาะกลุ่มที่นับอัตรากำลังจริง)
-            const curRole = sc === 'D' ? (isRn ? dc.D.rn : dc.D.pn) : (isRn ? dc.N.rn : dc.N.pn);
-            const minRole = sc === 'D' ? (isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD) : (isRn ? dq.effectiveMinRnN : dq.effectiveMinPnN);
-            const maxRole = sc === 'D' ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD) : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
-            if (!stState.countsInShiftQuota) {
-              // กลุ่มไม่นับอัตรากำลัง: ไม่นับเข้ายอดขาดคนของวอร์ด กระจายวันทำงานให้สมดุลโดยไม่กินโควตา
-              score += 10;
-              reasons.push('เติมกะครบชั่วโมง (ไม่นับอัตรากำลังวอร์ด)');
-            } else if (curRole < minRole) {
-              score += 68 + (minRole - curRole) * 6;
-              reasons.push(`กะ ${sc} ยังขาดคน (${curRole}/${minRole})`);
-            } else if (!safe.exceedsWardQuota) {
-              score += Math.max(0, (maxRole - curRole)) * 5;
-            } else {
-              // กรณีเปิด Surge OT เกินเพดานวอร์ด: กระจายลงวันที่คนเกินน้อยที่สุดก่อน
-              score -= (curRole - maxRole + 1) * 14;
-              reasons.push(`เสริม Surge OT เกินเพดาน (${curRole + 1}/${maxRole})`);
-            }
-
-            // 3) ทรงเวรมาตรฐาน & หลีกเลี่ยง N_D
-            if (safe.createsNxd) {
-              score -= 95;
-            } else if (safe.createsSmoothTransition) {
-              score += 18;
-              reasons.push('ต่อเนื่องทรงเวรเดิม');
-            }
-            if (safe.streakLen >= 5) {
-              score -= 8; // กระจายไม่ให้ติด 5 เวรบ่อยเกินจำเป็น
-            }
-
-            // 4) ความชอบวันในสัปดาห์จากประวัติการขอกะ/ขอหยุด
-            const dowAff = hist?.dow_affinity?.[dow] || 0;
-            score += dowAff;
-            if (dowAff >= 6 && reasons.length < 2) {
-              reasons.push('ตรงช่วงวันที่มักขึ้นเวร');
-            }
-
-            if (!best || score > best.score) {
-              best = {
-                date: dStr,
-                shift_code: sc,
-                score,
-                nextD,
-                nextN,
-                exceedsWardQuota: Boolean(safe.exceedsWardQuota),
-                createsNxd: safe.createsNxd,
-                reason_th: reasons.slice(0, 2).join(' • ') || `กะ ${sc} ยังว่าง (${curRole}/${maxRole})`
-              };
+            if (candidate && (!best || candidate.score > best.score)) {
+              best = candidate;
             }
           }
         }

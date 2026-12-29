@@ -27,7 +27,7 @@ const STAFF_COLUMNS = Object.freeze([
   { key: 'last_name', header: 'last_name (นามสกุล)*', width: 24, required: true, note: 'จำเป็นต้องระบุ' },
   { key: 'nickname', header: 'nickname (ชื่อเล่น)', width: 21, required: false, note: 'ชื่อเล่นสำหรับแสดงย่อบนตารางเวร' },
   { key: 'staff_type', header: 'staff_type (RN/PN)*', width: 23, required: true, note: 'ระบุ RN (พยาบาลวิชาชีพ) หรือ PN (ผู้ช่วยพยาบาล)' },
-  { key: 'clinical_ladder', header: 'clinical_ladder (ระดับ)', width: 38, required: false, note: 'รองรับ 5 ระดับมาตรฐาน SSOT: Head Nurse (HEAD), Senior RN (SR_RN), New RN (NEW_RN), Senior PN (SR_PN), New PN (NEW_PN) รวมถึงข้อความเต็มและรหัสเก่า (ดูชีตคู่มือ)' },
+  { key: 'clinical_ladder', header: 'clinical_ladder (ระดับ)', width: 38, required: false, note: 'รองรับ 7 ระดับมาตรฐาน SSOT: Head Nurse (HEAD), Senior RN (SR_RN), RN (RN), New RN (NEW_RN), Senior PN (SR_PN), PN (PN), New PN (NEW_PN) รวมถึงข้อความเต็มและรหัสเก่า (ดูชีตคู่มือ)' },
   { key: 'license_no', header: 'license_no (เลขใบประกอบ RN)', width: 30, required: false, note: 'เลขใบอนุญาตประกอบวิชาชีพสภาการพยาบาล (เฉพาะ RN)' },
   { key: 'license_expiry_date', header: 'license_expiry_date (หมดอายุ)', width: 30, required: false, note: 'รูปแบบ YYYY-MM-DD (เช่น 2029-12-31)' },
   { key: 'primary_unit_code', header: 'primary_unit_code (รหัส/ชื่อแผนก)', width: 34, required: false, note: 'ใส่รหัสแผนก (unit_code), unit_id หรือชื่อแผนกตามชีต "คู่มือและรหัสแผนก"' },
@@ -317,19 +317,31 @@ function generateStaffTemplate({ storage, format = 'xlsx' }) {
       'rn.somying', 'RN', '1234', 'ACTIVE'
     ],
     [
-      '', 'EMP-NEW-003', '10090003', 'พว.', 'นารี', 'เริ่มงาน', 'รี',
-      'RN', 'New RN — พยาบาลวิชาชีพใหม่', 'ว.44-1-99002', '2030-12-31', firstUnitCode,
+      '', 'EMP-NEW-003', '10090003', 'พว.', 'สุดา', 'ปฏิบัติการ', 'ดา',
+      'RN', 'RN — พยาบาลวิชาชีพปฏิบัติการ', 'ว.44-1-99002', '2030-12-31', firstUnitCode,
+      '081-333-4444', 'Bedside RN', '0', '0', 'AUTO', '',
+      'rn.suda', 'RN', '1234', 'ACTIVE'
+    ],
+    [
+      '', 'EMP-NEW-004', '10090004', 'พว.', 'นารี', 'เริ่มงาน', 'รี',
+      'RN', 'New RN — พยาบาลวิชาชีพใหม่', 'ว.44-1-99003', '2030-12-31', firstUnitCode,
       '081-555-6666', 'Bedside RN', '0', '0', 'AUTO', '',
       'rn.naree', 'RN', '1234', 'ACTIVE'
     ],
     [
-      '', 'EMP-NEW-004', '10090004', 'ผช.', 'สมศรี', 'ชำนาญ', 'ศรี',
+      '', 'EMP-NEW-005', '10090005', 'ผช.', 'สมศรี', 'ชำนาญ', 'ศรี',
       'PN', 'Senior PN — ผู้ช่วยพยาบาลอาวุโส', '', '', firstUnitCode,
       '089-111-3333', 'Vital Signs, Bedside Support', '0', '0', 'AUTO', '',
       'pn.somsri', 'PN', '1234', 'ACTIVE'
     ],
     [
-      '', 'EMP-NEW-005', '10090005', 'ผช.', 'มานี', 'รักงาน', 'นี',
+      '', 'EMP-NEW-006', '10090006', 'ผช.', 'มาลี', 'ดูแลดี', 'ลี',
+      'PN', 'PN — ผู้ช่วยพยาบาลปฏิบัติการ', '', '', firstUnitCode,
+      '089-444-5555', 'Vital Signs, Bedside Support', '0', '0', 'AUTO', '',
+      'pn.malee', 'PN', '1234', 'ACTIVE'
+    ],
+    [
+      '', 'EMP-NEW-007', '10090007', 'ผช.', 'มานี', 'รักงาน', 'นี',
       'PN', 'New PN — ผู้ช่วยพยาบาลใหม่', '', '', firstUnitCode,
       '089-876-5432', 'Vital Signs, Bedside Support', '0', '0', 'AUTO', '',
       'pn.manee', 'PN', '1234', 'ACTIVE'
@@ -576,7 +588,7 @@ function previewStaffImport({
       errors.push(`ไม่อนุญาตให้ตั้งผู้ช่วยพยาบาล (PN) เป็น${DUTY_ROLE_LABELS.IN_CHARGE}`);
     }
 
-    // ตรวจและแปลงระดับ clinical_ladder เข้าสู่ 5 ระดับมาตรฐาน SSOT (รองรับข้อความเต็ม, คำพ้องไทย และรหัสเดิม)
+    // ตรวจและแปลงระดับ clinical_ladder เข้าสู่ 7 ระดับมาตรฐาน SSOT (รองรับข้อความเต็ม, คำพ้องไทย และรหัสเดิม)
     const ladderRes = normalizeClinicalLadder(
       raw.clinical_ladder,
       staffType,

@@ -62,7 +62,7 @@
     const tbody = document.getElementById('shift-master-tbody');
     if (!tbody) return;
     const list = state.allShifts || state.shifts || [];
-    const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
+    const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const addBtn = document.getElementById('btn-open-add-shift-master');
     if (addBtn) addBtn.style.display = canAdmin ? '' : 'none';
 
@@ -264,7 +264,7 @@
       return String(a.unit_code || a.unit_id || '').localeCompare(String(b.unit_code || b.unit_id || ''), 'th', { numeric: true, sensitivity: 'base' });
     });
 
-    const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
+    const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const addBtn = document.getElementById('btn-open-add-unit-master');
     if (addBtn) addBtn.style.display = canAdmin ? '' : 'none';
 

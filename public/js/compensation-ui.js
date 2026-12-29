@@ -261,7 +261,7 @@
     const tbody = document.getElementById('meal-groups-tbody');
     if (!tbody) return;
     const groups = state.mealGroups || [];
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role);
+    const isAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const formEl = document.getElementById('form-meal-group');
     if (formEl) formEl.style.display = isAdmin ? '' : 'none';
     if (groups.length === 0) {

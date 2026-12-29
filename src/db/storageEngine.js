@@ -561,10 +561,12 @@ class StorageEngine {
       safeAlter('ALTER TABLE m_nursing_staff DROP COLUMN seniority_level');
     }
 
-    // Idempotent Migration: แปลงรหัส clinical_ladder เดิม (N4/N3/N2/N1/PN2/PN1/PN0) เข้าสู่ 5 ระดับมาตรฐาน SSOT (HEAD, SR_RN, NEW_RN, SR_PN, NEW_PN)
-    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'N2', 'RN4', 'RN3', 'RN2', 'PN2', 'PN1', 'SR_PN', 'NEW_PN', 'PN0')");
-    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N1', 'RN1', '')");
-    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN2', 'PN1', 'HEAD', 'N4', 'N3', 'N2', 'N1', 'SR_RN', 'NEW_RN', '')");
+    // Idempotent Migration: แปลงรหัส clinical_ladder เดิม (N4/N3/N2/N1/PN2/PN1/PN0) เข้าสู่ 7 ระดับมาตรฐาน SSOT (HEAD, SR_RN, RN, NEW_RN, SR_PN, PN, NEW_PN)
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'RN4', 'RN3')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N2', 'RN2', 'PN2', 'PN1', 'SR_PN', 'PN', 'NEW_PN', 'PN0', '')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N1', 'RN1')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN2')");
+    safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN1', 'HEAD', 'N4', 'N3', 'N2', 'N1', 'SR_RN', 'RN', 'NEW_RN', '')");
     safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'NEW_PN' WHERE staff_type = 'PN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('PN0')");
     // Idempotent Migration: แปลงคำนำหน้า "นางสาว" เป็น "น.ส." ทั้งระบบ (SSOT)
     safeAlter("UPDATE m_nursing_staff SET prefix = 'น.ส.' WHERE TRIM(COALESCE(prefix, '')) IN ('นางสาว', 'นางสาว.', 'น.ส')");
@@ -1763,7 +1765,7 @@ class StorageEngine {
     const assignedUnitsMap = this.getStaffAssignedUnitsMap();
     let list;
     if (this.sqliteDb) {
-      list = this.sqliteDb.prepare("SELECT * FROM m_nursing_staff ORDER BY CASE staff_type WHEN 'RN' THEN 1 ELSE 2 END, CASE clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'SR_RN' THEN 2 WHEN 'NEW_RN' THEN 3 WHEN 'SR_PN' THEN 4 WHEN 'NEW_PN' THEN 5 ELSE 6 END, staff_id ASC").all().map(s => {
+      list = this.sqliteDb.prepare("SELECT * FROM m_nursing_staff ORDER BY CASE staff_type WHEN 'RN' THEN 1 ELSE 2 END, CASE clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'SR_RN' THEN 2 WHEN 'RN' THEN 3 WHEN 'NEW_RN' THEN 4 WHEN 'SR_PN' THEN 5 WHEN 'PN' THEN 6 WHEN 'NEW_PN' THEN 7 ELSE 8 END, staff_id ASC").all().map(s => {
         const assignedUnits = assignedUnitsMap[s.staff_id] ? [...assignedUnitsMap[s.staff_id]] : [];
         if (s.primary_unit_id && !assignedUnits.includes(s.primary_unit_id)) {
           assignedUnits.unshift(s.primary_unit_id);
@@ -2236,7 +2238,7 @@ class StorageEngine {
           FROM nurse_roster_schedules r
           LEFT JOIN m_nursing_staff s ON s.staff_id = r.staff_id
           WHERE r.unit_id = ? AND r.work_date = ? AND r.shift_code = ? AND r.duty_role = 'IN_CHARGE'
-          ORDER BY CASE s.clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'SR_RN' THEN 2 WHEN 'NEW_RN' THEN 3 ELSE 4 END, r.staff_id ASC
+          ORDER BY CASE s.clinical_ladder WHEN 'HEAD' THEN 1 WHEN 'SR_RN' THEN 2 WHEN 'RN' THEN 3 WHEN 'NEW_RN' THEN 4 ELSE 5 END, r.staff_id ASC
           LIMIT 1
         `).get(g.unit_id, g.work_date, g.shift_code);
         if (keeper) {

@@ -17,6 +17,7 @@
 
 const {
   THAI_UTC_OFFSET_MS,
+  MS_PER_DAY,
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
@@ -179,7 +180,7 @@ function getMonthDays(monthStr) {
 function diffDays(dateA, dateB) {
   const a = new Date(`${dateA}T00:00:00Z`).getTime();
   const b = new Date(`${dateB}T00:00:00Z`).getTime();
-  return Math.round((a - b) / 86400000);
+  return Math.round((a - b) / MS_PER_DAY);
 }
 
 /**
@@ -1896,7 +1897,7 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
 
   const thaiMs = targetMs + THAI_UTC_OFFSET_MS;
   const thaiTodayIso = new Date(thaiMs).toISOString().slice(0, 10);
-  const thaiYesterdayIso = new Date(thaiMs - 86400000).toISOString().slice(0, 10);
+  const thaiYesterdayIso = new Date(thaiMs - MS_PER_DAY).toISOString().slice(0, 10);
 
   const candidates = storage.getRosterRange({
     unitId,

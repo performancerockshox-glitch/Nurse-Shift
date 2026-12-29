@@ -5,9 +5,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ระบบบริหารจัดการตารางเวรทางการพยาบาล (RN &amp; PN | เวร D 07:00-19:00 / N 19:00-07:00)</title>
-  <link rel="stylesheet" href="/css/app.css?v=20261229singlescroll" />
+  <link rel="stylesheet" href="/css/app.css?v=20261229clean1" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261226cleanarch" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261228hidefix" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20261229secsave" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
@@ -2011,6 +2011,9 @@
                       </select>
                     </div>
                   </div>
+                  <div class="att-sec-save-row" data-sec-admin-only="1">
+                    <button type="submit" class="btn btn-sm btn-float-blue" id="btn-save-horizon-policy-sec">บันทึกกติกาจองล่วงหน้า</button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -2031,11 +2034,16 @@
                 <div class="headcount-ladder-grid" id="headcount-ladder-checkboxes">
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="HEAD" checked /><span><strong>Head Nurse</strong> — หัวหน้าหอผู้ป่วย/แผนก</span></label>
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="SR_RN" checked /><span><strong>Senior RN</strong> — พยาบาลวิชาชีพอาวุโส</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="RN" checked /><span><strong>RN</strong> — พยาบาลวิชาชีพปฏิบัติการ</span></label>
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="NEW_RN" checked /><span><strong>New RN</strong> — พยาบาลวิชาชีพใหม่</span></label>
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="SR_PN" checked /><span><strong>Senior PN</strong> — ผู้ช่วยพยาบาลอาวุโส</span></label>
+                  <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="PN" checked /><span><strong>PN</strong> — ผู้ช่วยพยาบาลปฏิบัติการ</span></label>
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="NEW_PN" checked /><span><strong>New PN</strong> — ผู้ช่วยพยาบาลใหม่</span></label>
                 </div>
                 <div id="headcount-policy-warn" style="display:none; font-size:12px; color:#b45309; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:8px 12px; font-weight:600;"></div>
+                <div class="att-sec-save-row" data-sec-admin-only="1">
+                  <button type="button" class="btn btn-sm btn-float-blue" id="btn-save-headcount-policy-sec">บันทึกกติกาอัตรากำลัง</button>
+                </div>
               </div>
             </div>
 
@@ -2088,8 +2096,6 @@
                     <input type="checkbox" id="aa-self-cancel" checked />
                     <span>ให้เจ้าตัวยกเลิกเองได้ตอน Draft</span>
                   </label>
-                  <button type="button" class="btn btn-sm btn-float-blue"
-                    id="btn-save-auto-approve-policy">บันทึกนโยบาย</button>
                 </div>
                 <div class="aa-policy-info-notes">
                   <p class="aa-sub-text">เมื่อพยาบาลกดจองเวรหรือขอหยุดเข้ามา หากช่องว่าง โควตารายวันเหลือ และผ่านกฎเหล็ก
@@ -2098,6 +2104,10 @@
                     หมายเหตุ: คำขอแลกเวร (SWAP) และวันลาที่มีเอกสาร (V / SICK / TRN) จะส่งเข้าคิวรอหัวหน้าตรวจสอบเสมอ • หากเวร
                     N นำ D เกินกรอบที่กำหนด ระบบจะส่งเข้าคิวรออนุมัติเพื่อคุ้มครองความเท่าเทียมทั้งวอร์ด
                   </div>
+                </div>
+                <div class="att-sec-save-row" id="aa-sec-save-row">
+                  <button type="button" class="btn btn-sm btn-float-blue"
+                    id="btn-save-auto-approve-policy">บันทึกนโยบายอนุมัติอัตโนมัติ</button>
                 </div>
               </div>
             </div>
@@ -2204,6 +2214,9 @@
                       <small class="field-hint">หักสูงสุดไม่เกินยอดค่าตอบแทนของกะนั้น</small>
                     </div>
                   </div>
+                  <div class="att-sec-save-row" data-att-sec-save-row="attendance">
+                    <button type="button" class="btn btn-sm btn-float-blue" data-att-sec-save="attendance">บันทึกกติกาหักค่าตอบแทน</button>
+                  </div>
                 </div>
               </div>
 
@@ -2273,6 +2286,9 @@
                         ระบบจะไม่ตีวันที่ 16–31 เป็นขาดสแกน และรอสแกนออกเวรดึกวันที่ 15 ในไฟล์รอบถัดไป)</span>
                     </label>
                   </div>
+                  <div class="att-sec-save-row" data-att-sec-save-row="attendance">
+                    <button type="button" class="btn btn-sm btn-float-blue" data-att-sec-save="attendance">บันทึกเกณฑ์เวลาผ่อนผัน</button>
+                  </div>
                 </div>
               </div>
 
@@ -2334,6 +2350,9 @@
                         (บันทึกผู้ดำเนินการลง Audit Trail)</span>
                     </label>
                   </div>
+                  <div class="att-sec-save-row" data-att-sec-save-row="attendance">
+                    <button type="button" class="btn btn-sm btn-float-blue" data-att-sec-save="attendance">บันทึกกติกาลืมสแกนนิ้ว</button>
+                  </div>
                 </div>
               </div>
 
@@ -2354,8 +2373,7 @@
                   <span id="att-policy-readonly-note"
                     style="font-size:12px; color:#64748b; display:none;">เฉพาะผู้ดูแลระบบ (ADMIN / SUPER_ADMIN)
                     เท่านั้นที่แก้ไขเกณฑ์ Master ได้</span>
-                  <button type="submit" class="btn btn-success btn-float-green" id="btn-att-save-policy">บันทึก
-                    Master เกณฑ์ทั้งหมด &amp; ใช้คำนวณทันที</button>
+                  <button type="submit" class="btn btn-success btn-float-green" id="btn-att-save-policy">บันทึกเกณฑ์ทั้งหมดในหน้านี้ &amp; ใช้คำนวณทันที</button>
                 </div>
               </div>
             </form>
@@ -2467,8 +2485,10 @@
               <select id="st-ladder" required>
                 <option value="HEAD">Head Nurse — หัวหน้าหอผู้ป่วย/แผนก</option>
                 <option value="SR_RN">Senior RN — พยาบาลวิชาชีพอาวุโส</option>
+                <option value="RN">RN — พยาบาลวิชาชีพปฏิบัติการ</option>
                 <option value="NEW_RN">New RN — พยาบาลวิชาชีพใหม่</option>
                 <option value="SR_PN">Senior PN — ผู้ช่วยพยาบาลอาวุโส</option>
+                <option value="PN">PN — ผู้ช่วยพยาบาลปฏิบัติการ</option>
                 <option value="NEW_PN">New PN — ผู้ช่วยพยาบาลใหม่</option>
               </select>
             </div>
@@ -3660,20 +3680,21 @@
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
-  <script src="/js/ui-utils.js?v=20261228strictskip"></script>
+  <script src="/js/ui-utils.js?v=20261229clean1"></script>
   <script src="/js/auth-session.js?v=20261222ssot"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
-  <script src="/js/workforce-planner.js?v=20261228ladder5"></script>
-  <script src="/js/attendance-reconcile.js?v=20261226otgold"></script>
+  <script src="/js/workforce-planner.js?v=20261229clean1"></script>
+  <script src="/js/attendance-reconcile.js?v=20261229clean1"></script>
   <script src="/js/dashboard-overview.js?v=20261226otgold"></script>
-  <script src="/js/compensation-ui.js?v=20261226otgold"></script>
+  <script src="/js/compensation-ui.js?v=20261229clean1"></script>
   <script src="/js/holidays-audits.js?v=20261222ssot"></script>
   <script src="/js/deficit-autofill.js?v=20261228ssotfull"></script>
-  <script src="/js/roster-popovers.js?v=20261228ssotfebk"></script>
-  <script src="/js/swap-queue-ui.js?v=20261228moveaa"></script>
-  <script src="/js/units-shifts-master-ui.js?v=20261226cleanarch"></script>
-  <script src="/js/staff-accounts-ui.js?v=20261228allsectoggle"></script>
-  <script src="/js/app.js?v=20261229viewfilter"></script>
+  <script src="/js/roster-popovers.js?v=20261229clean1"></script>
+  <script src="/js/roster-matrix-renderer.js?v=20261229clean1"></script>
+  <script src="/js/swap-queue-ui.js?v=20261229clean1"></script>
+  <script src="/js/units-shifts-master-ui.js?v=20261229clean1"></script>
+  <script src="/js/staff-accounts-ui.js?v=20261229clean1"></script>
+  <script src="/js/app.js?v=20261229clean1"></script>
 </body>
 
 </html>

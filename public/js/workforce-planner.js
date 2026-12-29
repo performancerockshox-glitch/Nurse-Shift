@@ -100,7 +100,7 @@
   function populateProfileForm(profile) {
     if (!profile) return;
     const state = deps.getState();
-    const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
+    const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
 
     const setVal = (id, v) => {
       const el = document.getElementById(id);
@@ -280,7 +280,7 @@
       const ld = analysis.ladder_distribution || {};
       const ssotLadders = window.SmartNurseUI?.getRuntimePolicy?.()?.allClinicalLadders
         || window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS
-        || ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'];
+        || ['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN'];
       const seniorSet = new Set(
         window.SmartNurseUI?.getRuntimePolicy?.()?.seniorClinicalLadders
         || window.SmartNurseUI?.POLICY_DEFAULTS?.SENIOR_CLINICAL_LADDERS

@@ -181,7 +181,7 @@
       hint.textContent = '';
       return;
     }
-    const daysDiff = Math.round((new Date(`${endVal}T00:00:00Z`) - new Date(`${startVal}T00:00:00Z`)) / 86400000) + 1;
+    const daysDiff = Math.round((new Date(`${endVal}T00:00:00Z`) - new Date(`${startVal}T00:00:00Z`)) / (window.SmartNurseUI?.MS_PER_DAY || 86400000)) + 1;
     const maxOff = state.rosterData?.unit?.max_consecutive_off_days || 9;
     if (daysDiff <= 0) {
       hint.style.color = '#dc2626';
@@ -296,11 +296,18 @@
     if (draftOnlyEl) draftOnlyEl.checked = pol.draft_only !== false;
     if (selfCancelEl) selfCancelEl.checked = pol.allow_self_cancel_draft !== false;
     if (optsRow) optsRow.classList.toggle('is-dimmed', !pol.enabled);
+
+    const canManageAutoApprove = Boolean(window.SmartNurseUI?.isManagerRole?.(state.currentUser));
+    const aaSaveRow = document.getElementById('aa-sec-save-row');
+    if (aaSaveRow) aaSaveRow.style.display = canManageAutoApprove ? '' : 'none';
   }
 
-  async function saveAutoApprovePolicyFromUi() {
-    if (!deps) return;
+  async function saveAutoApprovePolicyFromUi(options) {
+    if (!deps) return null;
+    const silent = Boolean(options && typeof options === 'object' && options.silent === true);
     const state = getState();
+    const saveBtn = document.getElementById('btn-save-auto-approve-policy');
+    if (saveBtn && !silent) saveBtn.disabled = true;
     const payload = {
       enabled: Boolean(document.getElementById('aa-enabled-toggle')?.checked),
       auto_shift_booking: Boolean(document.getElementById('aa-shift-booking')?.checked),
@@ -317,16 +324,23 @@
       });
       state.autoApprovePolicy = res.policy;
       renderAutoApprovePolicyCard();
-      deps.showToast(
-        res.policy.enabled
-          ? `เปิดระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือเรียบร้อยแล้ว (กรอบกันเหมาเวร N: ±${res.policy.max_dn_spread_for_auto} เวร)`
-          : 'ปิดระบบอนุมัติอัตโนมัติแล้ว (คำขอใหม่จะเข้าคิวรอหัวหน้าอนุมัติ)',
-        'success'
-      );
-      deps.loadAuditLogs?.();
+      if (!silent) {
+        deps.showToast(
+          res.policy.enabled
+            ? `เปิดระบบอนุมัติอัตโนมัติเมื่อมีโควตาเหลือเรียบร้อยแล้ว (กรอบกันเหมาเวร N: ±${res.policy.max_dn_spread_for_auto} เวร)`
+            : 'ปิดระบบอนุมัติอัตโนมัติแล้ว (คำขอใหม่จะเข้าคิวรอหัวหน้าอนุมัติ)',
+          'success'
+        );
+        deps.loadAuditLogs?.();
+      }
+      return res.policy;
     } catch (err) {
-      deps.showToast(`⛔ ${err.message}`, 'error');
       renderAutoApprovePolicyCard();
+      if (silent) throw err;
+      deps.showToast(`⛔ ${err.message}`, 'error');
+      return null;
+    } finally {
+      if (saveBtn && !silent) saveBtn.disabled = false;
     }
   }
 
@@ -615,33 +629,6 @@
           swapCurrentPage = 1;
           renderSwapsListView();
         }
-      }
-    });
-    document.getElementById('btn-aa-info-toggle')?.addEventListener('click', () => {
-      const btn = document.getElementById('btn-aa-info-toggle');
-      const panel = document.getElementById('aa-policy-info-panel');
-      const card = document.getElementById('auto-approve-policy-card');
-      if (!btn || !panel) return;
-      const isOpen = panel.hidden;
-      panel.hidden = !isOpen;
-      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-      btn.classList.toggle('is-active', isOpen);
-      card?.classList.toggle('is-panel-open', isOpen);
-      syncSwapStickyHeaderOffset();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      const panel = document.getElementById('aa-policy-info-panel');
-      const btn = document.getElementById('btn-aa-info-toggle');
-      const card = document.getElementById('auto-approve-policy-card');
-      if (panel && !panel.hidden) {
-        panel.hidden = true;
-        if (btn) {
-          btn.setAttribute('aria-expanded', 'false');
-          btn.classList.remove('is-active');
-        }
-        card?.classList.remove('is-panel-open');
-        syncSwapStickyHeaderOffset();
       }
     });
     const queueHeadForObserve = document.querySelector('.swap-queue-card > .card-header');

@@ -216,7 +216,7 @@
     if (!policy) return;
     currentPolicy = policy;
     const state = deps.getState();
-    const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
+    const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
 
     const setVal = (id, v) => {
       const el = document.getElementById(id);
@@ -266,6 +266,9 @@
     const roNote = document.getElementById('att-policy-readonly-note');
     if (saveBtn) saveBtn.style.display = canAdmin ? '' : 'none';
     if (roNote) roNote.style.display = canAdmin ? 'none' : '';
+    document.querySelectorAll('[data-att-sec-save-row="attendance"]').forEach(row => {
+      row.style.display = canAdmin ? '' : 'none';
+    });
     document.querySelectorAll('#att-policy-presets [data-att-preset]').forEach(inp => {
       inp.disabled = !canAdmin;
     });
@@ -294,7 +297,7 @@
     const imp = reconcile.import_summary || {};
     const files = imp.files || [];
     const state = deps.getState();
-    const canAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(String(state.currentUser?.rbac_role || '').toUpperCase());
+    const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
 
     if (!files.length) {
       bar.innerHTML = `<span class="att-file-empty">ยังไม่มีข้อมูลสแกนนิ้วในเดือน ${deps.esc(deps.formatThaiMonthLabel(reconcile.month))} — กรุณาเลือกไฟล์ .xlsx หรือ .csv ด้านบนเพื่อนำเข้า</span>`;
@@ -1131,8 +1134,37 @@
     const polForm = document.getElementById('form-attendance-policy');
     polForm?.addEventListener('input', syncConditionalPolicyBoxes);
     polForm?.addEventListener('change', syncConditionalPolicyBoxes);
+
+    async function saveAttendancePolicyOnly(triggerBtn) {
+      const payload = readPolicyForm();
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const res = await deps.api('/api/attendance/policy', {
+          method: 'PUT',
+          body: JSON.stringify({ policy: payload })
+        });
+        if (res?.presets && typeof res.presets === 'object') {
+          availablePresets = res.presets;
+        }
+        populatePolicyForm(res.policy);
+        deps.showToast('บันทึกเกณฑ์การลงเวลาสแกนนิ้ว & การหักค่าตอบแทนเรียบร้อยแล้ว — ระบบพร้อมใช้คำนวณทันที', 'success');
+      } catch (err) {
+        deps.showToast(`⛔ บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+      } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    polForm?.addEventListener('click', (e) => {
+      const secBtn = e.target.closest('button[data-att-sec-save="attendance"]');
+      if (!secBtn) return;
+      saveAttendancePolicyOnly(secBtn);
+    });
+
     polForm?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const saveAllBtn = document.getElementById('btn-att-save-policy');
+      if (saveAllBtn) saveAllBtn.disabled = true;
       const payload = readPolicyForm();
       try {
         const res = await deps.api('/api/attendance/policy', {
@@ -1144,11 +1176,16 @@
         }
         populatePolicyForm(res.policy);
         if (typeof deps.saveHorizonPolicy === 'function') {
-          await deps.saveHorizonPolicy();
+          await deps.saveHorizonPolicy('ALL');
         }
-        deps.showToast('💾 บันทึก Master กติกาจองเวรล่วงหน้า & เกณฑ์การลงเวลาเรียบร้อยแล้ว — ระบบพร้อมใช้งานทันที', 'success');
+        if (typeof deps.saveAutoApprovePolicy === 'function') {
+          await deps.saveAutoApprovePolicy({ silent: true });
+        }
+        deps.showToast('บันทึกเกณฑ์ทั้งหมดในหน้านี้เรียบร้อยแล้ว — ระบบพร้อมใช้งานทันที', 'success');
       } catch (err) {
-        deps.showToast(`⛔ บันทึก Master ไม่สำเร็จ: ${err.message}`, 'error');
+        deps.showToast(`⛔ บันทึกเกณฑ์ไม่สำเร็จ: ${err.message}`, 'error');
+      } finally {
+        if (saveAllBtn) saveAllBtn.disabled = false;
       }
     });
 

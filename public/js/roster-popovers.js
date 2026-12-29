@@ -232,10 +232,10 @@
     const hcPol = rosterData?.shiftHeadcountPolicy
       || rtPol.shiftHeadcountPolicy
       || window.SmartNurseUI?.POLICY_DEFAULTS?.DEFAULT_SHIFT_HEADCOUNT_POLICY
-      || { counted_ladders: ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN'], auto_fill_non_headcount: 'SKIP' };
+      || { counted_ladders: ['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN'], auto_fill_non_headcount: 'SKIP' };
     const allLadders = Array.isArray(rtPol.allClinicalLadders) && rtPol.allClinicalLadders.length > 0
       ? rtPol.allClinicalLadders
-      : (window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS || ['HEAD', 'SR_RN', 'NEW_RN', 'SR_PN', 'NEW_PN']);
+      : (window.SmartNurseUI?.POLICY_DEFAULTS?.ALL_CLINICAL_LADDERS || ['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']);
     const formatLadder = (code) => window.SmartNurseUI?.getClinicalLadderShortLabel?.(code) || code;
     const countedSet = new Set((hcPol.counted_ladders || []).map(x => String(x || '').toUpperCase()));
     const countedList = allLadders.filter(k => countedSet.has(k)).map(formatLadder);
@@ -243,7 +243,7 @@
     const unitNonHcCount = Array.isArray(evaluation.staffStats)
       ? evaluation.staffStats.filter(s => s.counts_in_shift_quota === false).length
       : 0;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(state.currentUser?.rbac_role);
+    const isAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const settingsLinkHtml = isAdmin
       ? ` <button type="button" data-jump-headcount-settings="1" style="margin-left:6px; border:none; background:transparent; color:#1d4ed8; font-size:11px; font-weight:700; cursor:pointer; padding:0; text-decoration:underline;">ตั้งค่า ↗</button>`
       : '';
