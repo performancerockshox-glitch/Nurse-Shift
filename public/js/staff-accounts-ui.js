@@ -584,14 +584,17 @@
     const prefixEl = document.getElementById('st-prefix');
     const ladderEl = document.getElementById('st-ladder');
     const roleEl = document.getElementById('st-rbac-role');
+    const licenseRow = document.getElementById('st-rn-license-row');
     if (type === 'PN') {
       if (prefixEl && prefixEl.value === 'พว.') prefixEl.value = 'ผช.';
       if (ladderEl && !['SR_PN', 'PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'PN';
       if (roleEl && roleEl.value === 'RN') roleEl.value = 'PN';
+      if (licenseRow) licenseRow.style.display = 'none';
     } else {
       if (prefixEl && prefixEl.value === 'ผช.') prefixEl.value = 'พว.';
       if (ladderEl && ['SR_PN', 'PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'RN';
       if (roleEl && roleEl.value === 'PN') roleEl.value = 'RN';
+      if (licenseRow) licenseRow.style.display = '';
     }
     renderSkillsMultiSelect();
   }
@@ -767,6 +770,8 @@
     renderAbacUnitScopeCheckboxes(scope);
 
     const countInQuotaEl = document.getElementById('st-count-in-quota');
+    const licenseNoEl = document.getElementById('st-license-no');
+    const licenseExpiryEl = document.getElementById('st-license-expiry');
     const toCountInQuotaSelectVal = (v) => (v === true || v === 1 ? '1' : (v === false || v === 0 ? '0' : 'AUTO'));
 
     if (staff) {
@@ -779,6 +784,8 @@
       if (nickEl) nickEl.value = staff.nickname || '';
       document.getElementById('st-empcode').value = staff.employee_code || '';
       document.getElementById('st-phone').value = staff.phone || '';
+      if (licenseNoEl) licenseNoEl.value = staff.license_no || '';
+      if (licenseExpiryEl) licenseExpiryEl.value = staff.license_expiry_date ? String(staff.license_expiry_date).slice(0, 10) : '';
       document.getElementById('st-float').checked = Boolean(staff.is_float_pool);
       if (countInQuotaEl) countInQuotaEl.value = toCountInQuotaSelectVal(staff.count_in_shift_quota);
       setStaffModalSkills(staff.skills || []);
@@ -794,6 +801,8 @@
       if (nickEl) nickEl.value = '';
       document.getElementById('st-empcode').value = String(authUser.username || '').toUpperCase();
       document.getElementById('st-phone').value = '';
+      if (licenseNoEl) licenseNoEl.value = '';
+      if (licenseExpiryEl) licenseExpiryEl.value = '';
       document.getElementById('st-float').checked = false;
       if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
       setStaffModalSkills([]);
@@ -807,6 +816,8 @@
       if (nickEl) nickEl.value = '';
       document.getElementById('st-empcode').value = '';
       document.getElementById('st-phone').value = '';
+      if (licenseNoEl) licenseNoEl.value = '';
+      if (licenseExpiryEl) licenseExpiryEl.value = '';
       document.getElementById('st-float').checked = false;
       if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
       setStaffModalSkills([]);
@@ -1748,6 +1759,8 @@
         } else {
           const staffTypeVal = document.getElementById('st-type').value;
           const abacScope = rbacRole === 'HEAD_NURSE' ? getSelectedAbacUnitScope() : [];
+          const licenseNoVal = String(document.getElementById('st-license-no')?.value || '').trim();
+          const licenseExpiryVal = String(document.getElementById('st-license-expiry')?.value || '').trim();
           const payload = {
             staff_id: existingStaffId || undefined,
             auth_id: existingAuthId || undefined,
@@ -1764,6 +1777,7 @@
             nickname,
             employee_code: document.getElementById('st-empcode').value.trim(),
             phone: document.getElementById('st-phone').value.trim(),
+            license_expiry_date: staffTypeVal === 'RN' ? (licenseExpiryVal || null) : null,
             skills: Array.isArray(state.selectedStaffSkills) ? [...state.selectedStaffSkills] : [],
             is_float_pool: document.getElementById('st-float').checked,
             count_in_shift_quota: (() => {
@@ -1773,6 +1787,11 @@
             is_active: isActiveVal,
             status: isActiveVal ? 'ACTIVE' : 'INACTIVE'
           };
+          if (staffTypeVal === 'PN') {
+            payload.license_no = '';
+          } else if (existingStaffId || licenseNoVal) {
+            payload.license_no = licenseNoVal;
+          }
           const url = existingStaffId ? `/api/staff/${encodeURIComponent(existingStaffId)}` : '/api/staff';
           const method = existingStaffId ? 'PUT' : 'POST';
           const savedRes = await deps.api(url, { method, body: JSON.stringify(payload) });
