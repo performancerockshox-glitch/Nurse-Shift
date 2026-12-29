@@ -29,7 +29,7 @@ const { loadAutoApprovePolicy, saveAutoApprovePolicy } = require('../services/au
 async function handleMasterRoutes(req, res, ctx) {
   const {
     pathname, query, readJsonBody, sendJson, storage, config,
-    requireAuth, logAudit, verifyActionConfirmPassword,
+    requireAuth, getHeadNurseAllowedUnits, logAudit, verifyActionConfirmPassword,
     getCurrentThaiMonth, buildFullRosterResponse, sanitizeStaff,
     ADMIN_ROLES, MANAGER_ROLES
   } = ctx;
@@ -305,7 +305,8 @@ async function handleMasterRoutes(req, res, ctx) {
     const applyMonth = String(body.apply_default_off_quota_month || '').trim();
     let syncedCount = 0;
     if (applyMonth && /^\d{4}-\d{2}$/.test(applyMonth) && body.default_off_quota !== undefined) {
-      const applyAllStaff = body.apply_default_off_quota_all_staff !== false;
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+      const applyAllStaff = !allowedUnits && body.apply_default_off_quota_all_staff !== false;
       let targetStaffList;
       if (applyAllStaff) {
         targetStaffList = storage.getStaff({ activeOnly: true });
@@ -629,9 +630,14 @@ async function handleMasterRoutes(req, res, ctx) {
   // 6. GET /api/audits
   if (req.method === 'GET' && pathname === '/api/audits') {
     if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const rawAudits = storage.getAuditLogs(query.unitId || null, Number(query.limit || 40));
+    const scopedAudits = allowedUnits
+      ? rawAudits.filter(a => a.unit_id && allowedUnits.has(a.unit_id))
+      : rawAudits;
     sendJson(res, 200, {
       success: true,
-      data: storage.getAuditLogs(query.unitId || null, Number(query.limit || 40))
+      data: scopedAudits
     });
     return true;
   }

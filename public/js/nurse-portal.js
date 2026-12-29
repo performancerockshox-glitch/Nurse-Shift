@@ -115,7 +115,7 @@ function renderLoginStaffOptions() {
     staffSel.innerHTML = `<option value="">-- ไม่พบรายชื่อที่ค้นหา --</option>`;
   } else {
     staffSel.innerHTML = filtered.map(s =>
-      `<option value="${esc(s.staff_id)}" data-pin-hint="${esc(s.pin_demo_hint)}">[${esc(s.staff_type)} • ${esc(s.clinical_ladder)}] ${esc(s.full_name)} (${esc(s.employee_code)})</option>`
+      `<option value="${esc(s.staff_id)}" data-pin-hint="${esc(s.pin_demo_hint || '')}">[${esc(s.staff_type)} • ${esc(s.clinical_ladder)}] ${esc(s.full_name)} (${esc(s.employee_code)})</option>`
     ).join('');
   }
   refreshNursePinHint();
@@ -127,7 +127,7 @@ function refreshNursePinHint() {
     hintId: 'login-pin-hint',
     attrName: 'data-pin-hint',
     formatMessage: pin => `💡 สำหรับทดลองใช้งาน: เลข 4 ตัวท้ายของบุคลากรท่านนี้คือ ${pin}`,
-    hideWhenEmpty: false
+    hideWhenEmpty: true
   });
 }
 

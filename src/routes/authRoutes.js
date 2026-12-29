@@ -21,6 +21,7 @@ async function handleAuthRoutes(req, res, ctx) {
     pathname, query, readJsonBody, sendJson, storage, config,
     requireAuth, logAudit, getCurrentAuth, getAdminAccountCount,
     extractSessionToken, sanitizeUserAuth, buildSessionCookie,
+    loginRateLimiter, getClientIp,
     ADMIN_ROLES
   } = ctx;
 
@@ -78,10 +79,10 @@ async function handleAuthRoutes(req, res, ctx) {
     const pin = String(body.pin || '').trim();
     const hospName = String(body.hospital_name || '').trim();
 
-    if (!displayName || username.length < 3 || password.length < 4) {
+    if (!displayName || username.length < 3 || password.length < 8) {
       sendJson(res, 400, {
         success: false,
-        message: 'กรุณาระบุชื่อ-นามสกุล, Username (อย่างน้อย 3 ตัวอักษร) และรหัสผ่าน (อย่างน้อย 4 ตัวอักษร)'
+        message: 'กรุณาระบุชื่อ-นามสกุล, Username (อย่างน้อย 3 ตัวอักษร) และรหัสผ่านผู้ดูแลระบบ (อย่างน้อย 8 ตัวอักษร)'
       });
       return true;
     }
@@ -135,6 +136,17 @@ async function handleAuthRoutes(req, res, ctx) {
       return true;
     }
 
+    const clientIp = getClientIp ? getClientIp() : String(req.socket?.remoteAddress || '');
+    const ipBlock = loginRateLimiter ? loginRateLimiter.checkBlocked(clientIp, '') : { blocked: false };
+    if (ipBlock.blocked) {
+      sendJson(res, ipBlock.statusCode, {
+        success: false,
+        code: ipBlock.code,
+        message: ipBlock.message
+      }, ipBlock.retryAfterSec ? { 'Retry-After': String(ipBlock.retryAfterSec) } : {});
+      return true;
+    }
+
     let authRec = storage.getUserAuthByUsername(loginKey);
     if (!authRec) {
       authRec = storage.getUserAuthByStaffId(loginKey.toUpperCase());
@@ -148,6 +160,15 @@ async function handleAuthRoutes(req, res, ctx) {
       }
     }
     if (!authRec || !authRec.is_active) {
+      const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, '') : { blocked: false };
+      if (failStatus.blocked) {
+        sendJson(res, failStatus.statusCode, {
+          success: false,
+          code: failStatus.code,
+          message: failStatus.message
+        }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
+        return true;
+      }
       sendJson(res, 401, {
         success: false,
         code: 'INVALID_CREDENTIALS',
@@ -165,12 +186,21 @@ async function handleAuthRoutes(req, res, ctx) {
     }
     if (!storage.verifyAuthSecret(authRec, secret)) {
       const updatedFail = storage.recordFailedLogin(authRec.auth_id, 5, 15);
+      const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, '') : { blocked: false };
       if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
         sendJson(res, 423, {
           success: false,
           code: 'ACCOUNT_LOCKED',
           message: 'ใส่รหัสผ่านผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
         });
+        return true;
+      }
+      if (failStatus.blocked) {
+        sendJson(res, failStatus.statusCode, {
+          success: false,
+          code: failStatus.code,
+          message: failStatus.message
+        }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
         return true;
       }
       sendJson(res, 401, {
@@ -181,11 +211,15 @@ async function handleAuthRoutes(req, res, ctx) {
       return true;
     }
 
+    if (loginRateLimiter) {
+      loginRateLimiter.clearAccount(authRec.auth_id, authRec.username, authRec.staff_id);
+    }
+
     const session = storage.createSession({
       auth_id: authRec.auth_id,
       staff_id: authRec.staff_id || null,
       device_info: String(req.headers['user-agent'] || '').slice(0, 160),
-      ip_address: String(req.socket?.remoteAddress || '')
+      ip_address: clientIp
     });
     storage.addAuditLog({
       action: 'USER_LOGIN',
@@ -324,6 +358,15 @@ async function handleAuthRoutes(req, res, ctx) {
     if (!unlocked) {
       sendJson(res, 404, { success: false, message: 'ไม่พบบัญชีผู้ใช้งานที่ระบุ' });
       return true;
+    }
+    if (loginRateLimiter) {
+      loginRateLimiter.clearAccount(
+        unlocked.auth_id,
+        unlocked.username,
+        unlocked.staff_id,
+        unlocked.staff_id ? `nurse:${unlocked.staff_id}` : '',
+        unlocked.staff_id ? `admin:${unlocked.staff_id}` : ''
+      );
     }
     logAudit({
       action: 'UNLOCK_USER_AUTH',

@@ -18,7 +18,8 @@ const {
 async function handleStaffRoutes(req, res, ctx) {
   const {
     pathname, query, readJsonBody, sendJson, storage,
-    requireAuth, logAudit, getCurrentAuth, getCurrentThaiMonth,
+    requireAuth, getHeadNurseAllowedUnits, isStaffInAllowedUnits,
+    logAudit, getCurrentAuth, getCurrentThaiMonth,
     checkHorizon, buildFullRosterResponse, enrichStaffWithAuth,
     ADMIN_ROLES, MANAGER_ROLES
   } = ctx;
@@ -65,6 +66,7 @@ async function handleStaffRoutes(req, res, ctx) {
     }
 
     if (body.apply_all_staff) {
+      if (!requireAuth(ADMIN_ROLES)) return true;
       const allActiveStaff = storage.getStaff({ activeOnly: true });
       const results = [];
       for (const st of allActiveStaff) {
@@ -107,6 +109,7 @@ async function handleStaffRoutes(req, res, ctx) {
       sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรที่ต้องการปรับโควตา' });
       return true;
     }
+    if (!requireAuth(MANAGER_ROLES, staff.primary_unit_id || unitId || null)) return true;
 
     const result = storage.adjustStaffMonthlyOffQuota(staff.staff_id, monthStr, {
       delta: body.delta,
@@ -203,12 +206,15 @@ async function handleStaffRoutes(req, res, ctx) {
   if (pathname === '/api/staff') {
     if (req.method === 'GET') {
       if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
       const data = storage.getStaff({
         unitId: query.unitId || null,
         staffType: query.staffType || null,
         includeFloat: query.includeFloat === 'true',
         activeOnly: query.activeOnly === 'true'
-      }).map(enrichStaffWithAuth);
+      })
+        .filter(s => !allowedUnits || isStaffInAllowedUnits(s, allowedUnits))
+        .map(enrichStaffWithAuth);
       sendJson(res, 200, { success: true, data });
       return true;
     }
@@ -288,8 +294,12 @@ async function handleStaffRoutes(req, res, ctx) {
 
   // 3C. GET /api/staff/export — ส่งออกข้อมูลบุคลากรเป็นไฟล์ .xlsx หรือ .csv (ไม่ส่งออก PIN/Password เพื่อความปลอดภัย)
   if (req.method === 'GET' && pathname === '/api/staff/export') {
-    const scopeUnitId = query.unitId ? String(query.unitId).trim() : null;
+    let scopeUnitId = query.unitId ? String(query.unitId).trim() : null;
     if (!requireAuth(MANAGER_ROLES, scopeUnitId)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    if (!scopeUnitId && allowedUnits && allowedUnits.size > 0) {
+      scopeUnitId = Array.from(allowedUnits)[0];
+    }
     const format = String(query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
     const out = generateStaffExport({
       storage,
@@ -371,6 +381,22 @@ async function handleStaffRoutes(req, res, ctx) {
           preview
         });
         return true;
+      }
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+      if (allowedUnits && allowedUnits.size > 0) {
+        const outOfScopeRow = (preview.rows || []).find(r =>
+          (r.status === 'CREATE' || r.status === 'UPDATE') &&
+          r.normalized?.primary_unit_id &&
+          !allowedUnits.has(r.normalized.primary_unit_id)
+        );
+        if (outOfScopeRow) {
+          sendJson(res, 403, {
+            success: false,
+            code: 'FORBIDDEN_UNIT_SCOPE',
+            message: `บัญชีหัวหน้าแผนกไม่มีสิทธิ์นำเข้าบุคลากรไปยังแผนก ${outOfScopeRow.normalized.primary_unit_id}`
+          });
+          return true;
+        }
       }
       const result = commitStaffImport({ storage, previewResult: preview, enrichStaffWithAuth });
       logAudit({

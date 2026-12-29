@@ -11,7 +11,11 @@
 const { DUTY_ROLE_LABELS, SYSTEM_DEFAULTS } = require('../config/rosterPolicy');
 
 async function handleCompensationRoutes(req, res, ctx) {
-  const { pathname, query, readJsonBody, sendJson, storage, requireAuth, logAudit, ADMIN_ROLES, MANAGER_ROLES } = ctx;
+  const {
+    pathname, query, readJsonBody, sendJson, storage,
+    requireAuth, getHeadNurseAllowedUnits, isStaffInAllowedUnits,
+    logAudit, ADMIN_ROLES, MANAGER_ROLES
+  } = ctx;
 
   if (pathname === '/api/compensation-master') {
     if (req.method === 'GET') {
@@ -136,6 +140,20 @@ async function handleCompensationRoutes(req, res, ctx) {
     const body = await readJsonBody(req);
     try {
       const staffIds = Array.isArray(body.staff_ids) ? body.staff_ids : [];
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+      if (allowedUnits && allowedUnits.size > 0) {
+        for (const sid of staffIds) {
+          const stRec = storage.getStaffById(String(sid || '').trim());
+          if (stRec && !isStaffInAllowedUnits(stRec, allowedUnits)) {
+            sendJson(res, 403, {
+              success: false,
+              code: 'FORBIDDEN_UNIT_SCOPE',
+              message: `บัญชีหัวหน้าแผนกไม่มีสิทธิ์กำหนดกลุ่มค่าอาหารให้บุคลากรนอกแผนก (${stRec.full_name || sid})`
+            });
+            return true;
+          }
+        }
+      }
       const mealGroupId = body.meal_group_id ? String(body.meal_group_id).trim() : null;
       const updatedCount = storage.bulkAssignMealGroup(staffIds, mealGroupId);
       logAudit({

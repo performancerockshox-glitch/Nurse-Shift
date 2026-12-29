@@ -1866,6 +1866,17 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   text-overflow: ellipsis;
 }
 
+.staff-ladder-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1.15;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .role-tag {
   display: inline-flex;
   align-items: center;

@@ -55,6 +55,12 @@ const { handleAttendanceRoutes } = require('./attendanceRoutes');
 const { handleDashboardRoutes } = require('./dashboardRoutes');
 const { handleDeficitFillRoutes } = require('./deficitFillRoutes');
 const { handleEnterpriseRoutes } = require('./enterpriseRoutes');
+const {
+  getClientIp,
+  buildSessionCookie: buildSecureSessionCookie,
+  sanitizeServerErrorMessage,
+  createLoginRateLimiter
+} = require('../utils/securityGuard');
 
 function sanitizeStaff(staffRecord) {
   if (!staffRecord) return null;
@@ -102,17 +108,11 @@ function parseCookies(req) {
   return cookies;
 }
 
-function buildSessionCookie(token, maxAgeSeconds = 12 * 3600) {
-  if (!token) {
-    return 'snr_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
-  }
-  return `snr_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
-}
-
 const { ADMIN_ROLES, MANAGER_ROLES, SELF_SERVICE_ROLES } = ROLE_GROUPS;
 
 function createApiHandler(storage, config = {}) {
   const seededUnitMonths = new Set();
+  const loginRateLimiter = createLoginRateLimiter();
 
   function getHorizonPolicy() {
     return resolveHorizonSettings(storage);
@@ -552,6 +552,26 @@ function createApiHandler(storage, config = {}) {
         return true;
       }
 
+      function getHeadNurseAllowedUnits() {
+        if (!currentAuth || currentAuth.rbac_role !== 'HEAD_NURSE') return null;
+        const scope = Array.isArray(currentAuth.abac_unit_scope) ? currentAuth.abac_unit_scope.filter(Boolean) : [];
+        return scope.length > 0 ? new Set(scope) : null;
+      }
+
+      function isStaffInAllowedUnits(staffRec, allowedUnitsSet) {
+        if (!allowedUnitsSet || allowedUnitsSet.size === 0) return true;
+        if (!staffRec) return false;
+        if (staffRec.primary_unit_id && allowedUnitsSet.has(staffRec.primary_unit_id)) return true;
+        if (Array.isArray(staffRec.assigned_units) && staffRec.assigned_units.some(uid => allowedUnitsSet.has(uid))) {
+          return true;
+        }
+        return false;
+      }
+
+      function buildSessionCookie(token, maxAgeSeconds = 12 * 3600) {
+        return buildSecureSessionCookie(token, { req, maxAgeSeconds });
+      }
+
       function getAdminAccountCount() {
         return storage.listUsersAuth({ includeInactive: false })
           .filter(u => MANAGER_ROLES.has(u.rbac_role))
@@ -572,6 +592,10 @@ function createApiHandler(storage, config = {}) {
         storage,
         config,
         requireAuth,
+        getHeadNurseAllowedUnits,
+        isStaffInAllowedUnits,
+        loginRateLimiter,
+        getClientIp: () => getClientIp(req),
         logAudit,
         verifyActionConfirmPassword,
         getCurrentAuth: () => currentAuth,
@@ -702,8 +726,18 @@ function createApiHandler(storage, config = {}) {
 
       return sendJson(res, 404, { success: false, message: `ไม่พบ API Endpoint: ${req.method} ${pathname}` });
     } catch (err) {
+      if (err && (err.statusCode === 400 || err.statusCode === 413)) {
+        return sendJson(res, err.statusCode, {
+          success: false,
+          code: err.code || (err.statusCode === 413 ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST'),
+          message: err.message || 'คำขอไม่ถูกต้อง'
+        });
+      }
       console.error('[NurseRoster API Error]', err);
-      return sendJson(res, 500, { success: false, message: err.message || 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์' });
+      return sendJson(res, 500, {
+        success: false,
+        message: sanitizeServerErrorMessage(err, 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์')
+      });
     }
   };
 }

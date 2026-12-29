@@ -20,7 +20,7 @@ const { generateWorkforceExecutiveDocx } = require('../services/workforceDocxGen
 async function handleWorkforceRoutes(req, res, ctx) {
   const {
     pathname, query, readJsonBody, sendJson, storage, config,
-    requireAuth, logAudit, getCurrentAuth, getCurrentThaiMonth,
+    requireAuth, getHeadNurseAllowedUnits, logAudit, getCurrentAuth, getCurrentThaiMonth,
     ADMIN_ROLES, MANAGER_ROLES
   } = ctx;
 
@@ -48,9 +48,11 @@ async function handleWorkforceRoutes(req, res, ctx) {
 
   // 3. GET /api/workforce/analysis?month=YYYY-MM&unitId=ALL&mode=SHIFT_BASED
   if (req.method === 'GET' && pathname === '/api/workforce/analysis') {
-    if (!requireAuth(MANAGER_ROLES)) return true;
+    const requestedUnitId = query.unitId && query.unitId !== 'ALL' ? String(query.unitId) : null;
+    if (!requireAuth(MANAGER_ROLES, requestedUnitId)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const unitFilterId = requestedUnitId || (allowedUnits && allowedUnits.size > 0 ? Array.from(allowedUnits)[0] : null);
     const monthStr = /^\d{4}-\d{2}$/.test(String(query.month || '')) ? String(query.month) : getCurrentThaiMonth();
-    const unitFilterId = query.unitId && query.unitId !== 'ALL' ? String(query.unitId) : null;
     const modeOverride = ['SHIFT_BASED', 'NHPPD_BASED', 'HYBRID_MAX'].includes(String(query.mode || '').toUpperCase())
       ? { calculation_mode: String(query.mode).toUpperCase() }
       : null;
@@ -67,10 +69,12 @@ async function handleWorkforceRoutes(req, res, ctx) {
 
   // 4. POST /api/workforce/simulate
   if (req.method === 'POST' && pathname === '/api/workforce/simulate') {
-    if (!requireAuth(MANAGER_ROLES)) return true;
     const body = await readJsonBody(req);
+    const requestedUnitId = body.unitId && body.unitId !== 'ALL' ? String(body.unitId) : null;
+    if (!requireAuth(MANAGER_ROLES, requestedUnitId)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const unitFilterId = requestedUnitId || (allowedUnits && allowedUnits.size > 0 ? Array.from(allowedUnits)[0] : null);
     const monthStr = /^\d{4}-\d{2}$/.test(String(body.month || '')) ? String(body.month) : getCurrentThaiMonth();
-    const unitFilterId = body.unitId && body.unitId !== 'ALL' ? String(body.unitId) : null;
     const modeOverride = ['SHIFT_BASED', 'NHPPD_BASED', 'HYBRID_MAX'].includes(String(body.calculation_mode || '').toUpperCase())
       ? { calculation_mode: String(body.calculation_mode).toUpperCase() }
       : null;
@@ -88,10 +92,12 @@ async function handleWorkforceRoutes(req, res, ctx) {
 
   // 5. POST /api/workforce/report/docx
   if (req.method === 'POST' && pathname === '/api/workforce/report/docx') {
-    if (!requireAuth(MANAGER_ROLES)) return true;
     const body = await readJsonBody(req);
+    const requestedUnitId = body.unitId && body.unitId !== 'ALL' ? String(body.unitId) : null;
+    if (!requireAuth(MANAGER_ROLES, requestedUnitId)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const unitFilterId = requestedUnitId || (allowedUnits && allowedUnits.size > 0 ? Array.from(allowedUnits)[0] : null);
     const monthStr = /^\d{4}-\d{2}$/.test(String(body.month || '')) ? String(body.month) : getCurrentThaiMonth();
-    const unitFilterId = body.unitId && body.unitId !== 'ALL' ? String(body.unitId) : null;
     const modeOverride = ['SHIFT_BASED', 'NHPPD_BASED', 'HYBRID_MAX'].includes(String(body.calculation_mode || '').toUpperCase())
       ? { calculation_mode: String(body.calculation_mode).toUpperCase() }
       : null;

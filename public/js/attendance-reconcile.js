@@ -802,7 +802,8 @@
       st.deducted_pay,
       st.net_verified_pay
     ]);
-    const csvLines = [headers, ...rows].map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','));
+    const safeCsv = window.SmartNurseUI?.sanitizeCsvCell || (v => String(v ?? ''));
+    const csvLines = [headers, ...rows].map(r => r.map(c => `"${String(safeCsv(c)).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

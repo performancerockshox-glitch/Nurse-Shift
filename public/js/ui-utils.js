@@ -391,7 +391,18 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/`/g, '&#96;');
+  }
+
+  function sanitizeCsvCell(val) {
+    const s = val === null || val === undefined ? '' : String(val);
+    if (!s) return '';
+    const ch = s[0];
+    if (ch === '=' || ch === '@' || ch === '\t' || ch === '\r') return `'${s}`;
+    if ((ch === '+' || ch === '-') && !/^[+-]\d+(\.\d+)?$/.test(s.trim())) return `'${s}`;
+    return s;
   }
 
   function fmtNum(val) {
@@ -735,6 +746,7 @@
     resolveMonthInputValue,
     createApiClient,
     esc,
+    sanitizeCsvCell,
     fmtNum,
     fmtInt,
     fmtSigned,

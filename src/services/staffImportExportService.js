@@ -17,6 +17,7 @@ const {
 } = require('../config/rosterPolicy');
 const { buildZipBuffer, xmlEsc } = require('./docxReportGenerator');
 const { parseXlsxRows, parseCsvLine } = require('./attendanceService');
+const { sanitizeCsvCellFormula } = require('../utils/securityGuard');
 
 const STAFF_COLUMNS = Object.freeze([
   { key: 'staff_id', header: 'staff_id (รหัสระบบ)', width: 22, required: false, note: 'เว้นว่างได้เมื่อเพิ่มบุคลากรใหม่ ระบบจะรันรหัส RN-xxx / PN-xxx ให้อัตโนมัติ' },
@@ -230,7 +231,7 @@ function buildXlsxWorkbookBuffer(sheets) {
 }
 
 function escapeCsvField(val) {
-  const s = val === null || val === undefined ? '' : String(val);
+  const s = sanitizeCsvCellFormula(val);
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }

@@ -29,6 +29,7 @@ async function handleRosterRoutes(req, res, ctx) {
     storage,
     config,
     requireAuth,
+    getHeadNurseAllowedUnits,
     logAudit,
     verifyActionConfirmPassword,
     getHorizonPolicy,
@@ -431,7 +432,8 @@ async function handleRosterRoutes(req, res, ctx) {
   // 11. GET /api/roster/on-duty
   if (req.method === 'GET' && pathname === '/api/roster/on-duty') {
     if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
-    const unitId = query.unitId || null;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const unitId = query.unitId || (allowedUnits && allowedUnits.size === 1 ? Array.from(allowedUnits)[0] : null);
     const at = query.at || null;
     if (unitId) {
       const unit = storage.getUnitById(unitId);
@@ -439,13 +441,16 @@ async function handleRosterRoutes(req, res, ctx) {
       if (unit) ensureInitialDemoRoster(unit, monthToCheck);
     }
     const live = getOnDutyStaffAt({ storage, unitId, timestampIso: at });
+    if (allowedUnits && Array.isArray(live.onDuty)) {
+      live.onDuty = live.onDuty.filter(item => allowedUnits.has(item.unit_id));
+    }
 
     const targetDay = query.date || live.thaiDate;
     const dayEntries = storage.getRosterRange({
       unitId,
       startDate: targetDay,
       endDate: targetDay
-    });
+    }).filter(entry => !allowedUnits || allowedUnits.has(entry.unit_id));
     const staffMap = {};
     for (const staffItem of storage.getStaff()) staffMap[staffItem.staff_id] = staffItem;
 

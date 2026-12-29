@@ -13,6 +13,7 @@ async function handleEnterpriseRoutes(req, res, ctx) {
     sendJson,
     storage,
     requireAuth,
+    getHeadNurseAllowedUnits,
     logAudit,
     getCurrentAuth,
     SELF_SERVICE_ROLES,
@@ -23,14 +24,16 @@ async function handleEnterpriseRoutes(req, res, ctx) {
 
   if (req.method === 'GET' && pathname === '/api/attendance') {
     if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const rows = storage.getAttendanceLogs({
+      unitId: query.unitId || null,
+      staffId: query.staffId || null,
+      startDate: query.startDate || query.date || null,
+      endDate: query.endDate || query.date || null
+    }).filter(r => !allowedUnits || allowedUnits.has(r.unit_id));
     sendJson(res, 200, {
       success: true,
-      data: storage.getAttendanceLogs({
-        unitId: query.unitId || null,
-        staffId: query.staffId || null,
-        startDate: query.startDate || query.date || null,
-        endDate: query.endDate || query.date || null
-      })
+      data: rows
     });
     return true;
   }
@@ -44,6 +47,9 @@ async function handleEnterpriseRoutes(req, res, ctx) {
         code: 'FORBIDDEN_SELF_ONLY',
         message: 'สามารถบันทึกเวลาขึ้นเวรได้เฉพาะบัญชีของตนเองเท่านั้น'
       });
+      return true;
+    }
+    if (!SELF_SERVICE_ROLES.has(currentAuth.rbac_role) && body.unit_id && !requireAuth(MANAGER_ROLES, body.unit_id)) {
       return true;
     }
     if (!body.unit_id || !body.staff_id || !body.work_date) {
@@ -65,13 +71,15 @@ async function handleEnterpriseRoutes(req, res, ctx) {
   if (pathname === '/api/handover-sbar') {
     if (req.method === 'GET') {
       if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+      const rows = storage.getHandoverSbars({
+        unitId: query.unitId || null,
+        workDate: query.date || null,
+        limit: Number(query.limit || 50)
+      }).filter(r => !allowedUnits || allowedUnits.has(r.unit_id));
       sendJson(res, 200, {
         success: true,
-        data: storage.getHandoverSbars({
-          unitId: query.unitId || null,
-          workDate: query.date || null,
-          limit: Number(query.limit || 50)
-        })
+        data: rows
       });
       return true;
     }
@@ -107,6 +115,18 @@ async function handleEnterpriseRoutes(req, res, ctx) {
   if (sbarAckMatch && req.method === 'POST') {
     if (!requireAuth(MANAGER_ROLES)) return true;
     const handoverId = decodeURIComponent(sbarAckMatch[1]);
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    if (allowedUnits) {
+      const existingSbar = storage.getHandoverSbars({ limit: 500 }).find(h => h.handover_id === handoverId);
+      if (existingSbar && existingSbar.unit_id && !allowedUnits.has(existingSbar.unit_id)) {
+        sendJson(res, 403, {
+          success: false,
+          code: 'FORBIDDEN_UNIT_SCOPE',
+          message: `บัญชีหัวหน้าแผนกไม่มีสิทธิ์รับรองการส่งเวรของแผนก ${existingSbar.unit_id}`
+        });
+        return true;
+      }
+    }
     const body = await readJsonBody(req);
     const updated = storage.acknowledgeHandoverSbar(handoverId, body.incoming_incharge_id || currentAuth.staff_id || null);
     if (!updated) {
@@ -119,13 +139,15 @@ async function handleEnterpriseRoutes(req, res, ctx) {
 
   if (req.method === 'GET' && pathname === '/api/notifications/outbox') {
     if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const rows = storage.getNotificationOutbox({
+      status: query.status || null,
+      unitId: query.unitId || null,
+      limit: Number(query.limit || 50)
+    }).filter(r => !allowedUnits || !r.unit_id || allowedUnits.has(r.unit_id));
     sendJson(res, 200, {
       success: true,
-      data: storage.getNotificationOutbox({
-        status: query.status || null,
-        unitId: query.unitId || null,
-        limit: Number(query.limit || 50)
-      })
+      data: rows
     });
     return true;
   }
@@ -134,6 +156,18 @@ async function handleEnterpriseRoutes(req, res, ctx) {
   if (notifStatusMatch && req.method === 'POST') {
     if (!requireAuth(MANAGER_ROLES)) return true;
     const notifId = decodeURIComponent(notifStatusMatch[1]);
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    if (allowedUnits) {
+      const existingNotif = storage.getNotificationOutbox({ limit: 500 }).find(n => n.notif_id === notifId);
+      if (existingNotif && existingNotif.unit_id && !allowedUnits.has(existingNotif.unit_id)) {
+        sendJson(res, 403, {
+          success: false,
+          code: 'FORBIDDEN_UNIT_SCOPE',
+          message: `บัญชีหัวหน้าแผนกไม่มีสิทธิ์ปรับสถานะการแจ้งเตือนของแผนก ${existingNotif.unit_id}`
+        });
+        return true;
+      }
+    }
     const body = await readJsonBody(req);
     const updated = storage.updateNotificationStatus(notifId, {
       status: body.status || 'SENT',

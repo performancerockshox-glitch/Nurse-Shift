@@ -11,6 +11,12 @@ const { URL } = require('url');
 const { StorageEngine } = require('./src/db/storageEngine');
 const { createApiHandler } = require('./src/routes/apiRoutes');
 const { resolveHospitalName } = require('./src/config/rosterPolicy');
+const {
+  resolveBodyLimitBytes,
+  buildSecurityHeaders,
+  buildCorsHeaders,
+  sanitizeServerErrorMessage
+} = require('./src/utils/securityGuard');
 
 // โหลดค่าจากไฟล์ .env ในโฟลเดอร์เดียวกัน (ถ้ามี) โดยไม่ต้องพึ่งแพ็กเกจ dotenv ภายนอก
 function loadLocalEnv() {
@@ -48,38 +54,52 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2'
 };
 
-function sendJson(res, statusCode, payload, extraHeaders = {}) {
+function sendJson(res, statusCode, payload, extraHeaders = {}, req = null) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    ...buildSecurityHeaders(req, { isApi: true }),
+    ...buildCorsHeaders(req),
     ...extraHeaders
   });
   res.end(body);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let raw = '';
+    let receivedBytes = 0;
+    let rejected = false;
     req.on('data', chunk => {
-      raw += chunk;
-      if (raw.length > 25 * 1024 * 1024) {
-        reject(new Error('Payload too large'));
-        req.destroy();
+      if (rejected) return;
+      receivedBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+      if (receivedBytes > maxBytes) {
+        rejected = true;
+        const err = new Error('ขนาดข้อมูลคำขอเกินขีดจำกัดที่อนุญาต');
+        err.statusCode = 413;
+        err.code = 'PAYLOAD_TOO_LARGE';
+        reject(err);
+        req.resume();
+        return;
       }
+      raw += chunk;
     });
     req.on('end', () => {
+      if (rejected) return;
       if (!raw.trim()) return resolve({});
       try {
         resolve(JSON.parse(raw));
       } catch (err) {
-        reject(new Error('รูปแบบ JSON ไม่ถูกต้อง'));
+        const parseErr = new Error('รูปแบบ JSON ไม่ถูกต้อง');
+        parseErr.statusCode = 400;
+        parseErr.code = 'INVALID_JSON';
+        reject(parseErr);
       }
     });
-    req.on('error', reject);
+    req.on('error', err => {
+      if (!rejected) reject(err);
+    });
   });
 }
 
@@ -97,29 +117,40 @@ function createNurseRosterServer(options = {}) {
   const ready = storage.initAsync();
 
   const server = http.createServer(async (req, res) => {
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = parsedUrl.pathname;
+    const isApiRequest = pathname.startsWith('/api/');
+
+    // ติดตั้ง HTTP Security Headers มาตรฐานระดับองค์กรกับทุกคำตอบ (HTML, API, Binary Export)
+    const baseSecHeaders = buildSecurityHeaders(req, { isApi: isApiRequest });
+    for (const [hdrKey, hdrVal] of Object.entries(baseSecHeaders)) {
+      res.setHeader(hdrKey, hdrVal);
+    }
+
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+        ...baseSecHeaders,
+        ...buildCorsHeaders(req)
       });
       return res.end();
     }
 
-    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    const pathname = parsedUrl.pathname;
     const query = Object.fromEntries(parsedUrl.searchParams.entries());
+    const boundSendJson = (targetRes, statusCode, payload, extraHeaders = {}) =>
+      sendJson(targetRes, statusCode, payload, extraHeaders, req);
+    const bodyLimitBytes = resolveBodyLimitBytes(pathname);
+    const boundReadJsonBody = (targetReq) => readJsonBody(targetReq, bodyLimitBytes);
 
-    if (pathname.startsWith('/api/')) {
+    if (isApiRequest) {
       if (storage.pgAdapter) {
         try {
           await ready;
         } catch (initErr) {
           console.error('[PostgreSQL Init Error]', initErr);
-          return sendJson(res, 503, {
+          return boundSendJson(res, 503, {
             success: false,
             code: 'POSTGRES_UNAVAILABLE',
-            message: `ไม่สามารถเชื่อมต่อฐานข้อมูล PostgreSQL ได้: ${initErr.message || initErr}`
+            message: sanitizeServerErrorMessage(initErr, 'ไม่สามารถเชื่อมต่อฐานข้อมูล PostgreSQL ได้ในขณะนี้')
           });
         }
 
@@ -128,29 +159,29 @@ function createNurseRosterServer(options = {}) {
           bufferedJson = { targetRes, statusCode, payload, extraHeaders };
         };
 
-        await apiHandler(req, res, { pathname, query, readJsonBody, sendJson: deferredSendJson });
+        await apiHandler(req, res, { pathname, query, readJsonBody: boundReadJsonBody, sendJson: deferredSendJson });
 
         try {
           if (storage.pgAdapter && storage.pgAdapter.dirty) {
             await storage.flushWrites();
           }
           if (bufferedJson && !res.writableEnded) {
-            sendJson(bufferedJson.targetRes, bufferedJson.statusCode, bufferedJson.payload, bufferedJson.extraHeaders);
+            boundSendJson(bufferedJson.targetRes, bufferedJson.statusCode, bufferedJson.payload, bufferedJson.extraHeaders);
           }
         } catch (commitErr) {
           console.error('[PostgreSQL Commit Error]', commitErr);
           if (!res.headersSent && !res.writableEnded) {
-            sendJson(res, 500, {
+            boundSendJson(res, 500, {
               success: false,
               code: 'POSTGRES_COMMIT_FAILED',
-              message: `บันทึกข้อมูลลงฐานข้อมูล PostgreSQL ไม่สำเร็จ (ระบบ Rollback อัตโนมัติแล้ว): ${commitErr.message || commitErr}`
+              message: sanitizeServerErrorMessage(commitErr, 'บันทึกข้อมูลลงฐานข้อมูล PostgreSQL ไม่สำเร็จ (ระบบ Rollback อัตโนมัติแล้ว)')
             });
           }
         }
         return;
       }
 
-      return apiHandler(req, res, { pathname, query, readJsonBody, sendJson });
+      return apiHandler(req, res, { pathname, query, readJsonBody: boundReadJsonBody, sendJson: boundSendJson });
     }
 
     // Serve static files from ./public (รองรับเส้นทางสั้น /mobile, /login, /nurse และ /admin สำหรับมือถือ)
@@ -166,9 +197,10 @@ function createNurseRosterServer(options = {}) {
     } else {
       relPath = pathname.replace(/^\/+/, '');
     }
-    const safePath = path.normalize(path.join(publicDir, relPath));
-    if (!safePath.startsWith(publicDir)) {
-      res.writeHead(403);
+    const safePath = path.resolve(publicDir, relPath);
+    const publicPrefix = publicDir.endsWith(path.sep) ? publicDir : `${publicDir}${path.sep}`;
+    if (safePath !== publicDir && !safePath.startsWith(publicPrefix)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('Forbidden');
     }
 

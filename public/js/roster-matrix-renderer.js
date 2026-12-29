@@ -539,6 +539,11 @@
     const sumCellHint = 'คลิกเพื่อไฮไลต์แถว • ดับเบิลคลิกเพื่อดูรายละเอียดสรุป';
     const isHeadNurse = Boolean(window.SmartNurseUI?.isHeadNurseLadder?.(st.clinical_ladder));
     const ladderIconHtml = window.SmartNurseUI?.renderClinicalLadderIconHtml?.(st.clinical_ladder, 12, 'staff-ladder-corner-mark') || '';
+    const ladderShortLabel = window.SmartNurseUI?.getClinicalLadderShortLabel?.(st.clinical_ladder) || st.clinical_ladder || '';
+    const ladderFullLabel = window.SmartNurseUI?.getClinicalLadderFullLabel?.(st.clinical_ladder) || ladderShortLabel;
+    const ladderSubHtml = ladderShortLabel && ladderShortLabel !== '-'
+      ? `<div class="staff-ladder-sub" title="${esc(ladderFullLabel)}">${esc(ladderShortLabel)}</div>`
+      : '';
 
     return `
       <tr data-row-staff="${esc(st.staff_id)}" class="${rowSimCount > 0 ? 'has-sim-pending' : ''}">
@@ -546,6 +551,7 @@
           <div class="staff-cell-meta">
             <div style="min-width:0;">
               <div class="staff-name-line" title="${esc(st.full_name)}${stStat.counts_in_shift_quota === false ? ' (ไม่นับอัตรากำลังในการลงกะ)' : ''}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
+              ${ladderSubHtml}
             </div>
           </div>
         </td>

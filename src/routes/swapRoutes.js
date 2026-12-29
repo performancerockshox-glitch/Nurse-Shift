@@ -240,6 +240,7 @@ async function handleSwapRoutes(req, res, ctx) {
     sendJson,
     storage,
     requireAuth,
+    getHeadNurseAllowedUnits,
     getCurrentAuth,
     checkHorizon,
     resolveUnitForStaff,
@@ -254,18 +255,21 @@ async function handleSwapRoutes(req, res, ctx) {
   if (pathname === '/api/swaps') {
     if (req.method === 'GET') {
       if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
       const staffMap = {};
       for (const staffItem of storage.getStaff()) staffMap[staffItem.staff_id] = staffItem;
       const unitMap = {};
       for (const unitItem of storage.getUnits()) unitMap[unitItem.unit_id] = unitItem;
-      const list = storage.getSwaps(query.unitId || null).map(swapItem => ({
-        ...swapItem,
-        unit_name: unitMap[swapItem.unit_id]?.unit_name || swapItem.unit_id || '-',
-        requester_name: staffMap[swapItem.requester_staff_id]?.full_name || swapItem.requester_staff_id,
-        requester_type: staffMap[swapItem.requester_staff_id]?.staff_type || '',
-        target_name: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.full_name || swapItem.target_staff_id) : '-',
-        target_type: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.staff_type || '') : ''
-      }));
+      const list = storage.getSwaps(query.unitId || null)
+        .filter(swapItem => !allowedUnits || allowedUnits.has(swapItem.unit_id))
+        .map(swapItem => ({
+          ...swapItem,
+          unit_name: unitMap[swapItem.unit_id]?.unit_name || swapItem.unit_id || '-',
+          requester_name: staffMap[swapItem.requester_staff_id]?.full_name || swapItem.requester_staff_id,
+          requester_type: staffMap[swapItem.requester_staff_id]?.staff_type || '',
+          target_name: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.full_name || swapItem.target_staff_id) : '-',
+          target_type: swapItem.target_staff_id ? (staffMap[swapItem.target_staff_id]?.staff_type || '') : ''
+        }));
       sendJson(res, 200, { success: true, data: list });
       return true;
     }
@@ -575,8 +579,9 @@ async function handleSwapRoutes(req, res, ctx) {
     const monthFilter = String(body.month || '').trim();
     const rejectWaitlist = Boolean(body.reject_waitlist);
 
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
     const pendingSwaps = storage.getSwaps(unitId || null)
-      .filter(s => s.status === SWAP_STATUS.PENDING && (!monthFilter || String(s.requester_date || '').startsWith(monthFilter) || String(s.requester_end_date || '').startsWith(monthFilter)))
+      .filter(s => (!allowedUnits || allowedUnits.has(s.unit_id)) && s.status === SWAP_STATUS.PENDING && (!monthFilter || String(s.requester_date || '').startsWith(monthFilter) || String(s.requester_end_date || '').startsWith(monthFilter)))
       .sort((a, b) => {
         const ta = String(a.created_at || '');
         const tb = String(b.created_at || '');
@@ -660,10 +665,27 @@ async function handleSwapRoutes(req, res, ctx) {
     if (!requireAuth()) return true;
     const swapId = decodeURIComponent(swapCancelMatch[1]);
     const body = await readJsonBody(req);
-    const staffId = String(body.staff_id || currentAuth.staff_id || '').trim();
+    const isSelfService = SELF_SERVICE_ROLES.has(currentAuth.rbac_role);
+    if (isSelfService) {
+      const requestedBodyStaffId = String(body.staff_id || '').trim();
+      if (requestedBodyStaffId && currentAuth.staff_id && requestedBodyStaffId !== currentAuth.staff_id) {
+        sendJson(res, 403, {
+          success: false,
+          code: 'FORBIDDEN_SELF_ONLY',
+          message: 'สามารถยกเลิกได้เฉพาะคำขอของตนเองเท่านั้น'
+        });
+        return true;
+      }
+    }
+    const staffId = isSelfService
+      ? String(currentAuth.staff_id || '').trim()
+      : String(body.staff_id || currentAuth.staff_id || '').trim();
     const swap = storage.getSwapById(swapId);
     if (!swap) {
       sendJson(res, 404, { success: false, message: 'ไม่พบรายการคำขอที่ต้องการยกเลิก' });
+      return true;
+    }
+    if (!isSelfService && !requireAuth(MANAGER_ROLES, swap.unit_id || null)) {
       return true;
     }
     if (!staffId || swap.requester_staff_id !== staffId) {

@@ -164,8 +164,15 @@ function colLettersToIndex(letters) {
   return idx - 1;
 }
 
+const MAX_ZIP_ENTRIES = 200;
+const MAX_ZIP_ENTRY_BYTES = 25 * 1024 * 1024; // 25 MB ต่อไฟล์ XML
+const MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB รวมทั้งไฟล์ .xlsx (ป้องกัน ZIP Bomb DoS)
+
 function readZipEntries(buf) {
   const entries = {};
+  if (!Buffer.isBuffer(buf) || buf.length < 22) {
+    throw new Error('ไฟล์ .xlsx ไม่ถูกต้องหรือมีขนาดเล็กเกินไป');
+  }
   let eocd = buf.length - 22;
   const minEocd = Math.max(0, buf.length - 65558);
   while (eocd >= minEocd && buf.readUInt32LE(eocd) !== 0x06054b50) {
@@ -175,26 +182,67 @@ function readZipEntries(buf) {
     throw new Error('ไฟล์ .xlsx ไม่ถูกต้อง (ไม่พบโครงสร้าง ZIP Central Directory)');
   }
   const cdCount = buf.readUInt16LE(eocd + 10);
+  if (cdCount > MAX_ZIP_ENTRIES) {
+    throw new Error(`ไฟล์ .xlsx มีจำนวนไฟล์ย่อยมากเกินกำหนด (เกิน ${MAX_ZIP_ENTRIES} รายการ)`);
+  }
   let cdPos = buf.readUInt32LE(eocd + 16);
+  let totalUncompressedBytes = 0;
+
   for (let i = 0; i < cdCount; i++) {
-    if (cdPos + 46 > buf.length || buf.readUInt32LE(cdPos) !== 0x02014b50) break;
+    if (cdPos < 0 || cdPos + 46 > buf.length || buf.readUInt32LE(cdPos) !== 0x02014b50) break;
     const compMethod = buf.readUInt16LE(cdPos + 10);
     const compSize = buf.readUInt32LE(cdPos + 20);
+    const uncompSize = buf.readUInt32LE(cdPos + 24);
     const nameLen = buf.readUInt16LE(cdPos + 28);
     const extraLen = buf.readUInt16LE(cdPos + 30);
     const commentLen = buf.readUInt16LE(cdPos + 32);
     const lfhOffset = buf.readUInt32LE(cdPos + 42);
+    if (cdPos + 46 + nameLen > buf.length) {
+      throw new Error('โครงสร้างชื่อไฟล์ภายใน .xlsx เสียหาย');
+    }
     const name = buf.slice(cdPos + 46, cdPos + 46 + nameLen).toString('utf8');
+    cdPos += 46 + nameLen + extraLen + commentLen;
+
+    // ป้องกัน Path Traversal ในชื่อ Entry ภายใน ZIP
+    if (!name || name.startsWith('/') || name.includes('..') || name.includes('\\')) {
+      continue;
+    }
+    if (uncompSize > MAX_ZIP_ENTRY_BYTES) {
+      throw new Error('ขนาดไฟล์ภายใน .xlsx ใหญ่เกินขีดจำกัดความปลอดภัย (ZIP Bomb Guard)');
+    }
+    if (lfhOffset + 30 > buf.length || buf.readUInt32LE(lfhOffset) !== 0x04034b50) {
+      throw new Error('โครงสร้าง Local File Header ภายใน .xlsx ไม่ถูกต้อง');
+    }
     const lfhNameLen = buf.readUInt16LE(lfhOffset + 26);
     const lfhExtraLen = buf.readUInt16LE(lfhOffset + 28);
     const dataStart = lfhOffset + 30 + lfhNameLen + lfhExtraLen;
-    const raw = buf.slice(dataStart, dataStart + compSize);
-    if (compMethod === 8) {
-      entries[name] = zlib.inflateRawSync(raw);
-    } else if (compMethod === 0) {
-      entries[name] = raw;
+    if (dataStart < 0 || dataStart + compSize > buf.length) {
+      throw new Error('ข้อมูลภายในไฟล์ .xlsx เสียหายหรือถูกตัดตอน');
     }
-    cdPos += 46 + nameLen + extraLen + commentLen;
+    const raw = buf.slice(dataStart, dataStart + compSize);
+    let outBuf = null;
+    if (compMethod === 8) {
+      try {
+        outBuf = zlib.inflateRawSync(raw, { maxOutputLength: MAX_ZIP_ENTRY_BYTES });
+      } catch (inflateErr) {
+        if (inflateErr && inflateErr.code === 'ERR_BUFFER_TOO_LARGE') {
+          throw new Error('ขนาดข้อมูลหลังแตกไฟล์ .xlsx เกินขีดจำกัดความปลอดภัย (ZIP Bomb Guard)');
+        }
+        throw new Error('ไม่สามารถแตกข้อมูลไฟล์ .xlsx ได้ (ไฟล์อาจเสียหาย)');
+      }
+    } else if (compMethod === 0) {
+      if (raw.length > MAX_ZIP_ENTRY_BYTES) {
+        throw new Error('ขนาดไฟล์ภายใน .xlsx ใหญ่เกินขีดจำกัดความปลอดภัย');
+      }
+      outBuf = raw;
+    }
+    if (outBuf) {
+      totalUncompressedBytes += outBuf.length;
+      if (totalUncompressedBytes > MAX_ZIP_TOTAL_BYTES) {
+        throw new Error('ขนาดข้อมูลรวมหลังแตกไฟล์ .xlsx เกินขีดจำกัดความปลอดภัย (50 MB)');
+      }
+      entries[name] = outBuf;
+    }
   }
   return entries;
 }

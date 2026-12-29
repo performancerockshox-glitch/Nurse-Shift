@@ -4750,8 +4750,246 @@ async function runVerification() {
       console.log('✅ 35. ระบบเงื่อนไขการนับอัตรากำลังในการลงกะ (7-Level SSOT Clinical Ladder, Whitelist Policy, Per-Staff Override, OT Pool Recovery & SKIP Mode) ผ่าน 100%');
     }
 
+    // 36. Enterprise Security Hardening & VAPT Verification Suite (Production Mode: seedDemoData=false)
+    {
+      const secTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nurse-roster-sec-'));
+      const { server: secServer, storage: secStorage } = createNurseRosterServer({
+        dataDir: secTmpDir,
+        seedDemoData: false
+      });
+      await new Promise(resolve => secServer.listen(0, '127.0.0.1', resolve));
+      const secPort = secServer.address().port;
+      const secBase = `http://127.0.0.1:${secPort}`;
+
+      try {
+        // 36A. HTTP Security Headers, Strict CORS & HTTPS HSTS + Secure Cookie
+        const htmlSecRes = await fetch(`${secBase}/`);
+        assert.strictEqual(htmlSecRes.status, 200);
+        assert.strictEqual(htmlSecRes.headers.get('x-content-type-options'), 'nosniff');
+        assert.strictEqual(htmlSecRes.headers.get('x-frame-options'), 'DENY');
+        assert.strictEqual(htmlSecRes.headers.get('referrer-policy'), 'no-referrer');
+        assert.ok(String(htmlSecRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"), 'HTML ต้องมี CSP ป้องกัน frame-ancestors');
+
+        const untrustedCorsRes = await fetch(`${secBase}/api/policy`, {
+          headers: { Origin: 'https://untrusted-site.example', 'X-Forwarded-Proto': 'https' }
+        });
+        assert.strictEqual(untrustedCorsRes.status, 200);
+        assert.strictEqual(untrustedCorsRes.headers.get('access-control-allow-origin'), null, 'ห้ามเปิด CORS wildcard ให้ Origin ภายนอกที่ไม่ได้รับอนุญาต');
+        assert.ok(String(untrustedCorsRes.headers.get('strict-transport-security') || '').includes('max-age='), 'HTTPS ต้องส่ง HSTS Header');
+
+        // 36B. Weak Setup Password Rejected (< 8 chars) -> Valid Setup -> Secure Cookie on HTTPS
+        const weakSetup = await requestJson(secBase, '/api/auth/setup', {
+          method: 'POST',
+          noAuth: true,
+          body: JSON.stringify({ display_name: 'Admin', username: 'secadmin', password: '1234' })
+        });
+        assert.strictEqual(weakSetup.status, 400, 'รหัสผ่าน Setup สั้นกว่า 8 ตัวอักษรต้องถูกปฏิเสธ');
+
+        const okSetupRaw = await fetch(`${secBase}/api/auth/setup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
+          body: JSON.stringify({ display_name: 'พว.ผู้ดูแลความมั่นคง', username: 'secadmin', password: 'StrongAdmin#2026' })
+        });
+        assert.strictEqual(okSetupRaw.status, 200);
+        const setCookieHdr = String(okSetupRaw.headers.get('set-cookie') || '');
+        assert.ok(setCookieHdr.includes('HttpOnly') && setCookieHdr.includes('SameSite=Lax') && setCookieHdr.includes('Secure'), 'Cookie บน HTTPS ต้องมี HttpOnly, SameSite=Lax และ Secure');
+        const okSetupJson = await okSetupRaw.json();
+        const secAdminTok = okSetupJson.session.token;
+
+        // สร้าง 2 แผนก (UNIT-A, UNIT-B) และบุคลากรสำหรับทดสอบ IDOR / ABAC / Directory Leak
+        await requestJson(secBase, '/api/units', { method: 'POST', token: secAdminTok, body: JSON.stringify({ unit_id: 'UNIT-A', unit_code: 'UA', unit_name: 'หอผู้ป่วย A', unit_type: 'WARD' }) });
+        await requestJson(secBase, '/api/units', { method: 'POST', token: secAdminTok, body: JSON.stringify({ unit_id: 'UNIT-B', unit_code: 'UB', unit_name: 'หอผู้ป่วย B', unit_type: 'WARD' }) });
+
+        const rnARes = await requestJson(secBase, '/api/staff', {
+          method: 'POST',
+          token: secAdminTok,
+          body: JSON.stringify({
+            staff_type: 'RN', clinical_ladder: 'RN', prefix: 'น.ส.', first_name: 'พยาบาลเอ', last_name: 'หน่วยเอ',
+            license_no: 'พย.100001', primary_unit_id: 'UNIT-A', phone: '081-111-2345', username: 'rn_a', password: 'NurseAPass#1', pin: '4567'
+          })
+        });
+        const rnBRes = await requestJson(secBase, '/api/staff', {
+          method: 'POST',
+          token: secAdminTok,
+          body: JSON.stringify({
+            staff_type: 'RN', clinical_ladder: 'RN', prefix: 'น.ส.', first_name: 'พยาบาลบี', last_name: 'หน่วยบี',
+            license_no: 'พย.100002', primary_unit_id: 'UNIT-B', phone: '081-222-6789', username: 'rn_b', password: 'NurseBPass#1', pin: '7890'
+          })
+        });
+        const headARes = await requestJson(secBase, '/api/staff', {
+          method: 'POST',
+          token: secAdminTok,
+          body: JSON.stringify({
+            staff_type: 'RN', clinical_ladder: 'HEAD', prefix: 'น.ส.', first_name: 'หัวหน้าเอ', last_name: 'หน่วยเอ',
+            license_no: 'พย.100003', primary_unit_id: 'UNIT-A', phone: '081-333-4455', rbac_role: 'HEAD_NURSE',
+            abac_unit_scope: ['UNIT-A'], username: 'head_a', password: 'HeadAPass#1', pin: '8899'
+          })
+        });
+        const rnAId = rnARes.json.data.staff_id;
+        const rnBId = rnBRes.json.data.staff_id;
+        const headAId = headARes.json.data.staff_id;
+
+        // 36C. Production Directory Zero-PII & Zero-PIN-Hint Leakage
+        const anonNurseDir = await requestJson(secBase, '/api/nurse/directory', { noAuth: true });
+        assert.strictEqual(anonNurseDir.status, 200);
+        assert.strictEqual(anonNurseDir.json.staff.length, 0, 'Production: ผู้ไม่ล็อกอินต้องไม่เห็นรายชื่อพยาบาลใน /api/nurse/directory');
+        assert.strictEqual(anonNurseDir.json.units.length, 0, 'Production: ผู้ไม่ล็อกอินต้องไม่เห็นรายชื่อแผนกใน /api/nurse/directory');
+
+        const anonAdminDir = await requestJson(secBase, '/api/admin/directory', { noAuth: true });
+        assert.strictEqual(anonAdminDir.status, 200);
+        assert.strictEqual(anonAdminDir.json.headNurses.length, 0, 'Production: ผู้ไม่ล็อกอินต้องไม่เห็นรายชื่อหัวหน้าพยาบาล');
+        assert.strictEqual(anonAdminDir.json.masterPinDemoHint, '', 'Production: ห้ามส่ง masterPinDemoHint');
+
+        const adminDirAuthed = await requestJson(secBase, '/api/admin/directory', { token: secAdminTok });
+        assert.strictEqual(adminDirAuthed.status, 200);
+        assert.ok(adminDirAuthed.json.headNurses.length >= 1);
+        assert.strictEqual(adminDirAuthed.json.headNurses[0].pin_demo_hint, undefined, 'Production: ห้ามส่ง pin_demo_hint แม้จะล็อกอินแล้ว');
+
+        // 36D. Default Master PIN ('1234') Blocked in Production + Brute-Force Lockout on /api/nurse/login & /api/admin/login
+        const defPinBlocked = await requestJson(secBase, '/api/admin/login', {
+          method: 'POST',
+          noAuth: true,
+          body: JSON.stringify({ staff_id: 'ADMIN_MASTER', pin: '1234' })
+        });
+        assert.strictEqual(defPinBlocked.status, 403, 'Production ต้องบล็อกการล็อกอิน ADMIN_MASTER ด้วย PIN เริ่มต้น 1234');
+        assert.strictEqual(defPinBlocked.json.code, 'DEFAULT_PIN_BLOCKED');
+
+        // ล็อกอิน RN-A และ RN-B จริงก่อนทดสอบล็อก
+        const rnALogin = await requestJson(secBase, '/api/nurse/login', {
+          method: 'POST', noAuth: true, body: JSON.stringify({ staff_id: rnAId, pin: '4567' })
+        });
+        assert.strictEqual(rnALogin.status, 200);
+        const rnATok = rnALogin.json.session.token;
+
+        const rnADir = await requestJson(secBase, '/api/nurse/directory', { token: rnATok });
+        assert.strictEqual(rnADir.json.staff.length, 1, 'Production: พยาบาลที่ล็อกอินแล้วเห็นเฉพาะข้อมูลตนเองใน /api/nurse/directory');
+        assert.strictEqual(rnADir.json.staff[0].staff_id, rnAId);
+        assert.strictEqual(rnADir.json.staff[0].pin_demo_hint, undefined, 'Production: ต้องไม่ส่ง pin_demo_hint');
+
+        const rnBLogin = await requestJson(secBase, '/api/nurse/login', {
+          method: 'POST', noAuth: true, body: JSON.stringify({ staff_id: rnBId, pin: '7890' })
+        });
+        assert.strictEqual(rnBLogin.status, 200);
+        const rnBTok = rnBLogin.json.session.token;
+
+        // ทดสอบ Brute-Force 5 ครั้งบน /api/nurse/login (RN-B) -> ต้องล็อก 423 ACCOUNT_LOCKED
+        for (let i = 1; i <= 4; i++) {
+          const badN = await requestJson(secBase, '/api/nurse/login', {
+            method: 'POST', noAuth: true, body: JSON.stringify({ staff_id: rnBId, pin: '0000' })
+          });
+          assert.strictEqual(badN.status, 401);
+        }
+        const lockedN = await requestJson(secBase, '/api/nurse/login', {
+          method: 'POST', noAuth: true, body: JSON.stringify({ staff_id: rnBId, pin: '0000' })
+        });
+        assert.strictEqual(lockedN.status, 423, '/api/nurse/login ผิด 5 ครั้งต้องล็อก 423');
+        assert.strictEqual(lockedN.json.code, 'ACCOUNT_LOCKED');
+
+        // ทดสอบ Brute-Force 5 ครั้งบน /api/admin/login (HEAD-A) -> ต้องล็อก 423 ACCOUNT_LOCKED
+        for (let i = 1; i <= 4; i++) {
+          const badA = await requestJson(secBase, '/api/admin/login', {
+            method: 'POST', noAuth: true, body: JSON.stringify({ staff_id: headAId, pin: '0000' })
+          });
+          assert.strictEqual(badA.status, 401);
+        }
+        const lockedA = await requestJson(secBase, '/api/admin/login', {
+          method: 'POST', noAuth: true, body: JSON.stringify({ staff_id: headAId, pin: '0000' })
+        });
+        assert.strictEqual(lockedA.status, 423, '/api/admin/login ผิด 5 ครั้งต้องล็อก 423');
+        assert.strictEqual(lockedA.json.code, 'ACCOUNT_LOCKED');
+
+        // ปลดล็อก HEAD-A แล้วล็อกอินเพื่อทดสอบ ABAC
+        await requestJson(secBase, `/api/auth/users/${encodeURIComponent(headARes.json.data.auth_id)}/unlock`, {
+          method: 'POST', token: secAdminTok, body: JSON.stringify({})
+        });
+        const headALogin = await requestJson(secBase, '/api/auth/login', {
+          method: 'POST', noAuth: true, body: JSON.stringify({ username: 'head_a', password: 'HeadAPass#1' })
+        });
+        assert.strictEqual(headALogin.status, 200);
+        const headATok = headALogin.json.session.token;
+
+        // 36E. IDOR Protection on POST /api/swaps/:swapId/cancel
+        const futureBookDate = `${plus1M}-10`;
+        const swapARes = await requestJson(secBase, '/api/swaps', {
+          method: 'POST',
+          token: rnATok,
+          body: JSON.stringify({
+            unit_id: 'UNIT-A',
+            request_type: 'SHIFT_BOOKING',
+            requester_staff_id: rnAId,
+            requester_date: futureBookDate,
+            requester_shift_code: 'D',
+            reason: 'จองเวรทดสอบ IDOR'
+          })
+        });
+        assert.strictEqual(swapARes.status, 200);
+        const swapAId = swapARes.json.data.swap_id;
+
+        // RN-B พยายามปลอม body.staff_id เป็น RN-A เพื่อยกเลิกคำขอของ RN-A -> ต้องโดนบล็อก 403 FORBIDDEN_SELF_ONLY
+        const idorCancel = await requestJson(secBase, `/api/swaps/${encodeURIComponent(swapAId)}/cancel`, {
+          method: 'POST',
+          token: rnBTok,
+          body: JSON.stringify({ staff_id: rnAId })
+        });
+        assert.strictEqual(idorCancel.status, 403, 'RN อื่นต้องไม่สามารถยกเลิกคำขอของเพื่อนร่วมงานได้ (IDOR Blocked)');
+        assert.strictEqual(idorCancel.json.code, 'FORBIDDEN_SELF_ONLY');
+
+        // 36F. ABAC Unit Scope Enforcement สำหรับ HEAD_NURSE (ขอบเขตเฉพาะ UNIT-A)
+        const headStaffAll = await requestJson(secBase, '/api/staff', { token: headATok });
+        assert.strictEqual(headStaffAll.status, 200);
+        assert.ok(headStaffAll.json.data.every(s => s.primary_unit_id === 'UNIT-A'), 'HEAD_NURSE ห้ามเห็นบุคลากรแผนก UNIT-B เมื่อไม่ส่ง unitId');
+
+        const headAllQuotaDeny = await requestJson(secBase, '/api/quotas/adjust', {
+          method: 'POST',
+          token: headATok,
+          body: JSON.stringify({ month: plus1M, apply_all_staff: true, delta: 1 })
+        });
+        assert.strictEqual(headAllQuotaDeny.status, 403, 'HEAD_NURSE ห้ามปรับโควตาทั้งโรงพยาบาล (apply_all_staff)');
+
+        const headCrossStaffQuota = await requestJson(secBase, '/api/quotas/adjust', {
+          method: 'POST',
+          token: headATok,
+          body: JSON.stringify({ month: plus1M, unit_id: 'UNIT-A', staff_id: rnBId, delta: 1 })
+        });
+        assert.strictEqual(headCrossStaffQuota.status, 403, 'HEAD_NURSE ห้ามปรับโควตาบุคลากรแผนก UNIT-B');
+        assert.strictEqual(headCrossStaffQuota.json.code, 'FORBIDDEN_UNIT_SCOPE');
+
+        const headCrossMeal = await requestJson(secBase, '/api/meal-groups/bulk-assign', {
+          method: 'POST',
+          token: headATok,
+          body: JSON.stringify({ staff_ids: [rnBId], meal_group_id: null })
+        });
+        assert.strictEqual(headCrossMeal.status, 403, 'HEAD_NURSE ห้ามกำหนดกลุ่มค่าอาหารให้บุคลากรนอกแผนก');
+
+        // 36G. Payload Limit (413), CSV Formula Neutralization & XSS Single-Quote Escape
+        const bigPayload = JSON.stringify({ username: 'a', password: 'x'.repeat(2_200_000) });
+        const bigRes = await fetch(`${secBase}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bigPayload
+        });
+        assert.strictEqual(bigRes.status, 413, 'Payload JSON เกิน 2 MB บน Endpoint ทั่วไปต้องคืน 413');
+
+        const { sanitizeCsvCellFormula } = require('../src/utils/securityGuard');
+        assert.strictEqual(sanitizeCsvCellFormula('=CMD|" /C calc"!A0'), "'=CMD|\" /C calc\"!A0");
+        assert.strictEqual(sanitizeCsvCellFormula('+HYPERLINK("http://x")'), "'+HYPERLINK(\"http://x\")");
+        assert.strictEqual(sanitizeCsvCellFormula('-12.5'), '-12.5', 'ตัวเลขติดลบปกติต้องไม่ถูกดัดแปลง');
+
+        const uiUtilsCode = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'ui-utils.js'), 'utf8');
+        assert.ok(uiUtilsCode.includes(".replace(/'/g, '&#39;')"), 'ui-utils.js esc() ต้อง Escape เครื่องหมาย single quote');
+
+        console.log('✅ 36. ชุดทดสอบความมั่นคงปลอดภัย VAPT (Security Headers, CORS, Secure Cookie, Zero PIN/PII Leak, Brute-Force Lockout, IDOR/ABAC, 413 Limit & CSV/XSS Guard) ผ่าน 100%');
+      } finally {
+        await new Promise(resolve => secServer.close(resolve));
+        try {
+          if (secStorage.sqliteDb) secStorage.sqliteDb.close();
+          fs.rmSync(secTmpDir, { recursive: true, force: true });
+        } catch (e) {}
+      }
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 35 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 36 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

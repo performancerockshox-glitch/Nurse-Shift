@@ -44,6 +44,11 @@ async function handlePortalRoutes(req, res, ctx) {
     config,
     getCurrentAuth,
     requireAuth,
+    getHeadNurseAllowedUnits,
+    isStaffInAllowedUnits,
+    getAdminAccountCount,
+    loginRateLimiter,
+    getClientIp,
     getHorizonPolicy,
     getBookingOpenHour,
     buildSessionCookie,
@@ -55,36 +60,65 @@ async function handlePortalRoutes(req, res, ctx) {
   } = ctx;
 
   // 2B. GET /api/nurse/directory — รายชื่อแผนกและบุคลากรแบบย่อสำหรับหน้าเข้าสู่ระบบพยาบาล (/nurse)
+  // PDPA & Security Hardening:
+  //  - โหมด Production (seedDemoData=false) ไม่ส่ง pin_demo_hint และไม่เปิดเผยรายชื่อบุคลากรให้ผู้ที่ยังไม่ได้เข้าสู่ระบบ
+  //  - บัญชีพยาบาลทั่วไปเห็นเฉพาะข้อมูลตนเอง และหัวหน้าแผนกเห็นเฉพาะขอบเขตแผนกของตน (ABAC)
   if (req.method === 'GET' && pathname === '/api/nurse/directory') {
-    const units = storage.getUnits();
-    const activeStaff = storage.getStaff({ activeOnly: true });
+    const isDemoMode = Boolean(config.seedDemoData);
+    const currentAuth = getCurrentAuth ? getCurrentAuth() : null;
+    const basePayload = {
+      success: true,
+      hospitalName: resolveHospitalName(storage, config),
+      currentMonth: getCurrentThaiMonth(),
+      todayDate: getCurrentThaiDate(),
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage))
+    };
+
+    if (!isDemoMode && !currentAuth) {
+      sendJson(res, 200, { ...basePayload, units: [], staff: [] });
+      return true;
+    }
+
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const allUnits = storage.getUnits();
+    const visibleUnits = allowedUnits ? allUnits.filter(u => allowedUnits.has(u.unit_id)) : allUnits;
+    let activeStaff = storage.getStaff({ activeOnly: true });
+
+    if (!isDemoMode && currentAuth) {
+      if (SELF_SERVICE_ROLES.has(currentAuth.rbac_role)) {
+        activeStaff = currentAuth.staff_id
+          ? activeStaff.filter(s => s.staff_id === currentAuth.staff_id)
+          : [];
+      } else if (allowedUnits) {
+        activeStaff = activeStaff.filter(s => isStaffInAllowedUnits(s, allowedUnits));
+      }
+    }
+
     const staffList = activeStaff.map(s => {
-      const digits = String(s.phone || '').replace(/\D/g, '');
-      const pinHint = digits.length >= 4 ? digits.slice(-4) : '0000';
-      return {
+      const item = {
         staff_id: s.staff_id,
         employee_code: s.employee_code,
         full_name: s.full_name,
         staff_type: s.staff_type,
         clinical_ladder: s.clinical_ladder,
         primary_unit_id: s.primary_unit_id || '',
-        assigned_units: s.assigned_units || [],
-        pin_demo_hint: pinHint
+        assigned_units: s.assigned_units || []
       };
+      if (isDemoMode) {
+        const digits = String(s.phone || '').replace(/\D/g, '');
+        item.pin_demo_hint = digits.length >= 4 ? digits.slice(-4) : '0000';
+      }
+      return item;
     });
     sendJson(res, 200, {
-      success: true,
-      hospitalName: resolveHospitalName(storage, config),
-      currentMonth: getCurrentThaiMonth(),
-      todayDate: getCurrentThaiDate(),
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
-      units,
+      ...basePayload,
+      units: visibleUnits,
       staff: staffList
     });
     return true;
   }
 
-  // 2C. POST /api/nurse/login — ยืนยันตัวตนพยาบาลด้วยรหัสพนักงาน/staff_id + เลข 4 ตัวท้ายเบอร์โทร
+  // 2C. POST /api/nurse/login — ยืนยันตัวตนพยาบาลด้วยรหัสพนักงาน/staff_id + PIN (พร้อม Brute-Force Lockout & Rate Limit)
   if (req.method === 'POST' && pathname === '/api/nurse/login') {
     const body = await readJsonBody(req);
     const queryKey = String(body.staff_id || body.employee_code || '').trim().toUpperCase();
@@ -93,25 +127,38 @@ async function handlePortalRoutes(req, res, ctx) {
       sendJson(res, 400, { success: false, message: 'กรุณาเลือกชื่อบุคลากรหรือระบุรหัสพนักงาน' });
       return true;
     }
+
+    const clientIp = getClientIp ? getClientIp() : String(req.socket?.remoteAddress || '');
+    const accBucketKey = `nurse:${queryKey}`;
+    const preBlock = loginRateLimiter ? loginRateLimiter.checkBlocked(clientIp, accBucketKey) : { blocked: false };
+    if (preBlock.blocked) {
+      sendJson(res, preBlock.statusCode, {
+        success: false,
+        code: preBlock.code,
+        message: preBlock.message
+      }, preBlock.retryAfterSec ? { 'Retry-After': String(preBlock.retryAfterSec) } : {});
+      return true;
+    }
+
     const activeStaff = storage.getStaff({ activeOnly: true });
     const staff = activeStaff.find(
       s => String(s.staff_id).toUpperCase() === queryKey || String(s.employee_code).toUpperCase() === queryKey
     );
     if (!staff) {
+      const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, accBucketKey) : { blocked: false };
+      if (failStatus.blocked) {
+        sendJson(res, failStatus.statusCode, {
+          success: false,
+          code: failStatus.code,
+          message: failStatus.message
+        }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
+        return true;
+      }
       sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรในระบบ' });
       return true;
     }
+
     const authRec = storage.getUserAuthByStaffId(staff.staff_id);
-    const pinOk = storage.verifyStaffPin(staff, inputPin)
-      || (authRec && storage.verifyAuthSecret(authRec, String(body.pin || '').trim()));
-    if (!pinOk) {
-      sendJson(res, 401, {
-        success: false,
-        code: 'INVALID_PIN',
-        message: 'รหัส PIN ยืนยันตัวตนไม่ถูกต้อง'
-      });
-      return true;
-    }
     if (authRec && !authRec.is_active) {
       sendJson(res, 403, {
         success: false,
@@ -120,11 +167,53 @@ async function handlePortalRoutes(req, res, ctx) {
       });
       return true;
     }
+    if (authRec?.locked_until && new Date(authRec.locked_until).getTime() > Date.now()) {
+      sendJson(res, 423, {
+        success: false,
+        code: 'ACCOUNT_LOCKED',
+        message: 'บัญชีถูกล็อกชั่วคราวเนื่องจากใส่รหัส PIN ผิดเกินกำหนด กรุณาติดต่อผู้ดูแลระบบหรือรอ 15 นาที'
+      });
+      return true;
+    }
+
+    const pinOk = storage.verifyStaffPin(staff, inputPin)
+      || (authRec && storage.verifyAuthSecret(authRec, String(body.pin || '').trim()));
+    if (!pinOk) {
+      const updatedFail = authRec ? storage.recordFailedLogin(authRec.auth_id, 5, 15) : null;
+      const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, `nurse:${staff.staff_id}`) : { blocked: false };
+      if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
+        sendJson(res, 423, {
+          success: false,
+          code: 'ACCOUNT_LOCKED',
+          message: 'ใส่รหัส PIN ผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
+        });
+        return true;
+      }
+      if (failStatus.blocked) {
+        sendJson(res, failStatus.statusCode, {
+          success: false,
+          code: failStatus.code,
+          message: failStatus.message
+        }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
+        return true;
+      }
+      sendJson(res, 401, {
+        success: false,
+        code: 'INVALID_PIN',
+        message: 'รหัส PIN ยืนยันตัวตนไม่ถูกต้อง'
+      });
+      return true;
+    }
+
+    if (loginRateLimiter) {
+      loginRateLimiter.clearAccount(accBucketKey, `nurse:${staff.staff_id}`, authRec?.auth_id, authRec?.username);
+    }
+
     const session = storage.createSession({
       auth_id: authRec?.auth_id || null,
       staff_id: staff.staff_id,
       device_info: String(req.headers['user-agent'] || '').slice(0, 160),
-      ip_address: String(req.socket?.remoteAddress || '')
+      ip_address: clientIp
     });
     sendJson(res, 200, {
       success: true,
@@ -474,59 +563,107 @@ async function handlePortalRoutes(req, res, ctx) {
   }
 
   // 2E. GET /api/admin/directory — รายชื่อหัวหน้าหอผู้ป่วยและหอผู้ป่วยสำหรับหน้าอนุมัติบนมือถือ (/admin)
+  // PDPA & Security Hardening: โหมด Production ไม่ส่ง pin_demo_hint / masterPinDemoHint และไม่เปิดเผยรายชื่อให้ผู้ที่ไม่มีสิทธิ์ผู้จัดการ
   if (req.method === 'GET' && pathname === '/api/admin/directory') {
-    const units = storage.getUnits();
+    const isDemoMode = Boolean(config.seedDemoData);
+    const currentAuth = getCurrentAuth ? getCurrentAuth() : null;
+    const basePayload = {
+      success: true,
+      hospitalName: resolveHospitalName(storage, config),
+      currentMonth: getCurrentThaiMonth(),
+      todayDate: getCurrentThaiDate(),
+      masterPinDemoHint: isDemoMode ? String(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN).trim() : '',
+      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage))
+    };
+
+    if (!isDemoMode && (!currentAuth || !MANAGER_ROLES.has(currentAuth.rbac_role))) {
+      sendJson(res, 200, { ...basePayload, units: [], headNurses: [] });
+      return true;
+    }
+
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const units = storage.getUnits().filter(u => !allowedUnits || allowedUnits.has(u.unit_id));
     const allActive = storage.getStaff({ activeOnly: true });
     const headNurses = allActive
-      .filter(s => s.clinical_ladder === 'HEAD')
+      .filter(s => s.clinical_ladder === 'HEAD' && (!allowedUnits || isStaffInAllowedUnits(s, allowedUnits)))
       .map(s => {
-        const digits = String(s.phone || '').replace(/\D/g, '');
-        const pinHint = digits.length >= 4 ? digits.slice(-4) : '0000';
-        return {
+        const item = {
           staff_id: s.staff_id,
           employee_code: s.employee_code,
           full_name: s.full_name,
           staff_type: s.staff_type,
           clinical_ladder: s.clinical_ladder,
-          primary_unit_id: s.primary_unit_id,
-          pin_demo_hint: pinHint
+          primary_unit_id: s.primary_unit_id
         };
+        if (isDemoMode) {
+          const digits = String(s.phone || '').replace(/\D/g, '');
+          item.pin_demo_hint = digits.length >= 4 ? digits.slice(-4) : '0000';
+        }
+        return item;
       });
     const pendingByUnit = {};
     for (const u of units) pendingByUnit[u.unit_id] = 0;
     for (const sw of storage.getSwaps(null)) {
-      if (sw.status === 'PENDING') {
+      if (sw.status === 'PENDING' && Object.prototype.hasOwnProperty.call(pendingByUnit, sw.unit_id)) {
         pendingByUnit[sw.unit_id] = (pendingByUnit[sw.unit_id] || 0) + 1;
       }
     }
     sendJson(res, 200, {
-      success: true,
-      hospitalName: resolveHospitalName(storage, config),
-      currentMonth: getCurrentThaiMonth(),
-      todayDate: getCurrentThaiDate(),
-      masterPinDemoHint: config.seedDemoData ? String(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN).trim() : '',
-      policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage)),
+      ...basePayload,
       units: units.map(u => ({ ...u, pending_count: pendingByUnit[u.unit_id] || 0 })),
       headNurses
     });
     return true;
   }
 
-  // 2F. POST /api/admin/login — ยืนยันตัวตนหัวหน้าหอผู้ป่วย / ผู้ดูแลระบบ (ใช้ PIN หัวหน้าแผนก หรือ PIN กลาง)
+  // 2F. POST /api/admin/login — ยืนยันตัวตนหัวหน้าหอผู้ป่วย / ผู้ดูแลระบบ (พร้อม Brute-Force Lockout & ป้องกัน Default PIN 1234 บน Production)
   if (req.method === 'POST' && pathname === '/api/admin/login') {
     const body = await readJsonBody(req);
     const reviewerId = String(body.staff_id || 'ADMIN_MASTER').trim().toUpperCase();
     const inputPin = String(body.pin || '').trim();
+    const clientIp = getClientIp ? getClientIp() : String(req.socket?.remoteAddress || '');
+    const accBucketKey = `admin:${reviewerId}`;
+
+    const preBlock = loginRateLimiter ? loginRateLimiter.checkBlocked(clientIp, accBucketKey) : { blocked: false };
+    if (preBlock.blocked) {
+      sendJson(res, preBlock.statusCode, {
+        success: false,
+        code: preBlock.code,
+        message: preBlock.message
+      }, preBlock.retryAfterSec ? { 'Retry-After': String(preBlock.retryAfterSec) } : {});
+      return true;
+    }
 
     const allActive = storage.getStaff({ activeOnly: true });
     const headList = allActive.filter(s => s.clinical_ladder === 'HEAD' || s.system_role === 'HEAD_NURSE' || s.system_role === 'ADMIN');
 
     if (reviewerId === 'ADMIN_MASTER') {
+      const isProductionMode = !Boolean(config.seedDemoData);
+      const hasCustomEnvPin = Boolean(String(process.env.CLEAR_ROSTER_PASSWORD || '').trim());
+      const hasAdmins = getAdminAccountCount ? getAdminAccountCount() > 0 : false;
+      if (isProductionMode && hasAdmins && !hasCustomEnvPin && inputPin === SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN) {
+        sendJson(res, 403, {
+          success: false,
+          code: 'DEFAULT_PIN_BLOCKED',
+          message: 'ไม่อนุญาตให้เข้าสู่ระบบด้วยรหัสผ่านกลางเริ่มต้นในโหมดใช้งานจริง กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลระบบ หรือเปลี่ยนรหัสผ่านกลางในหน้าตั้งค่าก่อน'
+        });
+        return true;
+      }
+
       const validMaster = Boolean(inputPin) && (
         storage.verifyMasterAdminPin(inputPin) ||
         headList.some(h => storage.verifyStaffPin(h, inputPin))
       );
       if (!validMaster) {
+        const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, accBucketKey) : { blocked: false };
+        if (failStatus.blocked) {
+          sendJson(res, failStatus.statusCode, {
+            success: false,
+            code: failStatus.code,
+            message: failStatus.message
+          }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
+          return true;
+        }
         sendJson(res, 401, {
           success: false,
           code: 'INVALID_ADMIN_PIN',
@@ -534,11 +671,12 @@ async function handlePortalRoutes(req, res, ctx) {
         });
         return true;
       }
+      if (loginRateLimiter) loginRateLimiter.clearAccount(accBucketKey);
       const session = storage.createSession({
         auth_id: null,
         staff_id: 'ADMIN_MASTER',
         device_info: String(req.headers['user-agent'] || '').slice(0, 160),
-        ip_address: String(req.socket?.remoteAddress || '')
+        ip_address: clientIp
       });
       sendJson(res, 200, {
         success: true,
@@ -555,10 +693,65 @@ async function handlePortalRoutes(req, res, ctx) {
 
     const headStaff = headList.find(s => String(s.staff_id).toUpperCase() === reviewerId);
     if (!headStaff) {
+      const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, accBucketKey) : { blocked: false };
+      if (failStatus.blocked) {
+        sendJson(res, failStatus.statusCode, {
+          success: false,
+          code: failStatus.code,
+          message: failStatus.message
+        }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
+        return true;
+      }
       sendJson(res, 404, { success: false, message: 'ไม่พบรายชื่อหัวหน้าพยาบาลที่เลือก' });
       return true;
     }
-    if (!inputPin || (!storage.verifyStaffPin(headStaff, inputPin) && !storage.verifyMasterAdminPin(inputPin))) {
+
+    const headAuth = storage.getUserAuthByStaffId(headStaff.staff_id);
+    if (headAuth && !headAuth.is_active) {
+      sendJson(res, 403, {
+        success: false,
+        code: 'ACCOUNT_INACTIVE',
+        message: 'บัญชีผู้ใช้งานถูกปิดการใช้งาน (Inactive) กรุณาติดต่อผู้ดูแลระบบ'
+      });
+      return true;
+    }
+    if (headAuth?.locked_until && new Date(headAuth.locked_until).getTime() > Date.now()) {
+      sendJson(res, 423, {
+        success: false,
+        code: 'ACCOUNT_LOCKED',
+        message: 'บัญชีถูกล็อกชั่วคราวเนื่องจากใส่รหัส PIN ผิดเกินกำหนด กรุณาติดต่อผู้ดูแลระบบหรือรอ 15 นาที'
+      });
+      return true;
+    }
+
+    const isDefaultBlocked = !Boolean(config.seedDemoData)
+      && !String(process.env.CLEAR_ROSTER_PASSWORD || '').trim()
+      && (getAdminAccountCount ? getAdminAccountCount() > 0 : false)
+      && inputPin === SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN;
+    const headPinValid = Boolean(inputPin) && (
+      storage.verifyStaffPin(headStaff, inputPin) ||
+      (headAuth && storage.verifyAuthSecret(headAuth, inputPin)) ||
+      (!isDefaultBlocked && storage.verifyMasterAdminPin(inputPin))
+    );
+    if (!headPinValid) {
+      const updatedFail = headAuth ? storage.recordFailedLogin(headAuth.auth_id, 5, 15) : null;
+      const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, accBucketKey) : { blocked: false };
+      if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
+        sendJson(res, 423, {
+          success: false,
+          code: 'ACCOUNT_LOCKED',
+          message: 'ใส่รหัส PIN ผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
+        });
+        return true;
+      }
+      if (failStatus.blocked) {
+        sendJson(res, failStatus.statusCode, {
+          success: false,
+          code: failStatus.code,
+          message: failStatus.message
+        }, failStatus.retryAfterSec ? { 'Retry-After': String(failStatus.retryAfterSec) } : {});
+        return true;
+      }
       sendJson(res, 401, {
         success: false,
         code: 'INVALID_ADMIN_PIN',
@@ -566,12 +759,15 @@ async function handlePortalRoutes(req, res, ctx) {
       });
       return true;
     }
-    const headAuth = storage.getUserAuthByStaffId(headStaff.staff_id);
+
+    if (loginRateLimiter) {
+      loginRateLimiter.clearAccount(accBucketKey, headAuth?.auth_id, headAuth?.username, headStaff.staff_id);
+    }
     const headSession = storage.createSession({
       auth_id: headAuth?.auth_id || null,
       staff_id: headStaff.staff_id,
       device_info: String(req.headers['user-agent'] || '').slice(0, 160),
-      ip_address: String(req.socket?.remoteAddress || '')
+      ip_address: clientIp
     });
     sendJson(res, 200, {
       success: true,

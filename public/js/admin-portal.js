@@ -163,11 +163,11 @@ function renderHeadNurseOptions() {
 
   const opts = [];
   for (const h of unitHeads) {
-    opts.push(`<option value="${esc(h.staff_id)}" data-pin="${esc(h.pin_demo_hint)}">${esc(h.full_name)} (หัวหน้าประจำแผนก)</option>`);
+    opts.push(`<option value="${esc(h.staff_id)}" data-pin="${esc(h.pin_demo_hint || '')}">${esc(h.full_name)} (หัวหน้าประจำแผนก)</option>`);
   }
   opts.push(`<option value="ADMIN_MASTER" data-pin="${esc(dir.masterPinDemoHint || '')}">หัวหน้าพยาบาล / ผู้ดูแลระบบกลาง (PIN กลาง)</option>`);
   for (const h of otherHeads) {
-    opts.push(`<option value="${esc(h.staff_id)}" data-pin="${esc(h.pin_demo_hint)}">${esc(h.full_name)} (${esc(h.primary_unit_id)})</option>`);
+    opts.push(`<option value="${esc(h.staff_id)}" data-pin="${esc(h.pin_demo_hint || '')}">${esc(h.full_name)} (${esc(h.primary_unit_id)})</option>`);
   }
   staffSel.innerHTML = opts.join('');
   refreshAdminPinHint();

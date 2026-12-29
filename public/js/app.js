@@ -2067,7 +2067,7 @@ function exportMonthlyCsv() {
   rows.push(['', '', '', 'สรุปเวร N (19:00-07:00) RN/PN', ...days.map(iso => `RN:${dailyHeatmap[iso].N.rn}/PN:${dailyHeatmap[iso].N.pn}`)]);
 
   const csvContent = '\uFEFF' + rows.map(r =>
-    r.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')
+    r.map(cell => `"${String(window.SmartNurseUI.sanitizeCsvCell(cell)).replace(/"/g, '""')}"`).join(',')
   ).join('\r\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
