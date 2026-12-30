@@ -41,6 +41,7 @@ const {
   countMonthlyRestDaysAcrossUnits,
   checkCrossWardEligibility
 } = require('../services/crossWardShiftService');
+const { dispatchLoginSecurityAlert } = require('../services/loginEmailAlertService');
 const { loadFairTierPolicy } = require('../services/fairTierPolicyService');
 
 async function handlePortalRoutes(req, res, ctx) {
@@ -191,6 +192,23 @@ async function handlePortalRoutes(req, res, ctx) {
       const updatedFail = authRec ? storage.recordFailedLogin(authRec.auth_id, 5, 15) : null;
       const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, `nurse:${staff.staff_id}`) : { blocked: false };
       if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
+        const lockUnitId = staff.primary_unit_id || null;
+        const lockUnitName = lockUnitId ? (storage.getUnitById(lockUnitId)?.unit_name || lockUnitId) : '';
+        dispatchLoginSecurityAlert({
+          storage,
+          config,
+          eventType: 'LOGIN_LOCKOUT',
+          sourceChannel: 'MOBILE NURSE (/nurse)',
+          username: authRec?.username || staff.employee_code || staff.staff_id,
+          displayName: staff.full_name,
+          staffId: staff.staff_id,
+          rbacRole: authRec?.rbac_role || staff.staff_type || 'RN',
+          unitId: lockUnitId,
+          unitName: lockUnitName,
+          ipAddress: clientIp,
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 160),
+          note: 'ใส่รหัส PIN ผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
+        });
         sendJson(res, 423, {
           success: false,
           code: 'ACCOUNT_LOCKED',
@@ -223,6 +241,22 @@ async function handlePortalRoutes(req, res, ctx) {
       staff_id: staff.staff_id,
       device_info: String(req.headers['user-agent'] || '').slice(0, 160),
       ip_address: clientIp
+    });
+    const nurseUnitId = staff.primary_unit_id || null;
+    const nurseUnitName = nurseUnitId ? (storage.getUnitById(nurseUnitId)?.unit_name || nurseUnitId) : '';
+    dispatchLoginSecurityAlert({
+      storage,
+      config,
+      eventType: 'LOGIN_SUCCESS',
+      sourceChannel: 'MOBILE NURSE (/nurse)',
+      username: authRec?.username || staff.employee_code || staff.staff_id,
+      displayName: staff.full_name,
+      staffId: staff.staff_id,
+      rbacRole: authRec?.rbac_role || staff.staff_type || 'RN',
+      unitId: nurseUnitId,
+      unitName: nurseUnitName,
+      ipAddress: clientIp,
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 160)
     });
     sendJson(res, 200, {
       success: true,
@@ -809,6 +843,22 @@ async function handlePortalRoutes(req, res, ctx) {
         device_info: String(req.headers['user-agent'] || '').slice(0, 160),
         ip_address: clientIp
       });
+      const masterUnitId = body.unit_id || storage.getUnits()[0]?.unit_id || null;
+      const masterUnitName = masterUnitId ? (storage.getUnitById(masterUnitId)?.unit_name || masterUnitId) : '';
+      dispatchLoginSecurityAlert({
+        storage,
+        config,
+        eventType: 'LOGIN_SUCCESS',
+        sourceChannel: 'MOBILE ADMIN (/admin)',
+        username: 'ADMIN_MASTER',
+        displayName: 'หัวหน้าพยาบาล (PIN กลาง)',
+        staffId: 'ADMIN_MASTER',
+        rbacRole: 'ADMIN',
+        unitId: masterUnitId,
+        unitName: masterUnitName,
+        ipAddress: clientIp,
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 160)
+      });
       sendJson(res, 200, {
         success: true,
         session,
@@ -868,6 +918,23 @@ async function handlePortalRoutes(req, res, ctx) {
       const updatedFail = headAuth ? storage.recordFailedLogin(headAuth.auth_id, 5, 15) : null;
       const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, accBucketKey) : { blocked: false };
       if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
+        const lockHeadUnitId = headStaff.primary_unit_id || null;
+        const lockHeadUnitName = lockHeadUnitId ? (storage.getUnitById(lockHeadUnitId)?.unit_name || lockHeadUnitId) : '';
+        dispatchLoginSecurityAlert({
+          storage,
+          config,
+          eventType: 'LOGIN_LOCKOUT',
+          sourceChannel: 'MOBILE ADMIN (/admin)',
+          username: headAuth?.username || headStaff.employee_code || headStaff.staff_id,
+          displayName: headStaff.full_name,
+          staffId: headStaff.staff_id,
+          rbacRole: headAuth?.rbac_role || 'HEAD_NURSE',
+          unitId: lockHeadUnitId,
+          unitName: lockHeadUnitName,
+          ipAddress: clientIp,
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 160),
+          note: 'ใส่รหัส PIN ผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
+        });
         sendJson(res, 423, {
           success: false,
           code: 'ACCOUNT_LOCKED',
@@ -899,6 +966,22 @@ async function handlePortalRoutes(req, res, ctx) {
       staff_id: headStaff.staff_id,
       device_info: String(req.headers['user-agent'] || '').slice(0, 160),
       ip_address: clientIp
+    });
+    const headUnitId = headStaff.primary_unit_id || null;
+    const headUnitName = headUnitId ? (storage.getUnitById(headUnitId)?.unit_name || headUnitId) : '';
+    dispatchLoginSecurityAlert({
+      storage,
+      config,
+      eventType: 'LOGIN_SUCCESS',
+      sourceChannel: 'MOBILE ADMIN (/admin)',
+      username: headAuth?.username || headStaff.employee_code || headStaff.staff_id,
+      displayName: headStaff.full_name,
+      staffId: headStaff.staff_id,
+      rbacRole: headAuth?.rbac_role || 'HEAD_NURSE',
+      unitId: headUnitId,
+      unitName: headUnitName,
+      ipAddress: clientIp,
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 160)
     });
     sendJson(res, 200, {
       success: true,

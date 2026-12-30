@@ -616,6 +616,10 @@
     return String(raw || '').trim().toUpperCase();
   }
 
+  function isSuperAdminRole(roleOrUser) {
+    return resolveRoleUpper(roleOrUser) === RBAC_ROLES.SUPER_ADMIN;
+  }
+
   function isAdminRole(roleOrUser) {
     return ADMIN_ROLE_SET.has(resolveRoleUpper(roleOrUser));
   }
@@ -720,6 +724,7 @@
     MS_PER_DAY,
     STANDARD_SHIFT_HOURS,
     RBAC_ROLES,
+    isSuperAdminRole,
     isAdminRole,
     isManagerRole,
     SWAP_STATUS,

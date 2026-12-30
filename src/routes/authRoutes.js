@@ -15,6 +15,7 @@
 
 const { hashPin } = require('../db/storageEngine');
 const { resolveHospitalName } = require('../config/rosterPolicy');
+const { dispatchLoginSecurityAlert } = require('../services/loginEmailAlertService');
 
 async function handleAuthRoutes(req, res, ctx) {
   const {
@@ -188,6 +189,23 @@ async function handleAuthRoutes(req, res, ctx) {
       const updatedFail = storage.recordFailedLogin(authRec.auth_id, 5, 15);
       const failStatus = loginRateLimiter ? loginRateLimiter.recordFailure(clientIp, '') : { blocked: false };
       if (updatedFail?.locked_until && new Date(updatedFail.locked_until).getTime() > Date.now()) {
+        const lockUnitId = authRec.abac_unit_scope?.[0] || null;
+        const lockUnitName = lockUnitId ? (storage.getUnitById(lockUnitId)?.unit_name || lockUnitId) : '';
+        dispatchLoginSecurityAlert({
+          storage,
+          config,
+          eventType: 'LOGIN_LOCKOUT',
+          sourceChannel: 'WEB / MOBILE AUTH',
+          username: authRec.username,
+          displayName: authRec.display_name || authRec.username,
+          staffId: authRec.staff_id || '',
+          rbacRole: authRec.rbac_role,
+          unitId: lockUnitId,
+          unitName: lockUnitName,
+          ipAddress: clientIp,
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 160),
+          note: 'ใส่รหัสผ่านผิดครบ 5 ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที'
+        });
         sendJson(res, 423, {
           success: false,
           code: 'ACCOUNT_LOCKED',
@@ -226,6 +244,23 @@ async function handleAuthRoutes(req, res, ctx) {
       actor: authRec.display_name || authRec.username,
       unit_id: authRec.abac_unit_scope?.[0] || null,
       detail: `เข้าสู่ระบบสำเร็จ (${authRec.username} • ${authRec.rbac_role})`
+    });
+    const loginStaffRec = authRec.staff_id ? storage.getStaffById(authRec.staff_id) : null;
+    const loginUnitId = loginStaffRec?.primary_unit_id || authRec.abac_unit_scope?.[0] || null;
+    const loginUnitName = loginUnitId ? (storage.getUnitById(loginUnitId)?.unit_name || loginUnitId) : '';
+    dispatchLoginSecurityAlert({
+      storage,
+      config,
+      eventType: 'LOGIN_SUCCESS',
+      sourceChannel: 'WEB / MOBILE AUTH',
+      username: authRec.username,
+      displayName: authRec.display_name || authRec.username,
+      staffId: authRec.staff_id || '',
+      rbacRole: authRec.rbac_role,
+      unitId: loginUnitId,
+      unitName: loginUnitName,
+      ipAddress: clientIp,
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 160)
     });
     sendJson(res, 200, {
       success: true,

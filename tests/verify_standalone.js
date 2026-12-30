@@ -5257,7 +5257,8 @@ async function runVerification() {
         assert.ok(appJsTxt.includes('sbar-cross-ward-chip') && appJsTxt.includes('live.crossWardCount') && appJsTxt.includes('สังกัด/ต้นสังกัด'));
         assert.ok(appCssTxt.includes('.staff-cross-ward-tag') && appCssTxt.includes('.sbar-cross-ward-chip') && appCssTxt.includes('.cross-ward-subhead'));
         assert.ok(adminJsTxt.includes('cross_ward_total') && adminJsTxt.includes('ข้ามวอร์ด +') && adminCssTxt.includes('.dc-pill.is-cross-ward'));
-        assert.ok(idxHtmlCw.includes('app.css?v=20261230drawerlogo2') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261229cwphase2'));
+        assert.ok(idxHtmlCw.includes('app.css?v=20261230navgrp6') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230navgrp1'));
+        assert.ok(idxHtmlCw.includes('data-drawer-group="ops"') && idxHtmlCw.includes('data-drawer-group="analytics"') && idxHtmlCw.includes('data-drawer-group="master"'));
         assert.ok(adminHtmlCw.includes('admin-portal.css?v=20261229cwphase2') && adminHtmlCw.includes('admin-portal.js?v=20261229cwphase2'));
 
         // 37J. กำหนด/ย้ายหอผู้ป่วยต้นสังกัดหลัก (Primary Ward) จาก #modal-staff + คุมสิทธิ์ ABAC & unassignStaffFromUnit
@@ -5349,8 +5350,197 @@ async function runVerification() {
       }
     }
 
+    // =========================================================================
+    // 38. ระบบแจ้งเตือนการเข้าสู่ระบบทางอีเมล (Login Security Email Alert — เฉพาะ SUPER_ADMIN Only)
+    // =========================================================================
+    {
+      const http = require('http');
+      const { _clearCooldownCacheForTests } = require('../src/services/loginEmailAlertService');
+      const receivedWebhooks = [];
+      let webhookFailStatus = 0;
+
+      const mockHookServer = http.createServer((req, res) => {
+        const chunks = [];
+        req.on('data', c => chunks.push(c));
+        req.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (webhookFailStatus > 0) {
+            res.writeHead(webhookFailStatus, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Simulated email outage' }));
+            return;
+          }
+          receivedWebhooks.push({
+            secret: req.headers['x-webhook-secret'] || '',
+            body: JSON.parse(raw || '{}')
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        });
+      });
+      await new Promise(resolve => mockHookServer.listen(0, '127.0.0.1', resolve));
+      const hookUrl = `http://127.0.0.1:${mockHookServer.address().port}/hook`;
+
+      const prevResend = process.env.RESEND_API_KEY;
+      const prevHookUrl = process.env.EMAIL_WEBHOOK_URL;
+      const prevHookSec = process.env.EMAIL_WEBHOOK_SECRET;
+      delete process.env.RESEND_API_KEY;
+      process.env.EMAIL_WEBHOOK_URL = hookUrl;
+      process.env.EMAIL_WEBHOOK_SECRET = 'SuperSecretHookToken999';
+      _clearCooldownCacheForTests();
+
+      const laTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nurse-roster-la-'));
+      const { server: laServer, storage: laStorage } = createNurseRosterServer({ dataDir: laTmpDir, seedDemoData: false, port: 0 });
+      await new Promise(resolve => laServer.listen(0, '127.0.0.1', resolve));
+      const laBase = `http://127.0.0.1:${laServer.address().port}`;
+
+      const waitForHookCount = async (expected, timeoutMs = 2500) => {
+        const start = Date.now();
+        while (receivedWebhooks.length < expected && Date.now() - start < timeoutMs) {
+          await new Promise(r => setTimeout(r, 25));
+        }
+      };
+
+      try {
+        laStorage.upsertUnit({ unit_id: 'LA-W1', unit_code: 'LAW1', unit_name: 'หอผู้ป่วยทดสอบ Alert', unit_type: 'WARD' });
+        const setupSuper = await requestJson(laBase, '/api/auth/setup', {
+          method: 'POST', noAuth: true,
+          body: JSON.stringify({ hospital_name: 'รพ.ทดสอบ', display_name: 'ซุปเปอร์แอดมิน', username: 'la_super', password: 'SuperLogin#1', pin: '1234' })
+        });
+        assert.strictEqual(setupSuper.status, 200);
+        const superTok = setupSuper.json.session.token;
+
+        const adminCreate = await requestJson(laBase, '/api/auth/users', {
+          method: 'POST', token: superTok,
+          body: JSON.stringify({ display_name: 'แอดมินทั่วไป', username: 'la_admin', password: 'AdminLogin#1', rbac_role: 'ADMIN', is_active: true })
+        });
+        assert.strictEqual(adminCreate.status, 200);
+        const adminTok = (await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_admin', password: 'AdminLogin#1' }) })).json.session.token;
+
+        const rnStaffRes = await requestJson(laBase, '/api/staff', {
+          method: 'POST', token: superTok,
+          body: JSON.stringify({ staff_type: 'RN', clinical_ladder: 'RN', prefix: 'พว.', first_name: 'สมหญิง', last_name: 'ทดสอบ', license_no: 'พย.380001', primary_unit_id: 'LA-W1', username: 'la_rn', password: 'RnLogin#123', pin: '5678' })
+        });
+        const rnSkipRes = await requestJson(laBase, '/api/staff', {
+          method: 'POST', token: superTok,
+          body: JSON.stringify({ staff_type: 'RN', clinical_ladder: 'RN', prefix: 'พว.', first_name: 'ยกเว้น', last_name: 'ไม่แจ้ง', license_no: 'พย.380002', primary_unit_id: 'LA-W1', username: 'la_skip', password: 'SkipLogin#1', pin: '4321' })
+        });
+        const headStaffRes = await requestJson(laBase, '/api/staff', {
+          method: 'POST', token: superTok,
+          body: JSON.stringify({ staff_type: 'RN', clinical_ladder: 'HEAD', prefix: 'พว.', first_name: 'หัวหน้า', last_name: 'แจ้งเตือน', license_no: 'พย.380003', primary_unit_id: 'LA-W1', rbac_role: 'HEAD_NURSE', abac_unit_scope: ['LA-W1'], username: 'la_head', password: 'HeadLogin#1', pin: '9988' })
+        });
+        assert.ok(rnStaffRes.status === 200 && rnSkipRes.status === 200 && headStaffRes.status === 200);
+        const rnTok = (await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_rn', password: 'RnLogin#123' }) })).json.session.token;
+        const headTok = (await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_head', password: 'HeadLogin#1' }) })).json.session.token;
+
+        // 38A. Strictly SUPER_ADMIN Guard: ADMIN, HEAD_NURSE, RN ต้องได้ 403 ทั้ง GET/PUT/POST
+        for (const [label, tok] of [['ADMIN', adminTok], ['HEAD_NURSE', headTok], ['RN', rnTok]]) {
+          const g = await requestJson(laBase, '/api/admin/login-alerts/policy', { token: tok });
+          const p = await requestJson(laBase, '/api/admin/login-alerts/policy', { method: 'PUT', token: tok, body: JSON.stringify({ policy: { enabled: true } }) });
+          const t = await requestJson(laBase, '/api/admin/login-alerts/test', { method: 'POST', token: tok, body: JSON.stringify({ recipients: 'x@test.org' }) });
+          assert.strictEqual(g.status, 403, `${label} ห้ามเข้าถึง GET login-alerts`);
+          assert.strictEqual(p.status, 403, `${label} ห้ามแก้ PUT login-alerts`);
+          assert.strictEqual(t.status, 403, `${label} ห้ามยิง POST test login-alerts`);
+        }
+
+        // 38B. SUPER_ADMIN ตรวจสถานะ Provider (ไม่รั่ว Secret) + Validation อีเมลผิดรูปแบบ
+        const getSuper = await requestJson(laBase, '/api/admin/login-alerts/policy', { token: superTok });
+        assert.strictEqual(getSuper.status, 200);
+        assert.strictEqual(getSuper.json.providerStatus.provider, 'WEBHOOK');
+        assert.strictEqual(getSuper.json.providerStatus.configured, true);
+        assert.ok(!JSON.stringify(getSuper.json).includes('SuperSecretHookToken999'), 'ห้ามคืนค่า Webhook Secret ออก API');
+
+        const badEmail = await requestJson(laBase, '/api/admin/login-alerts/policy', {
+          method: 'PUT', token: superTok,
+          body: JSON.stringify({ policy: { enabled: true, recipients: ['not-an-email'] } })
+        });
+        assert.strictEqual(badEmail.status, 400);
+        assert.strictEqual(badEmail.json.code, 'INVALID_EMAIL_FORMAT');
+
+        // 38C. บันทึก Policy + ส่งทดสอบ
+        const saveRes = await requestJson(laBase, '/api/admin/login-alerts/policy', {
+          method: 'PUT', token: superTok,
+          body: JSON.stringify({
+            policy: {
+              enabled: true,
+              recipients: 'sec-alert@hospital.org',
+              notify_on_success: true,
+              notify_on_lockout: true,
+              notify_roles: [],
+              skip_usernames: 'la_skip',
+              cooldown_seconds: 60
+            }
+          })
+        });
+        assert.strictEqual(saveRes.status, 200);
+
+        const testSend = await requestJson(laBase, '/api/admin/login-alerts/test', {
+          method: 'POST', token: superTok, body: JSON.stringify({})
+        });
+        assert.strictEqual(testSend.status, 200);
+        assert.strictEqual(testSend.json.provider, 'WEBHOOK');
+        assert.strictEqual(receivedWebhooks.length, 1);
+        assert.strictEqual(receivedWebhooks[0].secret, 'SuperSecretHookToken999');
+        assert.ok(receivedWebhooks[0].body.subject.includes('[TEST]'));
+
+        // 38D. Login สำเร็จ -> ส่งอีเมล (ไม่แนบรหัสผ่าน/PIN) + skip_usernames + cooldown
+        const rnLogin1 = await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_rn', password: 'RnLogin#123' }) });
+        assert.strictEqual(rnLogin1.status, 200);
+        await waitForHookCount(2);
+        assert.strictEqual(receivedWebhooks.length, 2);
+        const loginMailText = receivedWebhooks[1].body.text || '';
+        assert.ok(receivedWebhooks[1].body.subject.includes('[LOGIN]') && loginMailText.includes('la_rn'));
+        assert.ok(!loginMailText.includes('RnLogin#123') && !loginMailText.includes('5678'), 'ห้ามแนบรหัสผ่านหรือ PIN ลงอีเมล');
+
+        // Login ซ้ำทันที -> ถูก Cooldown กันสแปม (ไม่ส่งซ้ำ)
+        await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_rn', password: 'RnLogin#123' }) });
+        await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_skip', password: 'SkipLogin#1' }) });
+        await new Promise(r => setTimeout(r, 150));
+        assert.strictEqual(receivedWebhooks.length, 2, 'ต้องไม่ส่งซ้ำช่วง cooldown และต้องข้าม skip_usernames');
+
+        // 38E. Account Lockout (ผิดครบ 5 ครั้ง) -> ต้องส่ง [SECURITY LOCKOUT] ทันทีโดยไม่ติด Cooldown
+        for (let i = 0; i < 4; i++) {
+          const f = await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_rn', password: 'WrongPassword!' }) });
+          assert.strictEqual(f.status, 401);
+        }
+        const lockedRes = await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_rn', password: 'WrongPassword!' }) });
+        assert.strictEqual(lockedRes.status, 423);
+        await waitForHookCount(3);
+        assert.strictEqual(receivedWebhooks.length, 3);
+        assert.ok(receivedWebhooks[2].body.subject.includes('[SECURITY LOCKOUT]'));
+
+        // 38F. Non-Blocking Resilience: Webhook พัง (500) แต่ผู้ใช้ยัง Login ได้ 200 OK และ Outbox บันทึก FAILED
+        webhookFailStatus = 500;
+        const headLoginFailHook = await requestJson(laBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'la_head', password: 'HeadLogin#1' }) });
+        assert.strictEqual(headLoginFailHook.status, 200, 'บริการอีเมลขัดข้องต้องไม่บล็อกการ Login');
+        await new Promise(r => setTimeout(r, 150));
+        const failedRows = laStorage.getNotificationOutbox({ limit: 20 }).filter(n => n.channel === 'EMAIL' && n.status === 'FAILED');
+        assert.ok(failedRows.length >= 1 && failedRows[0].last_error.includes('500'), 'ต้องบันทึก FAILED และ last_error ลง notification_outbox');
+
+        // 38G. UI Feature-Presence Guard
+        const [idxHtmlLa, laJsTxt] = await Promise.all([
+          (await fetch(`${laBase}/`)).text(),
+          (await fetch(`${laBase}/js/login-alert-policy-ui.js`)).text()
+        ]);
+        assert.ok(idxHtmlLa.includes('id="card-login-email-alert-policy"') && idxHtmlLa.includes('login-alert-policy-ui.js?v=20261230la1'));
+        assert.ok(laJsTxt.includes('isSuperAdminRole') && laJsTxt.includes('/api/admin/login-alerts/policy'));
+
+        console.log('✅ 38. ระบบแจ้งเตือนการเข้าสู่ระบบทางอีเมล (Login Security Alert — เฉพาะ SUPER_ADMIN, Resend/Webhook, Cooldown, Skip, Lockout & Non-Blocking Outbox) ผ่าน 100%');
+      } finally {
+        if (prevResend === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = prevResend;
+        if (prevHookUrl === undefined) delete process.env.EMAIL_WEBHOOK_URL; else process.env.EMAIL_WEBHOOK_URL = prevHookUrl;
+        if (prevHookSec === undefined) delete process.env.EMAIL_WEBHOOK_SECRET; else process.env.EMAIL_WEBHOOK_SECRET = prevHookSec;
+        _clearCooldownCacheForTests();
+        await new Promise(resolve => laServer.close(resolve));
+        await new Promise(resolve => mockHookServer.close(resolve));
+        try {
+          if (laStorage.sqliteDb) laStorage.sqliteDb.close();
+          fs.rmSync(laTmpDir, { recursive: true, force: true });
+        } catch (e) {}
+      }
+    }
+
     console.log('\n=========================================================================');
-    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 37 หมวด 100%!');
+    console.log('🏆 [ALL PASSED] ผ่านการทดสอบระบบ Standalone Smart Nurse Roster ครบทั้ง 38 หมวด 100%!');
     console.log('=========================================================================');
   } finally {
     await new Promise(resolve => server.close(resolve));

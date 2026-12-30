@@ -58,6 +58,7 @@ const { handleDashboardRoutes } = require('./dashboardRoutes');
 const { handleDeficitFillRoutes } = require('./deficitFillRoutes');
 const { handleEnterpriseRoutes } = require('./enterpriseRoutes');
 const { handleCrossWardRoutes } = require('./crossWardRoutes');
+const { handleLoginAlertRoutes } = require('./loginAlertRoutes');
 const {
   getClientIp,
   buildSessionCookie: buildSecureSessionCookie,
@@ -111,7 +112,7 @@ function parseCookies(req) {
   return cookies;
 }
 
-const { ADMIN_ROLES, MANAGER_ROLES, SELF_SERVICE_ROLES } = ROLE_GROUPS;
+const { SUPER_ADMIN_ROLES, ADMIN_ROLES, MANAGER_ROLES, SELF_SERVICE_ROLES } = ROLE_GROUPS;
 
 function createApiHandler(storage, config = {}) {
   const seededUnitMonths = new Set();
@@ -683,6 +684,7 @@ function createApiHandler(storage, config = {}) {
         seededUnitMonths,
         buildFullRosterResponse,
         applySwapReviewDecision,
+        SUPER_ADMIN_ROLES,
         ADMIN_ROLES,
         MANAGER_ROLES,
         SELF_SERVICE_ROLES
@@ -793,6 +795,11 @@ function createApiHandler(storage, config = {}) {
       // 13A-5. Cross-Ward Open Shift Policy & Opportunities
       if (pathname.startsWith('/api/cross-ward/')) {
         if (await handleCrossWardRoutes(req, res, sharedRouteCtx)) return;
+      }
+
+      // 13A-6. Login Security Email Alert Admin Panel (Strictly SUPER_ADMIN Only)
+      if (pathname.startsWith('/api/admin/login-alerts/')) {
+        if (await handleLoginAlertRoutes(req, res, sharedRouteCtx)) return;
       }
 
       // 14. Enterprise Integration APIs (Attendance Check-in/Out Logs, SBAR Handover, Notification Outbox)

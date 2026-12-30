@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261230mu1" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261230mu1" />
   <link rel="stylesheet" href="/css/tokens.css?v=20261229ssot2" />
-  <link rel="stylesheet" href="/css/app.css?v=20261230drawerlogo2" />
+  <link rel="stylesheet" href="/css/app.css?v=20261230navgrp6" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261229ssot1" />
   <link rel="stylesheet" href="/css/web-analytics.css?v=20261229ssot1" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
@@ -128,201 +128,229 @@
         </div>
       </div>
 
-      <div class="drawer-command-section" id="drawer-command-section">
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="dashboard"
-          title="ภาพรวมระบบบริหารตารางเวร ความพร้อมรายหอผู้ป่วย งบค่าตอบแทน และศูนย์งานค้าง">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
-                <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
-                <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
-                <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
-              </svg>
-            </span>
-            <span class="unit-item-name">ภาพรวมระบบ</span>
-            <span class="unit-item-short">ภาพรวม</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="swaps" title="จองเวร / ขอหยุด &amp; แลกเวร">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="17 1 21 5 17 9"></polyline>
-                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                <polyline points="7 23 3 19 7 15"></polyline>
-                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-              </svg>
-            </span>
-            <span class="unit-item-name">จองเวร / ขอหยุด</span>
-            <span class="unit-item-short">จองเวร</span>
-          </span>
-          <span class="tab-badge" id="pending-swap-badge" style="display:none;">0</span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="staff"
-          title="ทะเบียนบุคลากร (RN / PN) &amp; โควตาหยุด">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                <circle cx="9" cy="7" r="4"></circle>
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-              </svg>
-            </span>
-            <span class="unit-item-name">ทะเบียนบุคลากร</span>
-            <span class="unit-item-short">บุคลากร</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="attendance"
-          title="ตรวจสอบเวลาสแกนนิ้วเปรียบเทียบตารางเวร &amp; คำนวณรายได้สุทธิ">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9"></circle>
-                <polyline points="12 7 12 12 15.5 14"></polyline>
-                <path d="M16.5 19.5l2 2 4-4"></path>
-              </svg>
-            </span>
-            <span class="unit-item-name">สแกนนิ้ว &amp; รายได้จริง</span>
-            <span class="unit-item-short">สแกนนิ้ว</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="workforce"
-          title="คำนวณอัตรากำลังพล FTE, OT Break-Even &amp; จำลองยุทธศาสตร์ 1–3 ปี">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="20" x2="18" y2="10"></line>
-                <line x1="12" y1="20" x2="12" y2="4"></line>
-                <line x1="6" y1="20" x2="6" y2="14"></line>
-                <line x1="2" y1="20" x2="22" y2="20"></line>
-              </svg>
-            </span>
-            <span class="unit-item-name">วางแผนอัตรากำลัง</span>
-            <span class="unit-item-short">กำลังพล</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="audits" title="ประวัติการจัดการ (Audit Trail)">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 16 14"></polyline>
-              </svg>
-            </span>
-            <span class="unit-item-name">ประวัติการจัดการ</span>
-            <span class="unit-item-short">ประวัติ</span>
-          </span>
-        </button>
-      </div>
-
-      <div class="drawer-divider"></div>
-
-      <div class="drawer-master-subhead">
-        <div class="units-drawer-title">ข้อมูลหลัก (Master)</div>
-      </div>
-
-      <div class="drawer-command-section drawer-master-section" id="drawer-master-section">
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="units-master" title="Master หอผู้ป่วย / แผนก">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 21h18"></path>
-                <path d="M5 21V7l8-4v18"></path>
-                <path d="M19 21V11l-6-4"></path>
-                <path d="M9 9v.01"></path>
-                <path d="M9 12v.01"></path>
-                <path d="M9 15v.01"></path>
-                <path d="M9 18v.01"></path>
-              </svg>
-            </span>
-            <span class="unit-item-name">หอผู้ป่วย / แผนก</span>
-            <span class="unit-item-short">แผนก</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="shift-master"
-          title="Master รหัสเวร การลา &amp; อัตราค่าตอบแทน">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <line x1="4" y1="21" x2="4" y2="14"></line>
-                <line x1="4" y1="10" x2="4" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="12"></line>
-                <line x1="12" y1="8" x2="12" y2="3"></line>
-                <line x1="20" y1="21" x2="20" y2="16"></line>
-                <line x1="20" y1="12" x2="20" y2="3"></line>
-                <line x1="1" y1="14" x2="7" y2="14"></line>
-                <line x1="9" y1="8" x2="15" y2="8"></line>
-                <line x1="17" y1="16" x2="23" y2="16"></line>
-              </svg>
-            </span>
-            <span class="unit-item-name">รหัสเวร &amp; ค่าตอบแทน</span>
-            <span class="unit-item-short">รหัสเวร</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="attendance-master"
-          title="Adjust Master Data เกณฑ์การลงเวลา ผ่อนผันสาย หักค่าตอบแทน &amp; โควตาลืมสแกน">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                <circle cx="12" cy="11" r="3"></circle>
-                <polyline points="12 9.5 12 11 13.2 11.8"></polyline>
-              </svg>
-            </span>
-            <span class="unit-item-name">เกณฑ์ลงเวลา &amp; หักเงิน</span>
-            <span class="unit-item-short">เกณฑ์เวลา</span>
-          </span>
-        </button>
-        <button type="button" class="drawer-cmd-btn tab-btn" data-tab="holidays"
-          title="Master ปฏิทินวันหยุดราชการ / นักขัตฤกษ์ไทย">
-          <span class="unit-item-left">
-            <span class="nav-outline-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                <line x1="16" y1="2" x2="16" y2="6"></line>
-                <line x1="8" y1="2" x2="8" y2="6"></line>
-                <line x1="3" y1="10" x2="21" y2="10"></line>
-              </svg>
-            </span>
-            <span class="unit-item-name">วันหยุด</span>
-            <span class="unit-item-short">วันหยุด</span>
-          </span>
-        </button>
-      </div>
-
-      <div class="drawer-divider"></div>
-
-      <div class="drawer-units-subhead">
-        <div class="units-drawer-title">หอผู้ป่วย / แผนก</div>
-        <div class="units-drawer-actions">
-          <button type="button" class="icon-ghost-btn" id="btn-toggle-unit-search" title="ค้นหาแผนก">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
-              stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
+      <div class="drawer-scroll-body" id="drawer-scroll-body">
+        <!-- หมวด 1: ปฏิบัติการประจำวัน -->
+        <div class="drawer-nav-group" data-drawer-group="ops">
+          <button type="button" class="drawer-cat-toggle" data-drawer-group-toggle="ops" aria-expanded="true"
+            title="พับ/กางหมวดปฏิบัติการประจำวัน">
+            <span class="drawer-cat-label">ปฏิบัติการประจำวัน</span>
+            <span class="drawer-cat-chevron" aria-hidden="true">▾</span>
           </button>
+          <div class="drawer-command-section drawer-nav-group-body" id="drawer-command-section">
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="dashboard"
+              title="ภาพรวมระบบบริหารตารางเวร ความพร้อมรายหอผู้ป่วย งบค่าตอบแทน และศูนย์งานค้าง">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+                    <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+                    <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+                    <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+                  </svg>
+                </span>
+                <span class="unit-item-name">ภาพรวมระบบ</span>
+                <span class="unit-item-short">ภาพรวม</span>
+              </span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="swaps" title="จองเวร / ขอหยุด &amp; แลกเวร">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="17 1 21 5 17 9"></polyline>
+                    <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                    <polyline points="7 23 3 19 7 15"></polyline>
+                    <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                  </svg>
+                </span>
+                <span class="unit-item-name">จองเวร / ขอหยุด</span>
+                <span class="unit-item-short">จองเวร</span>
+              </span>
+              <span class="tab-badge" id="pending-swap-badge" style="display:none;">0</span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="staff"
+              title="ทะเบียนบุคลากร (RN / PN) &amp; โควตาหยุด">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                  </svg>
+                </span>
+                <span class="unit-item-name">ทะเบียนบุคลากร</span>
+                <span class="unit-item-short">บุคลากร</span>
+              </span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div id="unit-search-wrap" class="unit-search-wrap" style="display:none;">
-        <input type="text" id="input-unit-search" placeholder="ค้นหาชื่อหรือรหัสแผนก..." autocomplete="off" />
-      </div>
+        <div class="drawer-divider"></div>
 
-      <select id="select-unit" style="display:none;"></select>
-      <div class="units-drawer-list" id="units-drawer-list"></div>
+        <!-- หมวด 2: รายได้ & วิเคราะห์ -->
+        <div class="drawer-nav-group" data-drawer-group="analytics">
+          <button type="button" class="drawer-cat-toggle" data-drawer-group-toggle="analytics" aria-expanded="true"
+            title="พับ/กางหมวดรายได้และวิเคราะห์">
+            <span class="drawer-cat-label">รายได้ &amp; วิเคราะห์</span>
+            <span class="drawer-cat-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="drawer-command-section drawer-nav-group-body" id="drawer-analytics-section">
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="attendance"
+              title="ตรวจสอบเวลาสแกนนิ้วเปรียบเทียบตารางเวร &amp; คำนวณรายได้สุทธิ">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <polyline points="12 7 12 12 15.5 14"></polyline>
+                    <path d="M16.5 19.5l2 2 4-4"></path>
+                  </svg>
+                </span>
+                <span class="unit-item-name">สแกนนิ้ว &amp; รายได้จริง</span>
+                <span class="unit-item-short">สแกนนิ้ว</span>
+              </span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="workforce"
+              title="คำนวณอัตรากำลังพล FTE, OT Break-Even &amp; จำลองยุทธศาสตร์ 1–3 ปี">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="20" x2="18" y2="10"></line>
+                    <line x1="12" y1="20" x2="12" y2="4"></line>
+                    <line x1="6" y1="20" x2="6" y2="14"></line>
+                    <line x1="2" y1="20" x2="22" y2="20"></line>
+                  </svg>
+                </span>
+                <span class="unit-item-name">วางแผนอัตรากำลัง</span>
+                <span class="unit-item-short">กำลังพล</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-divider"></div>
+
+        <!-- หมวด 3: ตั้งค่าระบบ & ความปลอดภัย (แบบ B — รวม Master + Audit Trail) -->
+        <div class="drawer-nav-group is-collapsed" data-drawer-group="master">
+          <button type="button" class="drawer-cat-toggle" data-drawer-group-toggle="master" aria-expanded="false"
+            title="พับ/กางหมวดตั้งค่าระบบและความปลอดภัย">
+            <span class="drawer-cat-label">ตั้งค่าระบบ &amp; ความปลอดภัย</span>
+            <span class="drawer-cat-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="drawer-command-section drawer-master-section drawer-nav-group-body" id="drawer-master-section">
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="units-master" title="Master หอผู้ป่วย / แผนก">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 21h18"></path>
+                    <path d="M5 21V7l8-4v18"></path>
+                    <path d="M19 21V11l-6-4"></path>
+                    <path d="M9 9v.01"></path>
+                    <path d="M9 12v.01"></path>
+                    <path d="M9 15v.01"></path>
+                    <path d="M9 18v.01"></path>
+                  </svg>
+                </span>
+                <span class="unit-item-name">หอผู้ป่วย / แผนก</span>
+                <span class="unit-item-short">แผนก</span>
+              </span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="shift-master"
+              title="Master รหัสเวร การลา &amp; อัตราค่าตอบแทน">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="4" y1="21" x2="4" y2="14"></line>
+                    <line x1="4" y1="10" x2="4" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="12"></line>
+                    <line x1="12" y1="8" x2="12" y2="3"></line>
+                    <line x1="20" y1="21" x2="20" y2="16"></line>
+                    <line x1="20" y1="12" x2="20" y2="3"></line>
+                    <line x1="1" y1="14" x2="7" y2="14"></line>
+                    <line x1="9" y1="8" x2="15" y2="8"></line>
+                    <line x1="17" y1="16" x2="23" y2="16"></line>
+                  </svg>
+                </span>
+                <span class="unit-item-name">รหัสเวร &amp; ค่าตอบแทน</span>
+                <span class="unit-item-short">รหัสเวร</span>
+              </span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="attendance-master"
+              title="Adjust Master Data เกณฑ์การลงเวลา ผ่อนผันสาย หักค่าตอบแทน &amp; แจ้งเตือนความปลอดภัย">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <circle cx="12" cy="11" r="3"></circle>
+                    <polyline points="12 9.5 12 11 13.2 11.8"></polyline>
+                  </svg>
+                </span>
+                <span class="unit-item-name">เกณฑ์ลงเวลา &amp; หักเงิน</span>
+                <span class="unit-item-short">เกณฑ์เวลา</span>
+              </span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="holidays"
+              title="Master ปฏิทินวันหยุดราชการ / นักขัตฤกษ์ไทย">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                  </svg>
+                </span>
+                <span class="unit-item-name">วันหยุด</span>
+                <span class="unit-item-short">วันหยุด</span>
+              </span>
+            </button>
+            <button type="button" class="drawer-cmd-btn tab-btn" data-tab="audits" title="ประวัติการจัดการ (Audit Trail)">
+              <span class="unit-item-left">
+                <span class="nav-outline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                  </svg>
+                </span>
+                <span class="unit-item-name">ประวัติการจัดการ</span>
+                <span class="unit-item-short">ประวัติ</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-divider"></div>
+
+        <!-- หมวด 4: หอผู้ป่วย / แผนก (จัดกลุ่มอัตโนมัติตามประเภท ICU / WARD / ER / OR / OPD) -->
+        <div class="drawer-units-subhead">
+          <div class="units-drawer-title">หอผู้ป่วย / แผนก</div>
+          <div class="units-drawer-actions">
+            <button type="button" class="icon-ghost-btn" id="btn-toggle-unit-search" title="ค้นหาแผนก">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="unit-search-wrap" class="unit-search-wrap" style="display:none;">
+          <input type="text" id="input-unit-search" placeholder="ค้นหาชื่อหรือรหัสแผนก..." autocomplete="off" />
+        </div>
+
+        <select id="select-unit" style="display:none;"></select>
+        <div class="units-drawer-list" id="units-drawer-list"></div>
+      </div>
 
       <div class="units-drawer-footer">
         <button type="button" class="drawer-mini-profile-btn" id="btn-drawer-mini-profile"
@@ -2181,6 +2209,88 @@
               </div>
             </div>
 
+            <!-- Section 1E: Login Security Email Alert Admin Panel (Strictly SUPER_ADMIN Only) -->
+            <div class="att-master-section" id="card-login-email-alert-policy" style="display:none;">
+              <div class="att-master-sec-head">
+                <div>
+                  <div class="aa-title-row">
+                    <h3>แจ้งเตือนการเข้าสู่ระบบทางอีเมล (เฉพาะ SUPER_ADMIN)</h3>
+                    <span class="aa-status-pill is-off" id="la-status-pill">ปิดอยู่</span>
+                    <span class="aa-status-pill is-off" id="la-provider-pill">ยังไม่ตั้งค่า Key</span>
+                  </div>
+                  <p>ส่งอีเมลแจ้งเตือนแบบ Non-Blocking เมื่อมีผู้ Login สำเร็จหรือใส่รหัสผิดจนบัญชีถูกล็อก 5 ครั้ง (รองรับ Resend HTTPS API และ Custom Webhook — ไม่แนบรหัสผ่าน/PIN/Token)</p>
+                </div>
+                <button type="button" class="aa-info-toggle-btn att-sec-toggle-btn" data-att-sec-toggle
+                  aria-expanded="false" title="ขยาย/ย่อการตั้งค่าแจ้งเตือนการเข้าสู่ระบบทางอีเมล">
+                  <img src="/assets/settings.png" alt="ขยาย/ย่อการตั้งค่า" width="16" height="16" />
+                </button>
+              </div>
+              <div class="att-master-sec-body form-stack" hidden>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                  <label class="headcount-ladder-item" style="min-height:42px;">
+                    <input type="checkbox" id="set-la-enabled" />
+                    <span><strong>เปิดแจ้งเตือนการเข้าสู่ระบบทางอีเมล</strong></span>
+                  </label>
+                  <label class="headcount-ladder-item" style="min-height:42px;">
+                    <input type="checkbox" id="set-la-notify-success" checked />
+                    <span>แจ้งเมื่อ Login สำเร็จ</span>
+                  </label>
+                  <label class="headcount-ladder-item" style="min-height:42px;">
+                    <input type="checkbox" id="set-la-notify-lockout" checked />
+                    <span>แจ้งเมื่อบัญชีถูกล็อก (ผิดครบ 5 ครั้ง)</span>
+                  </label>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                  <div class="form-row" style="margin:0;">
+                    <label for="set-la-recipients">อีเมลผู้รับ (คั่นหลายอีเมลด้วยเครื่องหมาย ,)</label>
+                    <input type="text" id="set-la-recipients" placeholder="เช่น admin@hospital.org, sec@hospital.org" autocomplete="off" />
+                  </div>
+                  <div class="form-row" style="margin:0;">
+                    <label for="set-la-skip-usernames">Username ที่ยกเว้น (ไม่ส่งเมื่อ Login สำเร็จ)</label>
+                    <input type="text" id="set-la-skip-usernames" placeholder="เช่น myusername1, myusername2" autocomplete="off" />
+                  </div>
+                  <div class="form-row" style="margin:0; max-width:220px;">
+                    <label for="set-la-cooldown">Cooldown กันสแปม (วินาที)</label>
+                    <input type="number" id="set-la-cooldown" min="0" max="3600" value="60" />
+                  </div>
+                </div>
+                <div>
+                  <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:6px;">
+                    กรองบทบาทที่ต้องการให้แจ้งเตือนเมื่อ Login สำเร็จ (ไม่ติ๊กเลย = แจ้งทุกบทบาท)
+                  </div>
+                  <div class="headcount-ladder-grid" id="la-notify-roles-box"></div>
+                </div>
+                <div id="la-provider-hint" style="font-size:12px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px;">
+                  ตั้งค่า Env Var บน Railway: RESEND_API_KEY + ALERT_EMAIL_FROM (แนะนำ) หรือ EMAIL_WEBHOOK_URL (+ EMAIL_WEBHOOK_SECRET)
+                </div>
+                <div class="att-sec-save-row" style="gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-test-login-alert-email">ส่งอีเมลทดสอบ</button>
+                  <button type="button" class="btn btn-sm btn-float-blue" id="btn-save-login-alert-policy">บันทึกการตั้งค่าแจ้งเตือน</button>
+                </div>
+                <div style="margin-top:4px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <strong style="font-size:12.5px; color:#334155;">ประวัติการแจ้งเตือนล่าสุด (20 รายการ)</strong>
+                    <button type="button" class="btn btn-outline btn-xs" id="btn-refresh-login-alert-logs">รีเฟรชประวัติ</button>
+                  </div>
+                  <div class="table-responsive">
+                    <table class="data-table" style="font-size:12px;">
+                      <thead>
+                        <tr>
+                          <th>เวลา (ไทย)</th>
+                          <th>เหตุการณ์</th>
+                          <th>ผู้ใช้</th>
+                          <th>ช่องทาง</th>
+                          <th>IP</th>
+                          <th style="text-align:center;">สถานะ</th>
+                        </tr>
+                      </thead>
+                      <tbody id="la-recent-logs-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Section 2: Presets & Shortcut Header -->
             <div class="att-master-section">
               <div class="att-master-sec-head">
@@ -3774,7 +3884,7 @@
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
-  <script src="/js/ui-utils.js?v=20261229cw1"></script>
+  <script src="/js/ui-utils.js?v=20261230la1"></script>
   <script src="/js/auth-session.js?v=20261222ssot"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
   <script src="/js/workforce-planner.js?v=20261229clean1"></script>
@@ -3787,9 +3897,10 @@
   <script src="/js/roster-matrix-renderer.js?v=20261229cwphase2"></script>
   <script src="/js/swap-queue-ui.js?v=20261229swpnoemoji2"></script>
   <script src="/js/cross-ward-policy-ui.js?v=20261229cw1"></script>
+  <script src="/js/login-alert-policy-ui.js?v=20261230la1"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261229clean1"></script>
   <script src="/js/staff-accounts-ui.js?v=20261229primaryunit1"></script>
-  <script src="/js/app.js?v=20261229cwphase2"></script>
+  <script src="/js/app.js?v=20261230navgrp1"></script>
 </body>
 
 </html>

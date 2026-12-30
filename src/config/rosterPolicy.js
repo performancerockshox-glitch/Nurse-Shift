@@ -91,6 +91,7 @@ function getRequestIdPrefix(requestType) {
 }
 
 const ROLE_GROUPS = Object.freeze({
+  SUPER_ADMIN_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN])),
   ADMIN_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN])),
   MANAGER_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN, RBAC_ROLES.HEAD_NURSE])),
   SELF_SERVICE_ROLES: Object.freeze(new Set([RBAC_ROLES.NURSE, RBAC_ROLES.RN, RBAC_ROLES.PN]))
@@ -99,6 +100,10 @@ const ROLE_GROUPS = Object.freeze({
 function resolveNormalizedRole(roleOrUser) {
   const raw = (roleOrUser && typeof roleOrUser === 'object') ? roleOrUser.rbac_role : roleOrUser;
   return String(raw || '').trim().toUpperCase();
+}
+
+function isSuperAdminRole(roleOrUser) {
+  return ROLE_GROUPS.SUPER_ADMIN_ROLES.has(resolveNormalizedRole(roleOrUser));
 }
 
 function isAdminRole(roleOrUser) {
@@ -315,6 +320,7 @@ const SETTING_KEYS = Object.freeze({
   FAIR_TIER_POLICY: 'fair_request_tier_policy_json',
   SHIFT_HEADCOUNT_POLICY: 'shift_headcount_policy_json',
   CROSS_WARD_POLICY: 'cross_ward_policy_json',
+  LOGIN_EMAIL_ALERT_POLICY: 'login_email_alert_policy',
   DEFICIT_DAY_ONLY_STAFF: 'deficit_autofill_day_only_staff',
   WORKFORCE_STRATEGY_PROFILE: 'workforce_strategy_profile',
   ADVANCE_BOOKING_LIMIT_ENABLED: 'advance_booking_limit_enabled',
@@ -382,6 +388,15 @@ const SYSTEM_DEFAULTS = Object.freeze({
     min_monthly_rest_days: 4,
     default_is_overtime: false,
     unit_rules: Object.freeze({})
+  }),
+  DEFAULT_LOGIN_EMAIL_ALERT_POLICY: Object.freeze({
+    enabled: false,
+    recipients: Object.freeze([]),
+    notify_on_success: true,
+    notify_on_lockout: true,
+    notify_roles: Object.freeze([]),
+    skip_usernames: Object.freeze([]),
+    cooldown_seconds: 60
   })
 });
 
@@ -729,6 +744,110 @@ function saveCrossWardPolicy(storage, rawPolicy) {
   return clean;
 }
 
+const VALID_ALERT_ROLES = Object.freeze([
+  RBAC_ROLES.SUPER_ADMIN,
+  RBAC_ROLES.ADMIN,
+  RBAC_ROLES.HEAD_NURSE,
+  RBAC_ROLES.RN,
+  RBAC_ROLES.PN
+]);
+
+function isValidEmailAddress(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+}
+
+function parseEmailList(input) {
+  const arr = Array.isArray(input)
+    ? input
+    : String(input || '').split(/[,;\n\r]+/);
+  const out = [];
+  const seen = new Set();
+  for (const raw of arr) {
+    const clean = String(raw || '').trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function parseUsernameList(input) {
+  const arr = Array.isArray(input)
+    ? input
+    : String(input || '').split(/[,;\n\r]+/);
+  const out = [];
+  const seen = new Set();
+  for (const raw of arr) {
+    const clean = String(raw || '').trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out.slice(0, 50);
+}
+
+function sanitizeLoginEmailAlertPolicy(raw = {}, { strictEmailValidation = false } = {}) {
+  const def = SYSTEM_DEFAULTS.DEFAULT_LOGIN_EMAIL_ALERT_POLICY;
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const parsedRecipients = src.recipients !== undefined ? parseEmailList(src.recipients) : [...def.recipients];
+  const invalidEmails = parsedRecipients.filter(e => !isValidEmailAddress(e));
+  if (strictEmailValidation && invalidEmails.length > 0) {
+    const err = new Error(`รูปแบบอีเมลผู้รับไม่ถูกต้อง: ${invalidEmails.join(', ')}`);
+    err.statusCode = 400;
+    err.code = 'INVALID_EMAIL_FORMAT';
+    throw err;
+  }
+  const validRecipients = parsedRecipients.filter(isValidEmailAddress).slice(0, 10);
+
+  const rawRoles = Array.isArray(src.notify_roles) ? src.notify_roles : [...def.notify_roles];
+  const validRolesSet = new Set(VALID_ALERT_ROLES);
+  const notifyRoles = [...new Set(rawRoles.map(r => String(r || '').trim().toUpperCase()).filter(r => validRolesSet.has(r)))];
+
+  const skipUsernames = src.skip_usernames !== undefined ? parseUsernameList(src.skip_usernames) : [...def.skip_usernames];
+  const rawCooldown = Number(src.cooldown_seconds);
+  const cooldownSeconds = Number.isFinite(rawCooldown)
+    ? Math.max(0, Math.min(3600, Math.round(rawCooldown)))
+    : def.cooldown_seconds;
+
+  return {
+    enabled: src.enabled !== undefined ? Boolean(src.enabled) : def.enabled,
+    recipients: validRecipients,
+    notify_on_success: src.notify_on_success !== undefined ? Boolean(src.notify_on_success) : def.notify_on_success,
+    notify_on_lockout: src.notify_on_lockout !== undefined ? Boolean(src.notify_on_lockout) : def.notify_on_lockout,
+    notify_roles: notifyRoles,
+    skip_usernames: skipUsernames,
+    cooldown_seconds: cooldownSeconds
+  };
+}
+
+function loadLoginEmailAlertPolicy(storage) {
+  if (!storage || typeof storage.getSetting !== 'function') {
+    return sanitizeLoginEmailAlertPolicy({});
+  }
+  const rawJson = storage.getSetting(SETTING_KEYS.LOGIN_EMAIL_ALERT_POLICY, '');
+  if (!rawJson) return sanitizeLoginEmailAlertPolicy({});
+  try {
+    return sanitizeLoginEmailAlertPolicy(JSON.parse(rawJson));
+  } catch (e) {
+    return sanitizeLoginEmailAlertPolicy({});
+  }
+}
+
+function saveLoginEmailAlertPolicy(storage, rawPolicy) {
+  const clean = sanitizeLoginEmailAlertPolicy(rawPolicy, { strictEmailValidation: true });
+  if (storage && typeof storage.setSetting === 'function') {
+    storage.setSetting(
+      SETTING_KEYS.LOGIN_EMAIL_ALERT_POLICY,
+      JSON.stringify(clean),
+      'นโยบายแจ้งเตือนการเข้าสู่ระบบทางอีเมล (Login Security Email Alert — เฉพาะ SUPER_ADMIN)'
+    );
+  }
+  return clean;
+}
+
 /**
  * ส่งออกสรุปกติการะบบ (SSOT) สำหรับให้ Frontend แสดงผลโดยไม่ต้อง Hardcode
  */
@@ -866,6 +985,7 @@ module.exports = {
   MS_PER_DAY,
   STANDARD_SHIFT_HOURS,
   RBAC_ROLES,
+  isSuperAdminRole,
   isAdminRole,
   isManagerRole,
   SWAP_STATUS,
@@ -909,6 +1029,10 @@ module.exports = {
   sanitizeCrossWardPolicy,
   loadCrossWardPolicy,
   saveCrossWardPolicy,
+  isValidEmailAddress,
+  sanitizeLoginEmailAlertPolicy,
+  loadLoginEmailAlertPolicy,
+  saveLoginEmailAlertPolicy,
   isStaffCountedInShiftQuota,
   countsTowardDailyQuota,
   computeMinShiftsFromHours,

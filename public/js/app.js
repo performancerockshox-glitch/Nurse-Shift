@@ -59,6 +59,23 @@ const state = {
   unitsCollapsed: (() => {
     try { return localStorage.getItem('snr_units_collapsed') === '1'; } catch (e) { return false; }
   })(),
+  drawerGroupCollapsed: (() => {
+    const defaults = { ops: false, analytics: false, master: true };
+    try {
+      const saved = JSON.parse(localStorage.getItem('snr_drawer_groups_v1') || '{}');
+      return (saved && typeof saved === 'object') ? { ...defaults, ...saved } : defaults;
+    } catch (e) {
+      return defaults;
+    }
+  })(),
+  unitGroupCollapsed: (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('snr_drawer_unit_groups_v1') || '{}');
+      return (saved && typeof saved === 'object') ? saved : {};
+    } catch (e) {
+      return {};
+    }
+  })(),
   matrixRoleView: ['ALL', 'RN', 'PN'].includes(localStorage.getItem('snr_matrix_role_view'))
     ? localStorage.getItem('snr_matrix_role_view')
     : 'ALL',
@@ -512,9 +529,61 @@ function updateStageUnitHeader() {
   }
 }
 
+const TAB_TO_DRAWER_GROUP = {
+  dashboard: 'ops',
+  swaps: 'ops',
+  staff: 'ops',
+  attendance: 'analytics',
+  workforce: 'analytics',
+  'units-master': 'master',
+  'shift-master': 'master',
+  'attendance-master': 'master',
+  holidays: 'master',
+  audits: 'master'
+};
+
+const UNIT_TYPE_GROUP_ORDER = ['ICU', 'ER', 'OR', 'WARD', 'OPD', 'OTHER'];
+const UNIT_TYPE_GROUP_LABELS = {
+  ICU: 'หอผู้ป่วยวิกฤต (ICU)',
+  ER: 'ห้องฉุกเฉิน (ER)',
+  OR: 'ห้องผ่าตัด (OR)',
+  WARD: 'หอผู้ป่วยใน (WARD)',
+  OPD: 'ผู้ป่วยนอก (OPD)',
+  OTHER: 'หน่วยงานอื่นๆ'
+};
+
+function saveDrawerGroupState() {
+  try { localStorage.setItem('snr_drawer_groups_v1', JSON.stringify(state.drawerGroupCollapsed || {})); } catch (e) { }
+}
+
+function saveUnitGroupState() {
+  try { localStorage.setItem('snr_drawer_unit_groups_v1', JSON.stringify(state.unitGroupCollapsed || {})); } catch (e) { }
+}
+
+function applyDrawerNavGroupsState() {
+  document.querySelectorAll('#units-drawer-card .drawer-nav-group[data-drawer-group]').forEach(grp => {
+    const key = grp.dataset.drawerGroup;
+    const isCollapsed = Boolean(state.drawerGroupCollapsed?.[key]);
+    grp.classList.toggle('is-collapsed', isCollapsed);
+    const btn = grp.querySelector('[data-drawer-group-toggle]');
+    if (btn) btn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+  });
+}
+
+function ensureDrawerGroupExpandedForTab(tabName) {
+  const grpKey = TAB_TO_DRAWER_GROUP[tabName];
+  if (!grpKey) return;
+  if (state.drawerGroupCollapsed && state.drawerGroupCollapsed[grpKey]) {
+    state.drawerGroupCollapsed[grpKey] = false;
+    saveDrawerGroupState();
+    applyDrawerNavGroupsState();
+  }
+}
+
 function switchMainTab(tabName) {
   if (!tabName) return;
   state.activeTab = tabName;
+  ensureDrawerGroupExpandedForTab(tabName);
   if (tabName !== 'matrix' && document.body.classList.contains('roster-focus-fullscreen')) {
     setRosterFullscreenMode(false, { syncBrowser: true });
   }
@@ -543,6 +612,7 @@ function switchMainTab(tabName) {
     loadHorizonPolicyCard().catch(() => { });
     renderAutoApprovePolicyCard();
     window.CrossWardPolicyUiModule?.load().catch(() => { });
+    window.LoginAlertPolicyUiModule?.load().catch(() => { });
     window.AttendanceReconcileModule?.loadMasterTab().catch(() => { });
   } else if (tabName === 'workforce') {
     window.WorkforcePlannerModule?.loadTab().catch(() => { });
@@ -608,7 +678,7 @@ function renderUnitSelectors() {
       drawerList.innerHTML = `<div style="text-align:center; color:#94a3b8; font-size:12px; padding:18px 8px;">ไม่พบแผนกที่ค้นหา</div>`;
     } else {
       const isCommandMode = COMMAND_TABS.has(state.activeTab);
-      drawerList.innerHTML = filteredUnits.map(u => {
+      const renderUnitItemBtn = (u) => {
         const isActive = !isCommandMode && u.unit_id === state.currentUnitId;
         const { pastelClass } = getUnitVisualMeta(u);
         const dotClass = pastelClass.replace('pastel-', 'dot-');
@@ -622,7 +692,45 @@ function renderUnitSelectors() {
             <span class="unit-item-count">${esc(count)}</span>
           </button>
         `;
-      }).join('');
+      };
+
+      const groupedMap = new Map();
+      for (const u of filteredUnits) {
+        const rawType = String(u.unit_type || '').trim().toUpperCase();
+        const typeKey = UNIT_TYPE_GROUP_LABELS[rawType] ? rawType : 'OTHER';
+        if (!groupedMap.has(typeKey)) groupedMap.set(typeKey, []);
+        groupedMap.get(typeKey).push(u);
+      }
+      const groupKeys = [...groupedMap.keys()].sort((a, b) => {
+        const ia = UNIT_TYPE_GROUP_ORDER.indexOf(a);
+        const ib = UNIT_TYPE_GROUP_ORDER.indexOf(b);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
+
+      if (groupKeys.length <= 1) {
+        drawerList.innerHTML = filteredUnits.map(renderUnitItemBtn).join('');
+      } else {
+        drawerList.innerHTML = groupKeys.map(typeKey => {
+          const items = groupedMap.get(typeKey) || [];
+          const hasActiveUnit = !isCommandMode && items.some(u => u.unit_id === state.currentUnitId);
+          const isCollapsed = !q && !hasActiveUnit && Boolean(state.unitGroupCollapsed?.[typeKey]);
+          const label = UNIT_TYPE_GROUP_LABELS[typeKey] || typeKey;
+          return `
+            <div class="drawer-unit-group ${isCollapsed ? 'is-collapsed' : ''}" data-unit-group="${esc(typeKey)}">
+              <button type="button" class="drawer-unit-group-head" data-unit-group-toggle="${esc(typeKey)}" aria-expanded="${isCollapsed ? 'false' : 'true'}" title="พับ/กางหมวด ${esc(label)}">
+                <span class="drawer-unit-group-left">
+                  <span class="drawer-cat-label">${esc(label)}</span>
+                  <span class="drawer-unit-group-count">${items.length}</span>
+                </span>
+                <span class="drawer-cat-chevron" aria-hidden="true">▾</span>
+              </button>
+              <div class="drawer-unit-group-body">
+                ${items.map(renderUnitItemBtn).join('')}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
     }
   }
   updateStageUnitHeader();
@@ -2168,8 +2276,22 @@ function bindNavigationAndMonthEvents() {
 
   const btnCollapseUnits = document.getElementById('btn-collapse-units');
   applyUnitsDrawerCollapsed(state.unitsCollapsed, false);
+  applyDrawerNavGroupsState();
   btnCollapseUnits?.addEventListener('click', () => {
     applyUnitsDrawerCollapsed(!state.unitsCollapsed, true);
+  });
+
+  document.getElementById('units-drawer-card')?.addEventListener('click', (e) => {
+    const grpToggle = e.target.closest('[data-drawer-group-toggle]');
+    if (!grpToggle) return;
+    const key = grpToggle.dataset.drawerGroupToggle;
+    if (!key) return;
+    state.drawerGroupCollapsed = {
+      ...(state.drawerGroupCollapsed || {}),
+      [key]: !state.drawerGroupCollapsed?.[key]
+    };
+    saveDrawerGroupState();
+    applyDrawerNavGroupsState();
   });
 
   document.getElementById('btn-toggle-unit-search')?.addEventListener('click', () => {
@@ -2193,6 +2315,24 @@ function bindNavigationAndMonthEvents() {
   });
 
   document.getElementById('units-drawer-list')?.addEventListener('click', async (e) => {
+    const unitGrpBtn = e.target.closest('[data-unit-group-toggle]');
+    if (unitGrpBtn) {
+      const grpKey = unitGrpBtn.dataset.unitGroupToggle;
+      if (grpKey) {
+        state.unitGroupCollapsed = {
+          ...(state.unitGroupCollapsed || {}),
+          [grpKey]: !state.unitGroupCollapsed?.[grpKey]
+        };
+        saveUnitGroupState();
+        const grpEl = unitGrpBtn.closest('.drawer-unit-group');
+        if (grpEl) {
+          const isCollapsed = Boolean(state.unitGroupCollapsed[grpKey]);
+          grpEl.classList.toggle('is-collapsed', isCollapsed);
+          unitGrpBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+        }
+      }
+      return;
+    }
     const item = e.target.closest('.unit-drawer-item[data-unit-id]');
     if (!item) return;
     const nextUnitId = item.dataset.unitId;
@@ -3360,6 +3500,11 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
   window.CrossWardPolicyUiModule?.init({
+    api,
+    showToast,
+    getState: () => state
+  });
+  window.LoginAlertPolicyUiModule?.init({
     api,
     showToast,
     getState: () => state
