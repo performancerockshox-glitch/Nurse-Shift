@@ -23,6 +23,7 @@ const {
 const {
   OFF_CODES,
   WORK_SHIFT_CODES,
+  REQUEST_TYPES,
   SETTING_KEYS,
   SYSTEM_NOTES,
   SYSTEM_DEFAULTS,
@@ -132,13 +133,13 @@ function buildHistoricalAndRequestProfiles({ storage, unit, staffList, monthStar
     if (sw.status === 'CANCELLED' || sw.status === 'REJECTED') continue;
     const bucket = rawByStaff[sw.requester_staff_id];
     if (!bucket || !sw.requester_date) continue;
-    if (sw.request_type === 'SHIFT_BOOKING') {
+    if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
       const sc = String(sw.requester_shift_code || '').toUpperCase();
       const dow = new Date(`${sw.requester_date}T00:00:00Z`).getUTCDay();
       if (sc === 'D') bucket.bookDCount++;
       if (sc === 'N') bucket.bookNCount++;
       if (!Number.isNaN(dow)) bucket.workDowCounts[dow] += 2; // น้ำหนักคำขอจองโดยตรงสูงกว่าประวัติปกติ
-    } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+    } else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
       const range = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date).slice(0, 10);
       for (const d of range) {
         const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
@@ -545,14 +546,14 @@ function previewDeficitAndFairnessFill({
     for (const sw of unitPendingSwaps) {
       const sid = sw.requester_staff_id;
       if (!lockedDatesByStaff[sid]) continue;
-      if (sw.request_type === 'PRE_OFF_REQUEST') {
+      if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
         for (const d of enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date)) {
           if (d >= monthStart && d <= monthEnd) {
             lockedDatesByStaff[sid].add(d);
             if (!simGrid[sid][d]) simGrid[sid][d] = String(sw.requester_shift_code || 'OFF').toUpperCase();
           }
         }
-      } else if (sw.request_type === 'SHIFT_BOOKING') {
+      } else if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
         const d = sw.requester_date;
         const sc = String(sw.requester_shift_code || '').toUpperCase();
         if (d >= monthStart && d <= monthEnd && !lockedDatesByStaff[sid].has(d) && (sc === 'D' || sc === 'N')) {

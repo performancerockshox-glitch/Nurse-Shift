@@ -8,7 +8,8 @@ const {
   loadShiftHeadcountPolicy,
   loadCrossWardPolicy,
   resolveHospitalName,
-  getPublicPolicySummary
+  getPublicPolicySummary,
+  resolveStaffOriginMeta
 } = require('../config/rosterPolicy');
 const {
   OFF_CODES,
@@ -456,16 +457,26 @@ async function handleRosterRoutes(req, res, ctx) {
     }).filter(entry => !allowedUnits || allowedUnits.has(entry.unit_id));
     const staffMap = {};
     for (const staffItem of storage.getStaff()) staffMap[staffItem.staff_id] = staffItem;
+    const unitsById = {};
+    for (const unitItem of storage.getUnits({ includeInactive: true })) unitsById[unitItem.unit_id] = unitItem;
 
     const enrichShiftEntries = (code) => dayEntries
       .filter(entry => entry.shift_code === code)
-      .map(entry => ({
-        ...entry,
-        staff_type: staffMap[entry.staff_id]?.staff_type || 'RN',
-        full_name: staffMap[entry.staff_id]?.full_name || entry.staff_id,
-        clinical_ladder: staffMap[entry.staff_id]?.clinical_ladder || '',
-        skills: staffMap[entry.staff_id]?.skills || []
-      }))
+      .map(entry => {
+        const st = staffMap[entry.staff_id];
+        const origin = resolveStaffOriginMeta(st, entry.unit_id, unitsById);
+        return {
+          ...entry,
+          staff_type: st?.staff_type || 'RN',
+          full_name: st?.full_name || entry.staff_id,
+          clinical_ladder: st?.clinical_ladder || '',
+          skills: st?.skills || [],
+          home_unit_id: origin.home_unit_id,
+          home_unit_code: origin.home_unit_code,
+          home_unit_name: origin.home_unit_name,
+          is_cross_ward: origin.is_cross_ward
+        };
+      })
       .sort((a, b) => {
         if (a.duty_role === 'IN_CHARGE' && b.duty_role !== 'IN_CHARGE') return -1;
         if (b.duty_role === 'IN_CHARGE' && a.duty_role !== 'IN_CHARGE') return 1;

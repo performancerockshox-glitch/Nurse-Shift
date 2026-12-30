@@ -12,6 +12,7 @@
 
 const {
   EXPLICIT_LEAVE_CODES,
+  REQUEST_TYPES,
   SETTING_KEYS,
   SYSTEM_DEFAULTS,
   isAutoFillNote,
@@ -212,13 +213,13 @@ function analyzeStaffRequestsAndTierTargets({
     const shouldInclude = stStatus === 'APPROVED' || (respectPendingRequests && stStatus === 'PENDING');
     if (!shouldInclude) continue;
 
-    if (sw.request_type === 'SHIFT_BOOKING') {
+    if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
       const d = String(sw.requester_date || '').slice(0, 10);
       const sc = String(sw.requester_shift_code || '').trim().toUpperCase();
       if (!validDaySet.has(d) || tr.leaveDates.has(d)) continue;
       if (sc === 'D') tr.reqD.add(d);
       else if (sc === 'N') tr.reqN.add(d);
-    } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+    } else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
       const sc = String(sw.requester_shift_code || 'OFF').trim().toUpperCase();
       const range = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
       for (const d of range) {

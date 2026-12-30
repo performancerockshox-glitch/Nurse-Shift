@@ -21,6 +21,7 @@ const {
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
+  REQUEST_TYPES,
   DUTY_ROLE_LABELS,
   SYSTEM_DEFAULTS,
   RULES,
@@ -33,6 +34,7 @@ const {
   resolveHorizonSettings,
   loadShiftHeadcountPolicy,
   isStaffCountedInShiftQuota,
+  resolveStaffOriginMeta,
   countsTowardDailyQuota,
   computePersonalMinimumMetrics
 } = require('../config/rosterPolicy');
@@ -51,9 +53,9 @@ function getPendingBookingsMapForStaff({ storage, staffId, startDate, endDate, e
     s => s.status === 'PENDING' && s.requester_staff_id === staffId && s.swap_id !== excludeSwapId
   );
   for (const req of pendingList) {
-    if ((req.request_type === 'SHIFT_BOOKING' || req.request_type === 'CROSS_WARD_SHIFT') && req.requester_date >= startDate && req.requester_date <= endDate) {
+    if ((req.request_type === REQUEST_TYPES.SHIFT_BOOKING || req.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) && req.requester_date >= startDate && req.requester_date <= endDate) {
       map[req.requester_date] = String(req.requester_shift_code || '').toUpperCase();
-    } else if (req.request_type === 'PRE_OFF_REQUEST') {
+    } else if (req.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
       const ds = enumerateDateRange(req.requester_date, req.requester_end_date || req.requester_date);
       for (const d of ds) {
         if (d >= startDate && d <= endDate) {
@@ -509,7 +511,7 @@ function checkShiftTotalQuotaRule({
     const pendingShiftBookings = storage.getSwaps().filter(
       s => s.status === 'PENDING' &&
         s.unit_id === unit.unit_id &&
-        s.request_type === 'SHIFT_BOOKING' &&
+        s.request_type === REQUEST_TYPES.SHIFT_BOOKING &&
         s.requester_date === workDate &&
         s.swap_id !== excludeSwapId
     );
@@ -788,7 +790,7 @@ function checkOffDaysRules({
       const pendingOffReqs = storage.getSwaps().filter(
         s => s.status === 'PENDING' &&
           s.unit_id === unit.unit_id &&
-          s.request_type === 'PRE_OFF_REQUEST' &&
+          s.request_type === REQUEST_TYPES.PRE_OFF_REQUEST &&
           s.swap_id !== excludeSwapId
       );
       for (const pr of pendingOffReqs) {
@@ -1909,6 +1911,12 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
   for (const s of storage.getStaff()) {
     staffMap[s.staff_id] = s;
   }
+  const unitsById = {};
+  if (typeof storage.getUnits === 'function') {
+    for (const u of storage.getUnits({ includeInactive: true })) {
+      unitsById[u.unit_id] = u;
+    }
+  }
 
   const activeList = [];
   for (const row of candidates) {
@@ -1918,13 +1926,18 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
     if (targetMs >= startMs && targetMs < endMs) {
       const st = staffMap[row.staff_id];
       if (!st) continue;
+      const origin = resolveStaffOriginMeta(st, row.unit_id, unitsById);
       activeList.push({
         ...row,
         staff_type: st.staff_type,
         full_name: st.full_name,
         clinical_ladder: st.clinical_ladder,
         license_no: st.license_no,
-        skills: st.skills
+        skills: st.skills,
+        home_unit_id: origin.home_unit_id,
+        home_unit_code: origin.home_unit_code,
+        home_unit_name: origin.home_unit_name,
+        is_cross_ward: origin.is_cross_ward
       });
     }
   }
@@ -1942,6 +1955,7 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
     activeShiftHint: new Date(thaiMs).getUTCHours() >= 7 && new Date(thaiMs).getUTCHours() < 19 ? 'D (07:00 - 19:00)' : 'N (19:00 - 07:00)',
     rnCount: activeList.filter(x => x.staff_type === 'RN').length,
     pnCount: activeList.filter(x => x.staff_type === 'PN').length,
+    crossWardCount: activeList.filter(x => x.is_cross_ward).length,
     inCharge: activeList.find(x => x.duty_role === 'IN_CHARGE') || null,
     onDuty: activeList
   };
@@ -1961,7 +1975,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
 
   const allSwaps = swaps || (unit ? storage.getSwaps(unit.unit_id) : []);
   const relevantSwaps = allSwaps.filter(
-    sw => (sw.request_type === 'PRE_OFF_REQUEST' || sw.request_type === 'SHIFT_BOOKING') &&
+    sw => (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST || sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) &&
       (sw.status === 'PENDING' || sw.status === 'APPROVED')
   );
 
@@ -1996,7 +2010,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   }
 
   for (const sw of relevantSwaps) {
-    if (sw.status !== 'APPROVED' || sw.request_type !== 'PRE_OFF_REQUEST') continue;
+    if (sw.status !== 'APPROVED' || sw.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) continue;
     const st = staffMap[sw.requester_staff_id];
     if (!st || !isStaffCountedInShiftQuota(st, headcountPolicyQueue)) continue;
     const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
@@ -2054,7 +2068,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
     const role = st.staff_type === 'PN' ? 'PN' : 'RN';
     const isCountedStaff = isStaffCountedInShiftQuota(st, headcountPolicyQueue);
 
-    if (sw.request_type === 'PRE_OFF_REQUEST') {
+    if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
       const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
       const dateEntries = [];
       for (const d of dates) {
@@ -2098,7 +2112,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
             : ''),
         dates: dateEntries
       };
-    } else if (sw.request_type === 'SHIFT_BOOKING') {
+    } else if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
       const d = sw.requester_date;
       const shiftCode = String(sw.requester_shift_code || 'D').toUpperCase();
       const sum = ensureDailySummary(d);
@@ -2162,7 +2176,7 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
 
     const approvedRoleOffIds = new Set();
     for (const sw of allSwaps) {
-      if (sw.status !== 'APPROVED' || sw.request_type !== 'PRE_OFF_REQUEST') continue;
+      if (sw.status !== 'APPROVED' || sw.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) continue;
       if (sw.swap_id === excludeSwapId || sw.requester_staff_id === staff.staff_id) continue;
       const st = staffMap[sw.requester_staff_id];
       if (!st || st.staff_type !== role || !isStaffCountedInShiftQuota(st, headcountPolicy)) continue;

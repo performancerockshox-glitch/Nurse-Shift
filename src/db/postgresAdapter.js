@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { REQUEST_TYPES } = require('../config/rosterPolicy');
 
 const NOTIFY_CHANNEL = 'snr_table_changed';
 const RETRYABLE_PG_CODES = new Set(['40001', '40P01']);
@@ -723,7 +724,7 @@ const TABLE_SPECS = [
         .map(s => ({
           swap_id: String(s.swap_id),
           unit_id: String(s.unit_id),
-          request_type: String(s.request_type || 'SWAP').toUpperCase(),
+          request_type: String(s.request_type || REQUEST_TYPES.SWAP).toUpperCase(),
           requester_staff_id: String(s.requester_staff_id),
           requester_date: toDateStr(s.requester_date),
           requester_end_date: toDateStr(s.requester_end_date, toDateStr(s.requester_date)),
@@ -744,7 +745,7 @@ const TABLE_SPECS = [
         .map(r => ({
           swap_id: String(r.swap_id),
           unit_id: String(r.unit_id),
-          request_type: String(r.request_type || 'SWAP'),
+          request_type: String(r.request_type || REQUEST_TYPES.SWAP),
           requester_staff_id: String(r.requester_staff_id),
           requester_date: toDateStr(r.requester_date),
           requester_end_date: toDateStr(r.requester_end_date, null),

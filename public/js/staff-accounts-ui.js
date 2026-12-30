@@ -561,6 +561,83 @@
     `).join('');
   }
 
+  function getUnitLabelById(unitId) {
+    const state = getState();
+    const list = state.allUnits || state.units || [];
+    const found = list.find(u => u.unit_id === unitId);
+    return found ? `${found.unit_name} (${found.unit_code || found.unit_id})` : unitId;
+  }
+
+  function populatePrimaryUnitSelect(selectedUnitId = '', { prevAssignedUnits = [], isSelfProfile = false } = {}) {
+    const state = getState();
+    const sel = document.getElementById('st-primary-unit');
+    if (!sel) return;
+
+    const currentRole = String(state.currentUser?.rbac_role || '').toUpperCase();
+    const userScope = Array.isArray(state.currentUser?.abac_unit_scope) ? state.currentUser.abac_unit_scope : [];
+    const isScopedHead = currentRole === 'HEAD_NURSE' && userScope.length > 0;
+    const isAdmin = currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN';
+
+    const activeUnits = (state.units || []).filter(u => !isScopedHead || userScope.includes(u.unit_id));
+    const opts = [`<option value="">-- ยังไม่สังกัดแผนก / ส่วนกลาง --</option>`];
+    const seen = new Set(['']);
+    for (const u of activeUnits) {
+      seen.add(u.unit_id);
+      opts.push(`<option value="${esc(u.unit_id)}">${esc(u.unit_name)} (${esc(u.unit_code || u.unit_id)})</option>`);
+    }
+    const cleanSelected = String(selectedUnitId || '').trim();
+    if (cleanSelected && !seen.has(cleanSelected)) {
+      const inactiveMatch = (state.allUnits || []).find(u => u.unit_id === cleanSelected);
+      const lbl = inactiveMatch
+        ? `${inactiveMatch.unit_name} (${inactiveMatch.unit_code || inactiveMatch.unit_id})`
+        : cleanSelected;
+      opts.push(`<option value="${esc(cleanSelected)}">${esc(lbl)}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    sel.value = cleanSelected;
+    sel.dataset.prevUnitId = cleanSelected;
+    sel.dataset.prevAssignedUnits = JSON.stringify((prevAssignedUnits || []).filter(Boolean));
+    sel.disabled = Boolean(isSelfProfile && !isAdmin);
+    syncPrimaryUnitTransferHint();
+  }
+
+  function syncPrimaryUnitTransferHint() {
+    const sel = document.getElementById('st-primary-unit');
+    const wrap = document.getElementById('st-remove-prev-unit-wrap');
+    const chk = document.getElementById('st-remove-prev-unit');
+    const lbl = document.getElementById('st-remove-prev-unit-label');
+    const hint = document.getElementById('st-other-units-hint');
+    if (!sel) return;
+
+    const prevUnitId = String(sel.dataset.prevUnitId || '').trim();
+    let prevAssigned = [];
+    try { prevAssigned = JSON.parse(sel.dataset.prevAssignedUnits || '[]'); } catch (e) { prevAssigned = []; }
+    const nextUnitId = String(sel.value || '').trim();
+
+    if (hint) {
+      const others = prevAssigned.filter(uid => uid && uid !== nextUnitId);
+      if (prevAssigned.length > 1 && others.length > 0) {
+        hint.style.display = 'block';
+        hint.textContent = `สังกัดร่วมเดิม: ${others.map(getUnitLabelById).join(', ')}`;
+      } else {
+        hint.style.display = 'none';
+        hint.textContent = '';
+      }
+    }
+
+    const isChangingExistingUnit = Boolean(prevUnitId && prevUnitId !== nextUnitId && !sel.disabled);
+    if (wrap && chk && lbl) {
+      if (isChangingExistingUnit) {
+        wrap.style.display = 'flex';
+        lbl.textContent = `นำออกจากสังกัดวอร์ดเดิม (${getUnitLabelById(prevUnitId)}) ด้วย`;
+        chk.checked = prevAssigned.length <= 1;
+      } else {
+        wrap.style.display = 'none';
+        chk.checked = false;
+      }
+    }
+  }
+
   function getSelectedAbacUnitScope() {
     return [...document.querySelectorAll('.st-abac-unit-chk:checked')].map(el => el.value);
   }
@@ -788,6 +865,9 @@
       if (licenseExpiryEl) licenseExpiryEl.value = staff.license_expiry_date ? String(staff.license_expiry_date).slice(0, 10) : '';
       document.getElementById('st-float').checked = Boolean(staff.is_float_pool);
       if (countInQuotaEl) countInQuotaEl.value = toCountInQuotaSelectVal(staff.count_in_shift_quota);
+      const prevAssignedUnits = Array.isArray(staff.assigned_units) ? staff.assigned_units.filter(Boolean) : [];
+      const prevPrimaryUnitId = String(staff.primary_unit_id || prevAssignedUnits[0] || '').trim();
+      populatePrimaryUnitSelect(prevPrimaryUnitId, { prevAssignedUnits, isSelfProfile });
       setStaffModalSkills(staff.skills || []);
     } else if (authUser) {
       const isAdminOnly = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
@@ -805,6 +885,7 @@
       if (licenseExpiryEl) licenseExpiryEl.value = '';
       document.getElementById('st-float').checked = false;
       if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
+      populatePrimaryUnitSelect('', { prevAssignedUnits: [], isSelfProfile });
       setStaffModalSkills([]);
     } else {
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
@@ -820,6 +901,10 @@
       if (licenseExpiryEl) licenseExpiryEl.value = '';
       document.getElementById('st-float').checked = false;
       if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
+      const curRole = String(state.currentUser?.rbac_role || '').toUpperCase();
+      const curScope = Array.isArray(state.currentUser?.abac_unit_scope) ? state.currentUser.abac_unit_scope : [];
+      const canUseCurrentUnit = state.currentUnitId && (curRole !== 'HEAD_NURSE' || curScope.length === 0 || curScope.includes(state.currentUnitId));
+      populatePrimaryUnitSelect(canUseCurrentUnit ? state.currentUnitId : '', { prevAssignedUnits: [], isSelfProfile });
       setStaffModalSkills([]);
     }
 
@@ -1674,6 +1759,7 @@
     });
 
     document.getElementById('st-type')?.addEventListener('change', toggleRnLicenseVisibility);
+    document.getElementById('st-primary-unit')?.addEventListener('change', syncPrimaryUnitTransferHint);
     document.getElementById('st-rbac-role')?.addEventListener('change', () => syncUnifiedStaffModalUi(true));
     document.getElementById('btn-st-status-toggle')?.addEventListener('click', () => {
       const btn = document.getElementById('btn-st-status-toggle');
@@ -1791,6 +1877,17 @@
             payload.license_no = '';
           } else if (existingStaffId || licenseNoVal) {
             payload.license_no = licenseNoVal;
+          }
+          const primaryUnitEl = document.getElementById('st-primary-unit');
+          if (primaryUnitEl && !primaryUnitEl.disabled) {
+            const nextUnitVal = String(primaryUnitEl.value || '').trim();
+            const prevUnitVal = String(primaryUnitEl.dataset.prevUnitId || '').trim();
+            const removePrevChk = document.getElementById('st-remove-prev-unit');
+            payload.primary_unit_id = nextUnitVal;
+            if (prevUnitVal && prevUnitVal !== nextUnitVal && removePrevChk?.checked) {
+              payload.previous_primary_unit_id = prevUnitVal;
+              payload.remove_previous_primary_unit = true;
+            }
           }
           const url = existingStaffId ? `/api/staff/${encodeURIComponent(existingStaffId)}` : '/api/staff';
           const method = existingStaffId ? 'PUT' : 'POST';

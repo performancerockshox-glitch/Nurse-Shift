@@ -1099,7 +1099,7 @@
 }
 
 .req-status-pill.PENDING { background: transparent; color: #b45309; border: none; padding: 2px 4px; }
-.req-status-pill.APPROVED { background: #f0fdf4; color: #15803d; border: 1px solid #86efac; }
+.req-status-pill.APPROVED { background: transparent; color: #15803d; border: none; padding: 2px 4px; }
 .req-status-pill.REJECTED { background: transparent; color: #dc2626; border: none; padding: 2px 4px; }
 .req-status-pill.CANCELLED { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
 
@@ -1577,6 +1577,27 @@
   .mnav-fab-btn:active {
     box-shadow: 0 4px 12px rgba(35, 179, 174, 0.32), 0 0 0 4px #ffffff;
   }
+
+  /* 3-Segment Mobile Pill Toggle (ปฏิทิน | ข้ามวอร์ด | คำขอ) — แบ่งสัดส่วนบรรทัดเดียว ไม่กระทบ /admin 2 ช่อง */
+  #np-mobile-seg-pill {
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.26fr) minmax(0, 0.82fr);
+  }
+
+  #np-mobile-seg-pill .mseg-btn {
+    font-size: 13px;
+    padding: 8px 4px;
+    gap: 4px;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  #np-mobile-seg-pill .mseg-badge {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    font-size: 10px;
+    flex-shrink: 0;
+  }
 }
 
 /* ==================== CROSS-WARD OPEN SHIFT BOARD ==================== */
@@ -1688,9 +1709,10 @@
 }
 
 .cw-urgency-badge.DEFICIT {
-  background: #fff7ed;
+  background: transparent;
   color: #c2410c;
-  border: 1px solid #fdba74;
+  border: none;
+  padding: 0;
 }
 
 .cw-urgency-badge.OPEN {
@@ -1767,4 +1789,101 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Bottom Sheet Inline Ward Switch (Home vs Cross-Ward inside SHIFT_BOOKING) */
+.ap-ward-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 10px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.ap-ward-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ap-ward-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.ap-ward-btn.is-cross.active {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.ap-cw-suggest-btn {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #7dd3fc;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ap-cw-hint {
+  font-size: 11px;
+  color: #0369a1;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.ap-cw-empty {
+  padding: 16px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.ap-cw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ap-cw-opp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+}
+
+.ap-cw-opp-card.is-deficit {
+  border-color: #fda4af;
+  background: #fff1f2;
 }

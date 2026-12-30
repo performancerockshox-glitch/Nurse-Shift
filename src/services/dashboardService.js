@@ -11,7 +11,7 @@ const {
   getCurrentThaiDate
 } = require('./rosterValidator');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
-const { loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
+const { REQUEST_TYPES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { reconcileUnitAttendance } = require('./attendanceService');
 const { round1 } = require('../utils/numberUtils');
 
@@ -62,8 +62,8 @@ function buildCommandDashboard(storage, options = {}) {
   let pendingSwapOnlyCount = 0;
   for (const sw of pendingSwaps) {
     pendingSwapsByUnit[sw.unit_id] = (pendingSwapsByUnit[sw.unit_id] || 0) + 1;
-    if (sw.request_type === 'SHIFT_BOOKING') pendingBookingCount++;
-    else if (sw.request_type === 'PRE_OFF_REQUEST') pendingOffCount++;
+    if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) pendingBookingCount++;
+    else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) pendingOffCount++;
     else pendingSwapOnlyCount++;
   }
 

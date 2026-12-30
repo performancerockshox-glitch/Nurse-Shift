@@ -25,13 +25,16 @@ const npState = {
   actionMode: 'SHIFT_BOOKING', // SHIFT_BOOKING | PRE_OFF_REQUEST | SWAP
   selectedBookShift: 'D',
   reqFilter: 'ALL',
+  bookWardMode: 'HOME', // HOME | CROSS_WARD (ใช้เฉพาะในโหมด SHIFT_BOOKING)
   crossWard: null,
+  crossWardAll: null,
   cwUnitFilter: 'ALL',
   cwShiftFilter: 'ALL'
 };
 
 const {
   DUTY_ROLE_LABELS,
+  SWAP_STATUS_LABELS,
   REQUEST_TYPE_LABELS,
   DAY_ICON_SVG,
   NIGHT_ICON_SVG,
@@ -559,6 +562,67 @@ function renderActionPanel(iso) {
   `;
 
   if (npState.actionMode === 'SHIFT_BOOKING') {
+    const cwSource = (npState.crossWardAll && npState.crossWardAll.month === r.month)
+      ? npState.crossWardAll
+      : ((npState.crossWard && npState.crossWard.month === r.month && npState.cwUnitFilter === 'ALL' && npState.cwShiftFilter === 'ALL') ? npState.crossWard : null);
+    const cwDayItems = (cwSource?.eligible && Array.isArray(cwSource.opportunities))
+      ? cwSource.opportunities.filter(o => o.work_date === iso)
+      : [];
+    const cwCountLabel = cwSource
+      ? (cwSource.eligible ? ` (${cwDayItems.length})` : '')
+      : '';
+
+    html += `
+      <div class="ap-ward-switch" role="tablist" aria-label="เลือกวอร์ดสำหรับจองกะ">
+        <button type="button" class="ap-ward-btn ${npState.bookWardMode === 'HOME' ? 'active' : ''}" data-book-ward-mode="HOME" role="tab" aria-selected="${npState.bookWardMode === 'HOME' ? 'true' : 'false'}">
+          ต้นสังกัด (${esc(r.unit.unit_name)})
+        </button>
+        <button type="button" class="ap-ward-btn is-cross ${npState.bookWardMode === 'CROSS_WARD' ? 'active' : ''}" data-book-ward-mode="CROSS_WARD" role="tab" aria-selected="${npState.bookWardMode === 'CROSS_WARD' ? 'true' : 'false'}">
+          ข้ามวอร์ด${esc(cwCountLabel)}
+        </button>
+      </div>
+    `;
+
+    if (npState.bookWardMode === 'CROSS_WARD') {
+      if (!cwSource) {
+        html += `<div class="ap-cw-empty">กำลังโหลดรายการเวรว่างข้ามวอร์ดสำหรับวันที่ ${esc(formatDMY(iso))}...</div>`;
+      } else if (!cwSource.eligible) {
+        html += `<div class="cw-blocked-box" style="margin-bottom:8px;">${esc(cwSource.blocked_reason || 'ไม่สามารถขอขึ้นเวรข้ามวอร์ดได้ในขณะนี้')}</div>`;
+      } else if (cwDayItems.length === 0) {
+        html += `<div class="ap-cw-empty">ไม่มีเวรว่างข้ามวอร์ดที่ผ่านเกณฑ์ในวันที่ ${esc(formatDMY(iso))}</div>`;
+      } else {
+        html += `
+          <div class="ap-cw-hint">ลงเป็นเวรปกติไม่นับ OT • วอร์ดปลายทางจ่ายงบ • อนุมัติ 1 ขั้นตอนโดยหัวหน้าวอร์ดปลายทาง</div>
+          <div class="ap-cw-list">
+            ${cwDayItems.map(item => {
+              const isDef = item.urgency === 'DEFICIT';
+              const shiftIcon = item.shift_code === 'N' ? npNightSvg : npDaySvg;
+              const shiftTimeTxt = formatShiftTimeLabel(item.shift_code, r.shifts);
+              return `
+                <article class="ap-cw-opp-card ${isDef ? 'is-deficit' : ''}">
+                  <div class="cw-opp-top">
+                    <div class="cw-opp-ward">${esc(item.unit_name)}</div>
+                    <span class="cw-urgency-badge ${esc(item.urgency)}">${isDef ? `ขาด ${item.deficit_count} คน` : `ว่าง ${item.remaining_slots} ที่`}</span>
+                  </div>
+                  <div class="cw-opp-meta">
+                    <strong>${shiftIcon}${esc(shiftTimeTxt)}</strong>
+                    <span style="color:#64748b;">• ${esc(item.staff_type)}: ${item.current_count}/${item.min_quota}-${item.max_quota}</span>
+                  </div>
+                  <div class="cw-opp-tags">
+                    <span class="cw-tag is-normal">ปกติ (ไม่นับ OT)</span>
+                    ${item.will_replace_home_off ? '<span class="cw-tag is-replace-off">แทนที่ OFF ต้นสังกัด</span>' : '<span class="cw-tag">ช่องว่าง</span>'}
+                    <span class="cw-tag">หยุดเหลือ ${item.rest_days_after} วัน</span>
+                  </div>
+                  <button type="button" class="np-btn np-btn-primary" onclick="window.npRequestCrossWardShift('${esc(item.unit_id)}', '${esc(item.work_date)}', '${esc(item.shift_code)}')">
+                    เลือกเวรนี้ (${esc(item.shift_code)})
+                  </button>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+    } else {
     if (npState.selectedBookShift === 'D' && !av.canBookD && av.canBookN) {
       npState.selectedBookShift = 'N';
     } else if (npState.selectedBookShift === 'N' && !av.canBookN && av.canBookD) {
@@ -581,6 +645,10 @@ function renderActionPanel(iso) {
         </button>
       </div>
     `;
+
+    if (!av.canBookD && !av.canBookN && cwDayItems.length > 0) {
+      html += `<button type="button" class="ap-cw-suggest-btn" data-book-ward-mode="CROSS_WARD">วอร์ดต้นสังกัดไม่ว่าง/เต็มวันนี้ — พบเวรว่างข้ามวอร์ด ${cwDayItems.length} รายการ (แตะเพื่อเลือกวอร์ด)</button>`;
+    }
 
     if (!av.canBookD && av.blockReasonD) {
       html += `<div class="ap-block-alert" style="margin-bottom:8px;">${npDaySvg}เวร D: ${esc(formatDisplayTextDates(av.blockReasonD))}</div>`;
@@ -612,6 +680,7 @@ function renderActionPanel(iso) {
         </button>
       </form>
     `;
+    }
   } else if (npState.actionMode === 'PRE_OFF_REQUEST') {
     const maxOff = Number(r.unit.max_consecutive_off_days || getRuntimePolicy().maxConsecutiveOffDaysHardCap);
     const maxDateIso = getLastDayOfMonthIso(r.maxAllowedMonth);
@@ -695,6 +764,19 @@ function renderActionPanel(iso) {
   bodyEl.querySelectorAll('[data-ap-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
       npState.actionMode = btn.dataset.apMode;
+      if (npState.actionMode !== 'SHIFT_BOOKING') npState.bookWardMode = 'HOME';
+      renderActionPanel(iso);
+    });
+  });
+
+  bodyEl.querySelectorAll('[data-book-ward-mode]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const nextMode = btn.dataset.bookWardMode === 'CROSS_WARD' ? 'CROSS_WARD' : 'HOME';
+      npState.bookWardMode = nextMode;
+      if (nextMode === 'CROSS_WARD' && (!npState.crossWardAll || npState.crossWardAll.month !== npState.currentMonth)) {
+        renderActionPanel(iso);
+        await ensureCrossWardAllForMonth();
+      }
       renderActionPanel(iso);
     });
   });
@@ -848,9 +930,9 @@ function renderRequestsList() {
   const pendingClockSvg = '<svg class="req-status-clock" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.8 13.9A9 9 0 1 1 18.4 5.6" stroke="#1e2c3a" stroke-width="2.5" stroke-linecap="round"/><path d="M19.8 2.8L20.5 7.2L16.1 6.5Z" fill="#1e2c3a" stroke="#1e2c3a" stroke-width="1" stroke-linejoin="round"/><g stroke="#1e2c3a" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.2" x2="12" y2="6.6"/><line x1="12" y1="17.4" x2="12" y2="18.8"/><line x1="5.2" y1="12" x2="6.6" y2="12"/><line x1="17.4" y1="12" x2="18.8" y2="12"/></g><polyline points="9.2 7.2 12 12.2 15.6 10.2" stroke="#d6303c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const statusLabelHtml = {
     PENDING: `${pendingClockSvg}รออนุมัติ`,
-    APPROVED: '✅ อนุมัติแล้ว',
-    REJECTED: '❌ ปฏิเสธ',
-    CANCELLED: 'ยกเลิกแล้ว'
+    APPROVED: SWAP_STATUS_LABELS.APPROVED,
+    REJECTED: SWAP_STATUS_LABELS.REJECTED,
+    CANCELLED: SWAP_STATUS_LABELS.CANCELLED
   };
 
   const daySvg14 = ICONS.daySvg(14);
@@ -966,13 +1048,33 @@ function renderPersonalSummary() {
 }
 
 // ==================== TAB B0: CROSS-WARD OPEN SHIFTS ====================
+async function ensureCrossWardAllForMonth() {
+  if (!npState.staffId || !npState.currentMonth) return;
+  try {
+    const url = `/api/cross-ward/open-shifts?staffId=${encodeURIComponent(npState.staffId)}&month=${encodeURIComponent(npState.currentMonth)}&unitId=ALL&shift=ALL`;
+    const data = await npApi(url);
+    npState.crossWardAll = data;
+  } catch (err) {
+    // fallback quietly inside action panel
+  }
+}
+
 async function loadCrossWardOpportunities({ silent = false } = {}) {
   if (!npState.staffId || !npState.currentMonth) return;
   try {
-    const url = `/api/cross-ward/open-shifts?staffId=${encodeURIComponent(npState.staffId)}&month=${encodeURIComponent(npState.currentMonth)}&unitId=${encodeURIComponent(npState.cwUnitFilter || 'ALL')}&shift=${encodeURIComponent(npState.cwShiftFilter || 'ALL')}`;
+    const uFilter = npState.cwUnitFilter || 'ALL';
+    const sFilter = npState.cwShiftFilter || 'ALL';
+    const url = `/api/cross-ward/open-shifts?staffId=${encodeURIComponent(npState.staffId)}&month=${encodeURIComponent(npState.currentMonth)}&unitId=${encodeURIComponent(uFilter)}&shift=${encodeURIComponent(sFilter)}`;
     const data = await npApi(url);
+    const hadCacheBefore = Boolean(npState.crossWardAll && npState.crossWardAll.month === npState.currentMonth);
     npState.crossWard = data;
+    if (uFilter === 'ALL' && sFilter === 'ALL') {
+      npState.crossWardAll = data;
+    }
     renderCrossWardBoard();
+    if (!hadCacheBefore && npState.selectedDate && npState.actionMode === 'SHIFT_BOOKING') {
+      renderActionPanel(npState.selectedDate);
+    }
   } catch (err) {
     if (!silent) showToast(`ไม่สามารถโหลดเวรว่างข้ามวอร์ดได้: ${err.message}`, 'error');
   }
@@ -1048,7 +1150,7 @@ function renderCrossWardBoard() {
           ${item.holiday ? `<span class="cw-tag">🇹🇭 ${esc(item.holiday.holiday_name_th)}</span>` : ''}
         </div>
         <button type="button" class="np-btn np-btn-primary" onclick="window.npRequestCrossWardShift('${esc(item.unit_id)}', '${esc(item.work_date)}', '${esc(item.shift_code)}')">
-          ขอรับเวรนี้
+          เลือกเวรนี้
         </button>
       </article>
     `;
@@ -1071,6 +1173,8 @@ window.npRequestCrossWardShift = async (unitId, workDate, shiftCode) => {
       })
     });
     showToast(`ส่งคำขอขึ้นเวร ${shiftCode} ข้ามวอร์ดวันที่ ${formatDMY(workDate)} เรียบร้อยแล้ว (รอหัวหน้าวอร์ดปลายทางอนุมัติ)`, 'success');
+    closeBottomSheet();
+    npState.bookWardMode = 'HOME';
     await loadNurseRoster(true);
     await loadCrossWardOpportunities({ silent: true });
   } catch (err) {
@@ -1272,6 +1376,7 @@ function bindEvents() {
     const btn = e.target.closest('.cal-day-btn[data-cal-date]');
     if (!btn) return;
     npState.selectedDate = btn.dataset.calDate;
+    npState.bookWardMode = 'HOME';
     renderCalendar();
     renderActionPanel(npState.selectedDate);
     openBottomSheetIfMobile();

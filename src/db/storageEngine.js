@@ -12,6 +12,7 @@ const { SHIFT_DEFINITIONS, INITIAL_UNITS, INITIAL_STAFF } = require('./seedData'
 const { INITIAL_THAI_HOLIDAYS } = require('./thaiHolidaysSeed');
 const {
   LOCKED_SHIFT_CODES,
+  REQUEST_TYPES,
   DUTY_ROLE_LABELS,
   SETTING_KEYS,
   SYSTEM_DEFAULTS,
@@ -21,7 +22,8 @@ const {
   normalizeClinicalLadderCode,
   sanitizeShiftHeadcountPolicy,
   clampMaxConsecutiveOffDays,
-  syncShiftCodeSets
+  syncShiftCodeSets,
+  getRequestIdPrefix
 } = require('../config/rosterPolicy');
 const { PostgresAdapter } = require('./postgresAdapter');
 
@@ -1776,6 +1778,24 @@ class StorageEngine {
     return true;
   }
 
+  unassignStaffFromUnit(unitId, staffId) {
+    const uId = String(unitId || '').trim();
+    const sId = String(staffId || '').trim();
+    if (!uId || !sId) return false;
+    if (this.sqliteDb) {
+      this.sqliteDb.prepare('DELETE FROM m_unit_staff_assignments WHERE unit_id = ? AND staff_id = ?').run(uId, sId);
+      return true;
+    }
+    if (!Array.isArray(this.mem.unitStaffAssignments)) return false;
+    const beforeLen = this.mem.unitStaffAssignments.length;
+    this.mem.unitStaffAssignments = this.mem.unitStaffAssignments.filter(x => !(x.unit_id === uId && x.staff_id === sId));
+    if (this.mem.unitStaffAssignments.length !== beforeLen) {
+      this._flushJson();
+      return true;
+    }
+    return false;
+  }
+
   setUnitStaffAssignments(unitId, staffIds = []) {
     const uId = String(unitId || '').trim();
     if (!uId) return [];
@@ -2235,6 +2255,12 @@ class StorageEngine {
       if (record.primary_unit_id) {
         this.assignStaffToUnit(record.primary_unit_id, record.staff_id);
       }
+      if (st.remove_previous_primary_unit) {
+        const prevUnitToRemove = String(st.previous_primary_unit_id || prevStaff?.primary_unit_id || '').trim();
+        if (prevUnitToRemove && prevUnitToRemove !== record.primary_unit_id) {
+          this.unassignStaffFromUnit(prevUnitToRemove, record.staff_id);
+        }
+      }
       if (!st._skipAuthSync) {
         const existingAuthForStaff = st.auth_id
           ? this.getUserAuthById(st.auth_id)
@@ -2266,6 +2292,12 @@ class StorageEngine {
     this._flushJson();
     if (record.primary_unit_id) {
       this.assignStaffToUnit(record.primary_unit_id, record.staff_id);
+    }
+    if (st.remove_previous_primary_unit) {
+      const prevUnitToRemove = String(st.previous_primary_unit_id || prevStaff?.primary_unit_id || '').trim();
+      if (prevUnitToRemove && prevUnitToRemove !== record.primary_unit_id) {
+        this.unassignStaffFromUnit(prevUnitToRemove, record.staff_id);
+      }
     }
     if (!st._skipAuthSync) {
       const existingAuthForStaff = st.auth_id
@@ -3135,14 +3167,16 @@ class StorageEngine {
     return `${String(map.year || '').slice(-2)}${map.month}${map.day}`;
   }
 
-  _nextSwapRequestId() {
-    const prefix = `SWP-${this._getThaiYYMMDD()}-`;
-    const idPattern = new RegExp(`^${prefix}(\\d+)$`);
+  _nextSwapRequestId(requestType = REQUEST_TYPES.SWAP) {
+    const datePart = this._getThaiYYMMDD();
+    const prefix = getRequestIdPrefix(requestType);
+    // นับเลข Running 5 หลักรวมต่อวันข้ามทุก Prefix (SHB/SHO/SHS/SHC/SHR รวมถึงรหัสเดิม SWP ในวันเดียวกัน)
+    const idPattern = new RegExp(`^(?:SH[A-Z]|SWP)-${datePart}-(\\d+)$`);
     let maxSeq = 0;
     if (this.sqliteDb) {
       const rows = this.sqliteDb
-        .prepare('SELECT swap_id FROM nurse_shift_swap_requests WHERE swap_id LIKE ? ORDER BY swap_id DESC LIMIT 20')
-        .all(`${prefix}%`);
+        .prepare('SELECT swap_id FROM nurse_shift_swap_requests WHERE swap_id LIKE ?')
+        .all(`%-${datePart}-%`);
       for (const r of rows) {
         const m = String(r.swap_id || '').match(idPattern);
         if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
@@ -3153,13 +3187,13 @@ class StorageEngine {
         if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
       }
     }
-    return `${prefix}${String(maxSeq + 1).padStart(5, '0')}`;
+    return `${prefix}-${datePart}-${String(maxSeq + 1).padStart(5, '0')}`;
   }
 
   createSwapRequest(reqData) {
     const baseItem = {
       unit_id: reqData.unit_id,
-      request_type: reqData.request_type || 'SWAP',
+      request_type: reqData.request_type || REQUEST_TYPES.SWAP,
       requester_staff_id: reqData.requester_staff_id,
       requester_date: reqData.requester_date,
       requester_end_date: reqData.requester_end_date || reqData.requester_date,
@@ -3179,7 +3213,7 @@ class StorageEngine {
       this.sqliteDb.exec('BEGIN IMMEDIATE');
       try {
         const item = {
-          swap_id: reqData.swap_id || this._nextSwapRequestId(),
+          swap_id: reqData.swap_id || this._nextSwapRequestId(baseItem.request_type),
           ...baseItem
         };
         this.sqliteDb.prepare(`
@@ -3201,7 +3235,7 @@ class StorageEngine {
     }
 
     const item = {
-      swap_id: reqData.swap_id || this._nextSwapRequestId(),
+      swap_id: reqData.swap_id || this._nextSwapRequestId(baseItem.request_type),
       ...baseItem
     };
     this.mem.swaps.unshift(item);

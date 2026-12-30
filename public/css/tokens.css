@@ -116,6 +116,7 @@
   --z-sheet-backdrop: 900;
   --z-sheet: 910;
   --z-modal: 1000;
+  --z-modal-nested: 1150;
   --z-modal-top: 1250;
   --z-popover: 2000;
   --z-popover-top: 2100;

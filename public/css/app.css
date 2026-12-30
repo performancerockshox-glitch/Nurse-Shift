@@ -228,6 +228,32 @@ body {
   font-size: 14.5px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.drawer-brand-logo {
+  height: 42px;
+  max-width: 100%;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.25));
+}
+
+.drawer-brand-logo-mini {
+  display: none;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.25));
+}
+
+.app-shell.units-collapsed .drawer-brand-logo-mini {
+  display: block;
 }
 
 .units-drawer-header .icon-ghost-btn {
@@ -1796,6 +1822,39 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   text-overflow: ellipsis;
 }
 
+.staff-cross-ward-tag {
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.roster-table tbody tr.is-cross-ward-row > td.sticky-col-staff.is-cross-ward-staff-cell {
+  background: #f0f9ff;
+}
+
+.group-cross-ward-note {
+  color: #0369a1;
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.roster-table tbody tr.sub-group-divider-row.cross-ward-subhead > td {
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  padding: 4px 10px;
+  border-top: 1px solid #bae6fd;
+  border-bottom: 1px solid #bae6fd;
+  letter-spacing: 0.01em;
+}
+
+.roster-table tbody tr.is-pending-only-sim > td.sticky-col-staff.is-cross-ward-staff-cell {
+  background: #f5f3ff;
+  outline: 1px dashed #a78bfa;
+  outline-offset: -1px;
+}
+
 .role-tag {
   display: inline-flex;
   align-items: center;
@@ -2751,6 +2810,24 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   border-radius: 8px;
   margin-bottom: 8px;
   background: #ffffff;
+}
+
+.duty-member-row.is-cross-ward {
+  background: #f0f9ff;
+  border-color: #bae6fd;
+}
+
+.sbar-cross-ward-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  padding: 1px 8px;
+  line-height: 1.35;
 }
 
 /* ==================== FORMS & TABLES ==================== */

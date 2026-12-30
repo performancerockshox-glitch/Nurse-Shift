@@ -16,6 +16,7 @@ const {
 } = require('./rosterValidator');
 const {
   RULES,
+  REQUEST_TYPES,
   SETTING_KEYS,
   SYSTEM_NOTES,
   isAutoApproveRecord
@@ -92,7 +93,7 @@ function canSelfCancelSwap({ storage, swap, staffId, policy = null }) {
   const pol = policy || loadAutoApprovePolicy(storage);
   if (!pol.allow_self_cancel_draft) return false;
   if (!isAutoApprovedSwapRecord(swap)) return false;
-  if (swap.request_type !== 'SHIFT_BOOKING' && swap.request_type !== 'PRE_OFF_REQUEST') return false;
+  if (swap.request_type !== REQUEST_TYPES.SHIFT_BOOKING && swap.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) return false;
 
   const dates = enumerateDateRange(swap.requester_date, swap.requester_end_date || swap.requester_date);
   const months = Array.from(new Set(dates.map(d => d.slice(0, 7))));
@@ -132,7 +133,7 @@ function evaluateAutoApproveEligibility({
     };
   }
 
-  if (type === 'SWAP') {
+  if (type === REQUEST_TYPES.SWAP) {
     return {
       eligible: false,
       defer_code: 'SWAP_REQUIRES_HEAD_REVIEW',
@@ -140,7 +141,7 @@ function evaluateAutoApproveEligibility({
     };
   }
 
-  if (type === 'SHIFT_BOOKING' && !pol.auto_shift_booking) {
+  if (type === REQUEST_TYPES.SHIFT_BOOKING && !pol.auto_shift_booking) {
     return {
       eligible: false,
       defer_code: 'SHIFT_BOOKING_AUTO_OFF',
@@ -148,7 +149,7 @@ function evaluateAutoApproveEligibility({
     };
   }
 
-  if (type === 'PRE_OFF_REQUEST') {
+  if (type === REQUEST_TYPES.PRE_OFF_REQUEST) {
     if (upperCode === 'OFF' && !pol.auto_pre_off_only) {
       return {
         eligible: false,
@@ -196,7 +197,7 @@ function evaluateAutoApproveEligibility({
   }
 
   // 3. ตรวจเกณฑ์เฉพาะประเภทคำขอ
-  if (type === 'SHIFT_BOOKING') {
+  if (type === REQUEST_TYPES.SHIFT_BOOKING) {
     // 3A. เกราะป้องกันความเท่าเทียม D:N (กันคนกดไวเหมาเวร N เกินกรอบ ±max_dn_spread_for_auto)
     if (pol.enforce_dn_fairness_guard && upperCode === 'N') {
       const ym = sDate.slice(0, 7);
@@ -264,7 +265,7 @@ function evaluateAutoApproveEligibility({
     };
   }
 
-  if (type === 'PRE_OFF_REQUEST') {
+  if (type === REQUEST_TYPES.PRE_OFF_REQUEST) {
     const offCheck = checkOffDaysRules({
       storage,
       unit,

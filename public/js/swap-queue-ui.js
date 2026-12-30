@@ -391,9 +391,9 @@
         : (swapItem.status === 'APPROVED'
           ? (isAutoApproved
             ? `<span class="kpi-pill ok swap-status-pill" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">${esc(SWAP_STATUS_LABELS.APPROVED_AUTO)}</span>`
-            : `<span class="kpi-pill ok swap-status-pill">✅ ${esc(SWAP_STATUS_LABELS.APPROVED)}</span>`)
+            : `<span class="kpi-pill ok swap-status-pill">${esc(SWAP_STATUS_LABELS.APPROVED)}</span>`)
           : (swapItem.status === 'CANCELLED'
-            ? `<span class="kpi-pill swap-status-pill is-cancelled">🚫 ${esc(SWAP_STATUS_LABELS.CANCELLED)}</span>`
+            ? `<span class="kpi-pill swap-status-pill is-cancelled">${esc(SWAP_STATUS_LABELS.CANCELLED)}</span>`
             : `<span class="kpi-pill crit swap-status-pill">${esc(SWAP_STATUS_LABELS.REJECTED)}</span>`));
 
       let typeCellHtml = '';

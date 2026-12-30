@@ -27,7 +27,8 @@ const {
   resolveHorizonSettings,
   loadShiftHeadcountPolicy,
   loadCrossWardPolicy,
-  getPublicPolicySummary
+  getPublicPolicySummary,
+  resolveStaffOriginMeta
 } = require('../config/rosterPolicy');
 const {
   OFF_CODES,
@@ -216,7 +217,8 @@ function createApiHandler(storage, config = {}) {
 
     const { days, lookbackStartIso } = getMonthDays(monthStr);
     const allUnitsMap = {};
-    for (const unitItem of storage.getUnits()) allUnitsMap[unitItem.unit_id] = unitItem;
+    const allUnitsWithInactive = storage.getUnits ? storage.getUnits({ includeInactive: true }) : [];
+    for (const unitItem of allUnitsWithInactive) allUnitsMap[unitItem.unit_id] = unitItem;
 
     const assignedStaffList = storage.getStaff({ unitId: unit.unit_id });
     const monthRosterAllUnits = storage.getRosterRange({
@@ -331,35 +333,71 @@ function createApiHandler(storage, config = {}) {
       .filter(sw => sw.status === SWAP_STATUS.PENDING)
       .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')) || String(a.swap_id || '').localeCompare(String(b.swap_id || '')));
 
+    const allPoolById = {};
+    for (const poolItem of allPoolStaffRaw) allPoolById[poolItem.staff_id] = poolItem;
+    const extraCrossWardStaffMap = new Map();
+
     let simTotalRequests = 0;
     let simInQuotaRequests = 0;
     let simWaitlistRequests = 0;
+    let simCrossWardRequests = 0;
     let simTotalCells = 0;
 
     for (const swapItem of pendingUnitSwaps) {
       const startD = swapItem.requester_date;
       const endD = swapItem.requester_end_date || swapItem.requester_date;
       if (!startD || endD < monthStartIso || startD > monthEndIso) continue;
-      if (!activeStaffTypeById[swapItem.requester_staff_id]) continue;
 
-      const qInfo = fifoQueue.bySwapId[swapItem.swap_id] || null;
-      const isWaitlist = qInfo ? qInfo.queue_status === 'WAITLIST' : false;
-      const queueStatus = isWaitlist ? 'WAITLIST' : 'IN_QUOTA';
-      const targetCode = swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING
-        ? String(swapItem.requester_shift_code || 'D').toUpperCase()
-        : (swapItem.request_type === REQUEST_TYPES.PRE_OFF_REQUEST
-          ? String(swapItem.requester_shift_code || 'OFF').toUpperCase()
-          : REQUEST_TYPES.SWAP);
+      const isCrossWardReq = swapItem.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT;
+      const reqStaffObj = isCrossWardReq ? (allPoolById[swapItem.requester_staff_id] || null) : null;
+      const staffType = activeStaffTypeById[swapItem.requester_staff_id] || (isCrossWardReq ? reqStaffObj?.staff_type : '');
+      if (!staffType) continue;
 
-      simTotalRequests++;
-      if (isWaitlist) simWaitlistRequests++;
-      else simInQuotaRequests++;
+      let targetCode;
+      let queueStatus;
+      let qInfo = fifoQueue.bySwapId[swapItem.swap_id] || null;
+      let isWaitlist;
+      let originMeta = null;
+
+      if (isCrossWardReq) {
+        targetCode = String(swapItem.requester_shift_code || 'D').toUpperCase();
+        const hmShift = evaluation.dailyHeatmap?.[startD]?.[targetCode] || null;
+        const curCnt = staffType === 'RN' ? Number(hmShift?.regularRn || 0) : Number(hmShift?.regularPn || 0);
+        const maxCnt = staffType === 'RN' ? Number(hmShift?.maxRn || 0) : Number(hmShift?.maxPn || 0);
+        const hasRoom = maxCnt <= 0 || curCnt < maxCnt;
+        isWaitlist = !hasRoom;
+        queueStatus = isWaitlist ? 'WAITLIST' : 'IN_QUOTA';
+        originMeta = resolveStaffOriginMeta(reqStaffObj, unit.unit_id, allUnitsMap);
+        simTotalRequests++;
+        simCrossWardRequests++;
+        if (!activeStaffTypeById[swapItem.requester_staff_id] && reqStaffObj && !extraCrossWardStaffMap.has(reqStaffObj.staff_id)) {
+          extraCrossWardStaffMap.set(reqStaffObj.staff_id, {
+            ...enrichStaffWithAuth(reqStaffObj),
+            is_cross_ward_staff: true,
+            is_pending_only_sim: true,
+            home_unit_id: originMeta.home_unit_id,
+            home_unit_code: originMeta.home_unit_code,
+            home_unit_name: originMeta.home_unit_name || 'ไม่ระบุสังกัด'
+          });
+        }
+      } else {
+        isWaitlist = qInfo ? qInfo.queue_status === 'WAITLIST' : false;
+        queueStatus = isWaitlist ? 'WAITLIST' : 'IN_QUOTA';
+        targetCode = swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING
+          ? String(swapItem.requester_shift_code || 'D').toUpperCase()
+          : (swapItem.request_type === REQUEST_TYPES.PRE_OFF_REQUEST
+            ? String(swapItem.requester_shift_code || 'OFF').toUpperCase()
+            : REQUEST_TYPES.SWAP);
+        simTotalRequests++;
+        if (isWaitlist) simWaitlistRequests++;
+        else simInQuotaRequests++;
+      }
 
       const coveredDates = enumerateDateRange(
         startD < monthStartIso ? monthStartIso : startD,
         endD > monthEndIso ? monthEndIso : endD
       );
-      const roleKey = activeStaffTypeById[swapItem.requester_staff_id] === 'RN' ? 'rn' : 'pn';
+      const roleKey = staffType === 'RN' ? 'rn' : 'pn';
 
       for (const iso of coveredDates) {
         if (!pendingOverlayMap[swapItem.requester_staff_id]) pendingOverlayMap[swapItem.requester_staff_id] = {};
@@ -371,17 +409,24 @@ function createApiHandler(storage, config = {}) {
             queue_status: queueStatus,
             queue_rank: qInfo?.queue_rank || null,
             queue_cap: qInfo?.queue_cap || null,
-            queue_label: qInfo?.queue_label || (swapItem.request_type === REQUEST_TYPES.SWAP ? 'รอแลกเวร' : 'อยู่ในโควตา'),
+            queue_label: isCrossWardReq
+              ? (isWaitlist ? 'รออนุมัติข้ามวอร์ด (โควตาเต็ม)' : 'รออนุมัติข้ามวอร์ด (โควตาว่าง)')
+              : (qInfo?.queue_label || (swapItem.request_type === REQUEST_TYPES.SWAP ? 'รอแลกเวร' : 'อยู่ในโควตา')),
             reason: swapItem.reason || '',
-            created_at: swapItem.created_at || ''
+            created_at: swapItem.created_at || '',
+            ...(isCrossWardReq && originMeta ? {
+              home_unit_id: originMeta.home_unit_id,
+              home_unit_code: originMeta.home_unit_code,
+              home_unit_name: originMeta.home_unit_name || 'ไม่ระบุสังกัด'
+            } : {})
           };
           simTotalCells++;
 
-          if (!isWaitlist && (swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING || swapItem.request_type === REQUEST_TYPES.PRE_OFF_REQUEST)) {
+          if (!isWaitlist && (swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING || isCrossWardReq || swapItem.request_type === REQUEST_TYPES.PRE_OFF_REQUEST)) {
             const existingCell = evaluation.cellMap?.[swapItem.requester_staff_id]?.[iso] || null;
             const prevCode = existingCell?.shift_code || '';
             const prevIsOff = prevCode && OFF_CODES.has(prevCode);
-            if (swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING && (targetCode === 'D' || targetCode === 'N')) {
+            if ((swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING || isCrossWardReq) && (targetCode === 'D' || targetCode === 'N')) {
               if (prevCode !== targetCode) {
                 pendingDailyDelta[iso][targetCode][roleKey] += 1;
                 if (prevCode === 'D' || prevCode === 'N') pendingDailyDelta[iso][prevCode][roleKey] -= 1;
@@ -402,9 +447,11 @@ function createApiHandler(storage, config = {}) {
       totalPendingRequests: simTotalRequests,
       inQuotaRequests: simInQuotaRequests,
       waitlistRequests: simWaitlistRequests,
+      crossWardPendingRequests: simCrossWardRequests,
       totalPendingCells: simTotalCells,
       overlayMap: pendingOverlayMap,
-      dailyDelta: pendingDailyDelta
+      dailyDelta: pendingDailyDelta,
+      extraCrossWardStaff: Array.from(extraCrossWardStaffMap.values())
     };
 
     return {
@@ -424,8 +471,28 @@ function createApiHandler(storage, config = {}) {
       isPublished,
       shifts: storage.getShifts(),
       allShifts: storage.getShifts({ includeInactive: true }),
-      staff: activeStaff.map(enrichStaffWithAuth),
-      allUnitStaff: staffList.map(enrichStaffWithAuth),
+      staff: activeStaff.map(st => {
+        const isCross = !assignedStaffMap.has(st.staff_id);
+        const origin = resolveStaffOriginMeta(st, unit.unit_id, allUnitsMap);
+        return {
+          ...enrichStaffWithAuth(st),
+          is_cross_ward_staff: isCross,
+          home_unit_id: origin.home_unit_id,
+          home_unit_code: origin.home_unit_code,
+          home_unit_name: origin.home_unit_name || (isCross ? 'ไม่ระบุสังกัด' : '')
+        };
+      }),
+      allUnitStaff: staffList.map(st => {
+        const isCross = !assignedStaffMap.has(st.staff_id);
+        const origin = resolveStaffOriginMeta(st, unit.unit_id, allUnitsMap);
+        return {
+          ...enrichStaffWithAuth(st),
+          is_cross_ward_staff: isCross,
+          home_unit_id: origin.home_unit_id,
+          home_unit_code: origin.home_unit_code,
+          home_unit_name: origin.home_unit_name || (isCross ? 'ไม่ระบุสังกัด' : '')
+        };
+      }),
       allPoolStaff,
       inactivePoolStaff,
       allPoolStats,

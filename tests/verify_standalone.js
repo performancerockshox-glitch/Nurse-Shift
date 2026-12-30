@@ -5125,6 +5125,17 @@ async function runVerification() {
         assert.strictEqual(reqOk.json.crossWardMeta.will_replace_home_off, true);
         const cwSwapId = reqOk.json.data.swap_id;
 
+        // ตรวจ Pending Simulation (2B) บนตารางวอร์ดปลายทางก่อนอนุมัติ
+        const preApproveRoster = await requestJson(cwBase, `/api/roster?unitId=TARGET-W&month=${cwMonth}`, { token: headTargetTok });
+        assert.strictEqual(preApproveRoster.status, 200);
+        const preSim = preApproveRoster.json.pendingSimulation;
+        assert.strictEqual(preSim.crossWardPendingRequests, 1, 'pendingSimulation ต้องนับคำขอข้ามวอร์ดรออนุมัติ');
+        assert.strictEqual(preSim.inQuotaRequests, 0, 'ต้องไม่ปนคำขอข้ามวอร์ดเข้า inQuotaRequests ของปุ่ม batch approve');
+        assert.strictEqual(preSim.overlayMap[srRn.staff_id]?.[dOffReplace]?.request_type, 'CROSS_WARD_SHIFT');
+        assert.strictEqual(preSim.overlayMap[srRn.staff_id]?.[dOffReplace]?.home_unit_name, 'หอผู้ป่วยต้นสังกัด');
+        assert.strictEqual(preSim.dailyDelta[dOffReplace]?.D?.rn, 1, 'pendingDailyDelta ต้องบวก +1 เวร D ของ RN');
+        assert.ok(preSim.extraCrossWardStaff.some(s => s.staff_id === srRn.staff_id && s.is_pending_only_sim === true && s.is_cross_ward_staff === true && s.home_unit_name === 'หอผู้ป่วยต้นสังกัด'), 'extraCrossWardStaff ต้องส่งผู้ขอที่ยังไม่เคยมีแถวในวอร์ดปลายทาง');
+
         // ตรวจ Publish Preview วอร์ดปลายทางต้องข้ามคำขอข้ามวอร์ดให้หัวหน้าพิจารณาเอง
         const pubPrev = await requestJson(cwBase, '/api/roster/publish/preview', {
           method: 'POST', token: headTargetTok,
@@ -5194,7 +5205,141 @@ async function runVerification() {
         assert.ok(nurseHtmlCw.includes('id="np-panel-crossward"') && nurseHtmlCw.includes('data-np-tab="crossward"'));
         assert.ok(adminHtmlCw.includes('data-type-filter="CROSS_WARD_SHIFT"'));
 
-        console.log('✅ 37. ระบบตลาดเวรว่าง & ขอขึ้นเวรข้ามวอร์ด (Cross-Ward Open Shift: อนุมัติ 1 ชั้น, ยกเว้น New RN/PN, เกณฑ์ ICU, เวรปกติ Cost Center, ทับ OFF & วันหยุด ≥4 วัน/ด.) ผ่าน 100%');
+        // 37I. Cross-Ward Origin Visibility (Matrix /api/roster + SBAR /api/roster/on-duty + Inactive Home Unit + UI Assets)
+        const srInTargetRoster = targetRoster.json.staff.find(s => s.staff_id === srRn.staff_id);
+        assert.ok(srInTargetRoster, 'ตารางวอร์ดปลายทางต้องมีแถวของ srRn');
+        assert.strictEqual(srInTargetRoster.is_cross_ward_staff, true, 'srRn บนตารางวอร์ดปลายทางต้องมี is_cross_ward_staff === true');
+        assert.strictEqual(srInTargetRoster.home_unit_id, 'HOME-W');
+        assert.strictEqual(srInTargetRoster.home_unit_name, 'หอผู้ป่วยต้นสังกัด');
+        assert.ok(srInTargetRoster.home_unit_code, 'ต้องส่ง home_unit_code มาพร้อมกัน');
+        const ownInTargetRoster = targetRoster.json.staff.find(s => s.staff_id === headTarget.staff_id);
+        assert.strictEqual(ownInTargetRoster.is_cross_ward_staff, false, 'บุคลากรของวอร์ดปลายทางเองต้องไม่ถูกติดป้ายข้ามวอร์ด');
+        const srInHomeRoster = homeRoster.json.staff.find(s => s.staff_id === srRn.staff_id);
+        assert.strictEqual(srInHomeRoster.is_cross_ward_staff, false, 'srRn บนตารางวอร์ดต้นสังกัดต้องไม่ถูกติดป้ายข้ามวอร์ด');
+
+        const onDutyTarget = await requestJson(cwBase, `/api/roster/on-duty?unitId=TARGET-W&date=${dOffReplace}&at=${encodeURIComponent(`${dOffReplace}T03:00:00Z`)}`, { token: headTargetTok });
+        assert.strictEqual(onDutyTarget.status, 200);
+        const srDaySbar = onDutyTarget.json.dayShiftRoster.find(x => x.staff_id === srRn.staff_id);
+        assert.ok(srDaySbar && srDaySbar.is_cross_ward === true && srDaySbar.home_unit_id === 'HOME-W' && srDaySbar.home_unit_name === 'หอผู้ป่วยต้นสังกัด', 'กระดาน SBAR กะ D ต้องบอกวอร์ดต้นสังกัดของคนข้ามวอร์ด');
+        assert.strictEqual(onDutyTarget.json.liveNow.crossWardCount, 1, 'liveNow.crossWardCount ต้องเท่ากับ 1');
+        const srLiveSbar = onDutyTarget.json.liveNow.onDuty.find(x => x.staff_id === srRn.staff_id);
+        assert.ok(srLiveSbar && srLiveSbar.is_cross_ward === true && srLiveSbar.home_unit_name === 'หอผู้ป่วยต้นสังกัด');
+
+        // กรณีวอร์ดต้นสังกัดถูกปิดใช้งานภายหลัง ยังต้องแสดงชื่อวอร์ดต้นสังกัดได้ไม่เป็นค่าว่าง
+        const origHomeUnit = cwStorage.getUnitById('HOME-W');
+        cwStorage.upsertUnit({ ...origHomeUnit, is_active: false });
+        try {
+          const targetRosterInactiveHome = await requestJson(cwBase, `/api/roster?unitId=TARGET-W&month=${cwMonth}`, { token: headTargetTok });
+          const srAfterDeact = targetRosterInactiveHome.json.staff.find(s => s.staff_id === srRn.staff_id);
+          assert.strictEqual(srAfterDeact.home_unit_name, 'หอผู้ป่วยต้นสังกัด', 'แม้วอร์ดต้นสังกัดถูกปิดใช้งาน ยังต้อง resolve ชื่อวอร์ดได้');
+          const onDutyInactiveHome = await requestJson(cwBase, `/api/roster/on-duty?unitId=TARGET-W&date=${dOffReplace}`, { token: headTargetTok });
+          const srSbarAfterDeact = onDutyInactiveHome.json.dayShiftRoster.find(x => x.staff_id === srRn.staff_id);
+          assert.strictEqual(srSbarAfterDeact.home_unit_name, 'หอผู้ป่วยต้นสังกัด', 'SBAR ต้องยัง resolve ชื่อวอร์ดต้นสังกัดได้แม้ปิดใช้งาน');
+        } finally {
+          cwStorage.upsertUnit({ ...origHomeUnit, is_active: true });
+        }
+
+        const [matrixJsTxt, appJsTxt, appCssTxt, adminJsTxt, adminCssTxt] = await Promise.all([
+          (await fetch(`${cwBase}/js/roster-matrix-renderer.js`)).text(),
+          (await fetch(`${cwBase}/js/app.js`)).text(),
+          (await fetch(`${cwBase}/css/app.css`)).text(),
+          (await fetch(`${cwBase}/js/admin-portal.js`)).text(),
+          (await fetch(`${cwBase}/css/admin-portal.css`)).text()
+        ]);
+        // ตรวจ 2D: /api/admin/dashboard dailyOverview ต้องนับ cross_ward_d / cross_ward_n / cross_ward_total
+        const mobDashAfterApprove = await requestJson(cwBase, `/api/admin/dashboard?unitId=TARGET-W&month=${cwMonth}`, { token: headTargetTok });
+        assert.strictEqual(mobDashAfterApprove.status, 200);
+        const dayOv = mobDashAfterApprove.json.dailyOverview.find(r => r.work_date === dOffReplace);
+        assert.ok(dayOv && dayOv.cross_ward_d === 1 && dayOv.cross_ward_n === 0 && dayOv.cross_ward_total === 1, 'dailyOverview ต้องส่งยอดคนข้ามวอร์ดรายวันถูกต้อง');
+
+        assert.ok(matrixJsTxt.includes('staff-cross-ward-tag') && matrixJsTxt.includes('is-cross-ward-staff-cell') && matrixJsTxt.includes('group-cross-ward-note'));
+        assert.ok(matrixJsTxt.includes('cross-ward-subhead') && matrixJsTxt.includes('บุคลากรช่วยงานข้ามวอร์ด') && matrixJsTxt.includes('extraCrossWardStaff'));
+        assert.ok(appJsTxt.includes('sbar-cross-ward-chip') && appJsTxt.includes('live.crossWardCount') && appJsTxt.includes('สังกัด/ต้นสังกัด'));
+        assert.ok(appCssTxt.includes('.staff-cross-ward-tag') && appCssTxt.includes('.sbar-cross-ward-chip') && appCssTxt.includes('.cross-ward-subhead'));
+        assert.ok(adminJsTxt.includes('cross_ward_total') && adminJsTxt.includes('ข้ามวอร์ด +') && adminCssTxt.includes('.dc-pill.is-cross-ward'));
+        assert.ok(idxHtmlCw.includes('app.css?v=20261230drawerlogo2') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261229cwphase2'));
+        assert.ok(adminHtmlCw.includes('admin-portal.css?v=20261229cwphase2') && adminHtmlCw.includes('admin-portal.js?v=20261229cwphase2'));
+
+        // 37J. กำหนด/ย้ายหอผู้ป่วยต้นสังกัดหลัก (Primary Ward) จาก #modal-staff + คุมสิทธิ์ ABAC & unassignStaffFromUnit
+        const badUnitCreate = await requestJson(cwBase, '/api/staff', {
+          method: 'POST', token: admTok,
+          body: JSON.stringify({ staff_type: 'RN', clinical_ladder: 'RN', prefix: 'พว.', first_name: 'ทดสอบ', last_name: 'ผิดวอร์ด', license_no: 'พย.299001', primary_unit_id: 'NO-SUCH-WARD' })
+        });
+        assert.strictEqual(badUnitCreate.status, 400);
+        assert.strictEqual(badUnitCreate.json.code, 'INVALID_PRIMARY_UNIT');
+
+        const headCreateOther = await requestJson(cwBase, '/api/staff', {
+          method: 'POST', token: headTargetTok,
+          body: JSON.stringify({ staff_type: 'RN', clinical_ladder: 'RN', prefix: 'พว.', first_name: 'ข้ามสิทธิ์', last_name: 'สร้าง', license_no: 'พย.299002', primary_unit_id: 'HOME-W' })
+        });
+        assert.strictEqual(headCreateOther.status, 403, 'HEAD_NURSE ห้ามสร้างบุคลากรเข้าแผนกนอกความรับผิดชอบ');
+
+        const mvStaffRes = await requestJson(cwBase, '/api/staff', {
+          method: 'POST', token: admTok,
+          body: JSON.stringify({ staff_type: 'RN', clinical_ladder: 'RN', prefix: 'พว.', first_name: 'ย้ายตึก', last_name: 'ทดสอบ', license_no: 'พย.299003', primary_unit_id: 'HOME-W', username: 'move_ward_test', password: 'MovePass#1' })
+        });
+        assert.strictEqual(mvStaffRes.status, 200);
+        const mvId = mvStaffRes.json.data.staff_id;
+        assert.strictEqual(mvStaffRes.json.data.primary_unit_id, 'HOME-W');
+        assert.deepStrictEqual(mvStaffRes.json.data.assigned_units, ['HOME-W']);
+
+        // ย้ายแบบคงสังกัดร่วม (remove_previous_primary_unit: false)
+        const mvKeepBoth = await requestJson(cwBase, `/api/staff/${encodeURIComponent(mvId)}`, {
+          method: 'PUT', token: admTok,
+          body: JSON.stringify({ primary_unit_id: 'TARGET-W', remove_previous_primary_unit: false })
+        });
+        assert.strictEqual(mvKeepBoth.status, 200);
+        assert.strictEqual(mvKeepBoth.json.data.primary_unit_id, 'TARGET-W');
+        assert.ok(mvKeepBoth.json.data.assigned_units.includes('HOME-W') && mvKeepBoth.json.data.assigned_units.includes('TARGET-W'));
+
+        // HEAD_NURSE ของ TARGET-W ห้ามย้ายคนกลับไปยัง HOME-W (นอกสิทธิ์)
+        const headMoveDeny = await requestJson(cwBase, `/api/staff/${encodeURIComponent(mvId)}`, {
+          method: 'PUT', token: headTargetTok,
+          body: JSON.stringify({ primary_unit_id: 'HOME-W', previous_primary_unit_id: 'TARGET-W', remove_previous_primary_unit: true })
+        });
+        assert.strictEqual(headMoveDeny.status, 403, 'HEAD_NURSE ห้ามย้ายบุคลากรไปยังวอร์ดนอกความรับผิดชอบ');
+
+        // ย้ายจริงแบบถอดออกจากวอร์ดเดิม (remove_previous_primary_unit: true)
+        const mvReplace = await requestJson(cwBase, `/api/staff/${encodeURIComponent(mvId)}`, {
+          method: 'PUT', token: admTok,
+          body: JSON.stringify({ primary_unit_id: 'TARGET-W', previous_primary_unit_id: 'HOME-W', remove_previous_primary_unit: true })
+        });
+        assert.strictEqual(mvReplace.status, 200);
+        assert.strictEqual(mvReplace.json.data.primary_unit_id, 'TARGET-W');
+        assert.deepStrictEqual(mvReplace.json.data.assigned_units, ['TARGET-W'], 'ต้องถอดจากวอร์ดเดิม HOME-W ออกให้เหลือเฉพาะ TARGET-W');
+
+        // UI Feature-Presence Guard สำหรับช่องวอร์ดต้นสังกัดใน #modal-staff
+        const staffUiTxt = await (await fetch(`${cwBase}/js/staff-accounts-ui.js`)).text();
+        assert.ok(idxHtmlCw.includes('id="st-primary-unit"') && idxHtmlCw.includes('id="st-remove-prev-unit"') && idxHtmlCw.includes('staff-accounts-ui.js?v=20261229primaryunit1'));
+        assert.ok(staffUiTxt.includes('populatePrimaryUnitSelect') && staffUiTxt.includes('remove_previous_primary_unit'));
+
+        // UI Feature-Presence Guard สำหรับตัวสลับ ต้นสังกัด | ข้ามวอร์ด ใน Bottom Sheet ของ /nurse (แบบ A)
+        const [nurseJsTxt, nurseCssTxt] = await Promise.all([
+          (await fetch(`${cwBase}/js/nurse-portal.js`)).text(),
+          (await fetch(`${cwBase}/css/nurse-portal.css`)).text()
+        ]);
+        assert.ok(nurseHtmlCw.includes('nurse-portal.css?v=20261229cwappno') && nurseHtmlCw.includes('nurse-portal.js?v=20261229ssot2'));
+        assert.ok(nurseJsTxt.includes('ap-ward-switch') && nurseJsTxt.includes('data-book-ward-mode="CROSS_WARD"') && nurseJsTxt.includes('ap-cw-suggest-btn') && nurseJsTxt.includes('ensureCrossWardAllForMonth'));
+        assert.ok(nurseCssTxt.includes('.ap-ward-switch') && nurseCssTxt.includes('.ap-cw-opp-card'));
+
+        // 37K. ตรวจรูปแบบรหัสคำขอใหม่ (SHB / SHO / SHS / SHC / SHR - YYMMDD - Running 5 digit นับรวมต่อวัน + ไม่ชนรหัสเดิม SWP)
+        const yyMmDd = cwStorage._getThaiYYMMDD();
+        assert.ok(/^SHC-\d{6}-\d{5}$/.test(cwSwapId), `รหัส CROSS_WARD_SHIFT ต้องขึ้นต้น SHC-YYMMDD-5หลัก (ได้: ${cwSwapId})`);
+        const legacyIdToday = `SWP-${yyMmDd}-00090`;
+        cwStorage.createSwapRequest({ swap_id: legacyIdToday, unit_id: 'HOME-W', request_type: 'SWAP', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', reason: 'legacy seed' });
+        const nextShb = cwStorage.createSwapRequest({ unit_id: 'HOME-W', request_type: 'SHIFT_BOOKING', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', reason: 'test shb' });
+        const nextSho = cwStorage.createSwapRequest({ unit_id: 'HOME-W', request_type: 'PRE_OFF_REQUEST', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'OFF', reason: 'test sho' });
+        const nextShs = cwStorage.createSwapRequest({ unit_id: 'HOME-W', request_type: 'SWAP', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', reason: 'test shs' });
+        const nextShc = cwStorage.createSwapRequest({ unit_id: 'TARGET-W', request_type: 'CROSS_WARD_SHIFT', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', reason: 'test shc' });
+        const nextShr = cwStorage.createSwapRequest({ unit_id: 'HOME-W', request_type: 'OTHER_UNKNOWN', requester_staff_id: regRn.staff_id, requester_date: dOffReplace, requester_shift_code: 'D', reason: 'test shr' });
+        assert.strictEqual(nextShb.swap_id, `SHB-${yyMmDd}-00091`);
+        assert.strictEqual(nextSho.swap_id, `SHO-${yyMmDd}-00092`);
+        assert.strictEqual(nextShs.swap_id, `SHS-${yyMmDd}-00093`);
+        assert.strictEqual(nextShc.swap_id, `SHC-${yyMmDd}-00094`);
+        assert.strictEqual(nextShr.swap_id, `SHR-${yyMmDd}-00095`);
+        assert.ok(cwStorage.getSwapById(legacyIdToday), 'รหัสเก่า SWP- ต้องคงอยู่ตามเดิม ไม่ถูกแก้ไข');
+
+        console.log('✅ 37. ระบบตลาดเวรว่าง & ขอขึ้นเวรข้ามวอร์ด (Cross-Ward Open Shift + Phase 1, 2A–2D, Primary Ward Modal, /nurse Inline Ward Switch & Request ID SHB/SHO/SHS/SHC) ผ่าน 100%');
       } finally {
         await new Promise(resolve => cwServer.close(resolve));
         try {

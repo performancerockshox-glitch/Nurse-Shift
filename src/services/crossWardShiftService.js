@@ -20,7 +20,8 @@ const {
   saveCrossWardPolicy,
   countsTowardDailyQuota,
   isStaffCountedInShiftQuota,
-  normalizeClinicalLadderCode
+  normalizeClinicalLadderCode,
+  getStaffHomeUnitIds
 } = require('../config/rosterPolicy');
 const {
   getMonthDays,
@@ -31,19 +32,6 @@ const {
   checkShiftTotalQuotaRule,
   checkAdvanceBookingHorizon
 } = require('./rosterValidator');
-
-function getStaffHomeUnitIds(staff) {
-  const out = [];
-  if (Array.isArray(staff?.assigned_units)) {
-    for (const u of staff.assigned_units) {
-      const clean = String(u || '').trim();
-      if (clean && !out.includes(clean)) out.push(clean);
-    }
-  }
-  const primary = String(staff?.primary_unit_id || '').trim();
-  if (primary && !out.includes(primary)) out.push(primary);
-  return out;
-}
 
 function getEffectiveUnitCrossWardRule(unit, policy) {
   const raw = policy?.unit_rules?.[unit?.unit_id];

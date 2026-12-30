@@ -632,6 +632,12 @@
   font-weight: 600;
 }
 
+.dc-pill.is-cross-ward {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
 .daily-status-badge {
   font-size: 12px;
   font-weight: 700;

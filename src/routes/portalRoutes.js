@@ -425,7 +425,7 @@ async function handlePortalRoutes(req, res, ctx) {
     const pendingByDate = {};
     for (const sw of myRequests) {
       if (sw.status !== 'PENDING' || !sw.is_requester) continue;
-      const ds = sw.request_type === 'PRE_OFF_REQUEST'
+      const ds = sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST
         ? enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date)
         : [sw.requester_date];
       for (const d of ds) {
@@ -464,11 +464,11 @@ async function handlePortalRoutes(req, res, ctx) {
         if (sw.status !== 'PENDING') continue;
         const peer = activeStaffMap[sw.requester_staff_id];
         if (!peer || peer.staff_type !== staff.staff_type) continue;
-        if (sw.request_type === 'SHIFT_BOOKING' && sw.requester_date === iso) {
+        if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING && sw.requester_date === iso) {
           const sc = String(sw.requester_shift_code || '').toUpperCase();
           if (sc === 'D') pendingShiftByStaffD.add(peer.staff_id);
           if (sc === 'N') pendingShiftByStaffN.add(peer.staff_id);
-        } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+        } else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
           const sD = sw.requester_date;
           const eD = sw.requester_end_date || sD;
           if (iso >= sD && iso <= eD) pendingOffByStaff.add(peer.staff_id);
@@ -975,7 +975,7 @@ async function handlePortalRoutes(req, res, ctx) {
         const hm = full.evaluation?.dailyHeatmap?.[dStr] || null;
         const isRn = reqStaff.staff_type === 'RN';
 
-        if (sw.request_type === 'SHIFT_BOOKING') {
+        if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
           const sc = String(sw.requester_shift_code || '').toUpperCase();
           const curCnt = sc === 'D'
             ? (isRn ? (hm?.D?.regularRn || 0) : (hm?.D?.regularPn || 0))
@@ -1008,7 +1008,7 @@ async function handlePortalRoutes(req, res, ctx) {
             blockCode = r2.code;
             blockReason = r2.message;
           }
-        } else if (sw.request_type === 'PRE_OFF_REQUEST') {
+        } else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
           const dowCap = getDayOfWeekOffCap(dStr);
           const maxOff = isRn ? (dq?.rnRequestOffCap ?? dowCap.rnRequestOffCap) : (dq?.pnRequestOffCap ?? dowCap.pnRequestOffCap);
           quotaSnapshot = fifoInfo
@@ -1105,25 +1105,46 @@ async function handlePortalRoutes(req, res, ctx) {
       total: enrichedSwaps.length
     };
 
-    const dailyOverview = (full.days || []).map(iso => {
+    const crossWardStaffIdSet = new Set(
+      (full.staff || []).filter(s => s.is_cross_ward_staff).map(s => s.staff_id)
+    );
+    const crossWardByDay = {};
+    for (const entry of (full.rosterEntries || [])) {
+      if (!crossWardStaffIdSet.has(entry.staff_id)) continue;
+      const sc = String(entry.shift_code || '').toUpperCase();
+      if (sc !== 'D' && sc !== 'N') continue;
+      if (!crossWardByDay[entry.work_date]) {
+        crossWardByDay[entry.work_date] = { d: new Set(), n: new Set(), all: new Set() };
+      }
+      if (sc === 'D') crossWardByDay[entry.work_date].d.add(entry.staff_id);
+      if (sc === 'N') crossWardByDay[entry.work_date].n.add(entry.staff_id);
+      crossWardByDay[entry.work_date].all.add(entry.staff_id);
+    }
+
+    const overviewDays = full.evaluation?.days || full.days || [];
+    const dailyOverview = overviewDays.map(iso => {
       const hm = full.evaluation?.dailyHeatmap?.[iso] || {};
-      const dq = full.dailyShiftQuotas?.[iso] || {};
+      const dq = full.dailyShiftQuotaMap?.[iso] || full.dailyShiftQuotas?.[iso] || {};
+      const cwDay = crossWardByDay[iso] || null;
       const dOk = hm.D?.status === 'OK';
       const nOk = hm.N?.status === 'OK';
       return {
         work_date: iso,
         holiday: full.holidayMap?.[iso] || null,
         rn_d: hm.D?.regularRn || 0,
-        rn_d_min: dq.effectiveMinRnD ?? unit.min_rn_day,
-        rn_d_max: dq.effectiveMaxRnD ?? unit.max_rn_day,
+        rn_d_min: hm.D?.minRn ?? dq.effectiveMinRnD ?? unit.min_rn_day,
+        rn_d_max: hm.D?.maxRn ?? dq.effectiveMaxRnD ?? unit.max_rn_day,
         pn_d: hm.D?.regularPn || 0,
-        pn_d_max: dq.effectiveMaxPnD ?? unit.max_pn_day,
+        pn_d_max: hm.D?.maxPn ?? dq.effectiveMaxPnD ?? unit.max_pn_day,
         rn_n: hm.N?.regularRn || 0,
-        rn_n_max: dq.effectiveMaxRnN ?? unit.max_rn_night,
+        rn_n_max: hm.N?.maxRn ?? dq.effectiveMaxRnN ?? unit.max_rn_night,
         pn_n: hm.N?.regularPn || 0,
-        pn_n_max: dq.effectiveMaxPnN ?? unit.max_pn_night,
+        pn_n_max: hm.N?.maxPn ?? dq.effectiveMaxPnN ?? unit.max_pn_night,
         off_rn: hm.OFF?.rn || 0,
         off_pn: hm.OFF?.pn || 0,
+        cross_ward_d: cwDay ? cwDay.d.size : 0,
+        cross_ward_n: cwDay ? cwDay.n.size : 0,
+        cross_ward_total: cwDay ? cwDay.all.size : 0,
         incharge_d: Boolean(hm.D?.hasInCharge),
         incharge_n: Boolean(hm.N?.hasInCharge),
         status: (dOk && nOk) ? 'OK' : ((hm.D?.status === 'CRIT' || hm.N?.status === 'CRIT') ? 'CRIT' : 'WARN')

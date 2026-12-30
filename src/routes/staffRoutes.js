@@ -220,7 +220,17 @@ async function handleStaffRoutes(req, res, ctx) {
     }
     if (req.method === 'POST') {
       const body = await readJsonBody(req);
-      if (!requireAuth(MANAGER_ROLES, body.primary_unit_id || null)) return true;
+      const nextPrimaryUnitId = String(body.primary_unit_id || '').trim();
+      if (!requireAuth(MANAGER_ROLES, nextPrimaryUnitId || null)) return true;
+      const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+      if (nextPrimaryUnitId && !storage.getUnitById(nextPrimaryUnitId)) {
+        sendJson(res, 400, { success: false, code: 'INVALID_PRIMARY_UNIT', message: `ไม่พบหอผู้ป่วย/แผนกต้นสังกัด "${nextPrimaryUnitId}" ในระบบ` });
+        return true;
+      }
+      if (nextPrimaryUnitId && allowedUnits && !allowedUnits.has(nextPrimaryUnitId)) {
+        sendJson(res, 403, { success: false, code: 'FORBIDDEN_UNIT_SCOPE', message: `ไม่มีสิทธิ์กำหนดสังกัดไปยังแผนก ${nextPrimaryUnitId} นอกความรับผิดชอบ` });
+        return true;
+      }
       if (!body.first_name || !body.last_name) {
         sendJson(res, 400, { success: false, message: 'กรุณากรอกชื่อและนามสกุลบุคลากร' });
         return true;
@@ -267,11 +277,12 @@ async function handleStaffRoutes(req, res, ctx) {
       const resolvedStatus = body.is_active !== undefined
         ? (Boolean(body.is_active) ? 'ACTIVE' : 'INACTIVE')
         : String(body.status || 'ACTIVE').toUpperCase();
-      const saved = storage.upsertStaff({ ...body, status: resolvedStatus });
+      const saved = storage.upsertStaff({ ...body, primary_unit_id: nextPrimaryUnitId, status: resolvedStatus });
+      const unitLabel = saved.primary_unit_id ? ` | สังกัด ${storage.getUnitById(saved.primary_unit_id)?.unit_name || saved.primary_unit_id}` : '';
       logAudit({
         action: 'UPSERT_STAFF',
         unit_id: saved.primary_unit_id,
-        detail: `บันทึกบุคลากร [${saved.staff_type}] ${saved.full_name} (${saved.staff_id} | ระดับ ${saved.clinical_ladder}${saved.is_in_charge ? ` | ⭐ ${DUTY_ROLE_LABELS.IN_CHARGE}` : ''} | ${saved.status})`
+        detail: `บันทึกบุคลากร [${saved.staff_type}] ${saved.full_name} (${saved.staff_id} | ระดับ ${saved.clinical_ladder}${saved.is_in_charge ? ` | ⭐ ${DUTY_ROLE_LABELS.IN_CHARGE}` : ''}${unitLabel} | ${saved.status})`
       });
       sendJson(res, 200, { success: true, data: enrichStaffWithAuth(saved) });
       return true;
@@ -420,7 +431,29 @@ async function handleStaffRoutes(req, res, ctx) {
       sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลบุคลากรที่ต้องการแก้ไข' });
       return true;
     }
-    if (!requireAuth(MANAGER_ROLES, existingStaff.primary_unit_id || body.primary_unit_id || null)) return true;
+    const existingPrimaryForAuth = existingStaff.primary_unit_id
+      || (Array.isArray(existingStaff.assigned_units) ? existingStaff.assigned_units[0] : '')
+      || null;
+    if (!requireAuth(MANAGER_ROLES, existingPrimaryForAuth)) return true;
+    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    const hasPrimaryUnitProp = Object.prototype.hasOwnProperty.call(body, 'primary_unit_id');
+    const prevPrimaryUnitId = String(existingStaff.primary_unit_id || '').trim();
+    const nextPrimaryUnitId = hasPrimaryUnitProp ? String(body.primary_unit_id || '').trim() : prevPrimaryUnitId;
+    if (hasPrimaryUnitProp && nextPrimaryUnitId && !storage.getUnitById(nextPrimaryUnitId)) {
+      sendJson(res, 400, { success: false, code: 'INVALID_PRIMARY_UNIT', message: `ไม่พบหอผู้ป่วย/แผนกต้นสังกัด "${nextPrimaryUnitId}" ในระบบ` });
+      return true;
+    }
+    if (hasPrimaryUnitProp && allowedUnits && nextPrimaryUnitId && !allowedUnits.has(nextPrimaryUnitId)) {
+      sendJson(res, 403, { success: false, code: 'FORBIDDEN_UNIT_SCOPE', message: `ไม่มีสิทธิ์ย้ายบุคลากรไปยังแผนก ${nextPrimaryUnitId} นอกความรับผิดชอบ` });
+      return true;
+    }
+    if (body.remove_previous_primary_unit === true && allowedUnits) {
+      const prevToRemove = String(body.previous_primary_unit_id || prevPrimaryUnitId || '').trim();
+      if (prevToRemove && prevToRemove !== nextPrimaryUnitId && !allowedUnits.has(prevToRemove)) {
+        sendJson(res, 403, { success: false, code: 'FORBIDDEN_UNIT_SCOPE', message: `ไม่มีสิทธิ์นำบุคลากรออกจากแผนก ${prevToRemove} นอกความรับผิดชอบ` });
+        return true;
+      }
+    }
     const effectiveType = String(body.staff_type || existingStaff.staff_type || 'RN').toUpperCase();
     const requestedRole = String(body.rbac_role || body.system_role || existingStaff.system_role || (effectiveType === 'PN' ? 'PN' : 'RN')).toUpperCase();
     if (requestedRole === 'SUPER_ADMIN' && currentAuth.rbac_role !== 'SUPER_ADMIN') {
@@ -483,11 +516,20 @@ async function handleStaffRoutes(req, res, ctx) {
         }
       }
     }
-    const saved = storage.upsertStaff({ ...body, staff_id: staffId, status: resolvedStatus });
+    const saved = storage.upsertStaff({
+      ...body,
+      ...(hasPrimaryUnitProp ? { primary_unit_id: nextPrimaryUnitId } : {}),
+      staff_id: staffId,
+      status: resolvedStatus
+    });
+    const unitChanged = hasPrimaryUnitProp && nextPrimaryUnitId !== prevPrimaryUnitId;
+    const transferNote = unitChanged
+      ? ` | ย้ายสังกัด: ${prevPrimaryUnitId || 'ไม่ระบุ'} ➔ ${saved.primary_unit_id || 'ไม่ระบุ'}${body.remove_previous_primary_unit ? ' (ถอดจากวอร์ดเดิม)' : ''}`
+      : '';
     logAudit({
       action: 'UPDATE_STAFF',
       unit_id: saved.primary_unit_id,
-      detail: `แก้ไขข้อมูลบุคลากร [${saved.staff_type}] ${saved.full_name} (${saved.staff_id}${saved.is_in_charge ? ` | ⭐ ${DUTY_ROLE_LABELS.IN_CHARGE}` : ' | ปกติ'} | ${saved.status})`
+      detail: `แก้ไขข้อมูลบุคลากร [${saved.staff_type}] ${saved.full_name} (${saved.staff_id}${saved.is_in_charge ? ` | ⭐ ${DUTY_ROLE_LABELS.IN_CHARGE}` : ' | ปกติ'}${transferNote} | ${saved.status})`
     });
     sendJson(res, 200, { success: true, data: enrichStaffWithAuth(saved) });
     return true;

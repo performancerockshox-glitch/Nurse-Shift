@@ -5,7 +5,7 @@
  *  - POST /api/roster/publish         (Smart Publish + Safe Pending Auto-Approval & Collision Guard)
  */
 
-const { SYSTEM_NOTES } = require('../config/rosterPolicy');
+const { REQUEST_TYPES, SYSTEM_NOTES } = require('../config/rosterPolicy');
 const { getCurrentThaiMonth } = require('../services/rosterValidator');
 const { evaluatePendingPublishPlan } = require('../services/publishRosterService');
 
@@ -122,7 +122,7 @@ async function handlePublishRoutes({
           || SYSTEM_NOTES.PUBLISH_AUTO_REJECT_REASON;
         const includeSwaps = Boolean(body.rejectIncludeSwaps);
         for (const item of dryRunPlan.blockedItems) {
-          if (!includeSwaps && item.request_type === 'SWAP') {
+          if (!includeSwaps && item.request_type === REQUEST_TYPES.SWAP) {
             skippedItems.push({
               swap_id: item.swap_id,
               code: 'SWAP_KEPT_PENDING',

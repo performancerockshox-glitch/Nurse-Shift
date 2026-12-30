@@ -1900,14 +1900,20 @@ async function loadDailyDutyBoard() {
 
   const liveEl = document.getElementById('live-on-duty-banner');
   const live = res.liveNow;
+  const inChargeOrigin = live.inCharge?.is_cross_ward && (live.inCharge.home_unit_name || live.inCharge.home_unit_code)
+    ? ` <span class="sbar-cross-ward-chip" title="มาช่วยขึ้นเวรข้ามวอร์ด (ต้นสังกัด: ${esc(live.inCharge.home_unit_name || live.inCharge.home_unit_code)})">จาก ${esc(live.inCharge.home_unit_name || live.inCharge.home_unit_code)}</span>`
+    : '';
   const inChargeTxt = live.inCharge
-    ? `${ICONS.starImg(14, 'vertical-align:-0.18em; margin-right:4px;')}หัวหน้าเวรปัจจุบัน: <strong>${esc(live.inCharge.full_name)} (RN)</strong>`
+    ? `${ICONS.starImg(14, 'vertical-align:-0.18em; margin-right:4px;')}หัวหน้าเวรปัจจุบัน: <strong>${esc(live.inCharge.full_name)} (RN)</strong>${inChargeOrigin}`
     : '⚠️ ยังไม่ระบุหัวหน้าเวรในกะปัจจุบัน';
+  const crossWardSummaryTxt = Number(live.crossWardCount || 0) > 0
+    ? ` • ข้ามวอร์ด <strong>${live.crossWardCount}</strong> คน`
+    : '';
   liveEl.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
       <div>
         <strong>สถานะผู้กำลังปฏิบัติงานจริง ณ ขณะนี้ (${esc(live.activeShiftHint)} — รองรับกะ N ข้ามเที่ยงคืน):</strong>
-        รวม <strong>${live.onDuty.length}</strong> คน (👩‍⚕️ RN ${live.rnCount} คน | 🧑‍⚕️ PN ${live.pnCount} คน) • ${inChargeTxt}
+        รวม <strong>${live.onDuty.length}</strong> คน (👩‍⚕️ RN ${live.rnCount} คน | 🧑‍⚕️ PN ${live.pnCount} คน${crossWardSummaryTxt}) • ${inChargeTxt}
       </div>
     </div>
   `;
@@ -1926,12 +1932,18 @@ async function loadDailyDutyBoard() {
       return;
     }
 
-    container.innerHTML = list.map(item => `
-      <div class="duty-member-row ${item.duty_role === 'IN_CHARGE' ? 'in-charge' : ''}">
+    container.innerHTML = list.map(item => {
+      const originLabel = item.home_unit_name || item.home_unit_code || '';
+      const crossChipHtml = item.is_cross_ward && originLabel
+        ? `<span class="sbar-cross-ward-chip" title="มาช่วยขึ้นเวรข้ามวอร์ด (ต้นสังกัด: ${esc(originLabel)})">ข้ามวอร์ด • จาก ${esc(originLabel)}</span>`
+        : '';
+      return `
+      <div class="duty-member-row ${item.duty_role === 'IN_CHARGE' ? 'in-charge' : ''}${item.is_cross_ward ? ' is-cross-ward' : ''}">
         <div style="flex:1; min-width:0;">
           <div style="font-weight:700; font-size:13px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
             <span>${item.duty_role === 'IN_CHARGE' ? ICONS.starImg(14, 'vertical-align:-0.18em; margin-right:4px;') : ''}${esc(item.full_name)}</span>
             <small style="color:#64748b; font-weight:600;">(${esc(item.clinical_ladder)})</small>
+            ${crossChipHtml}
             ${item.is_overtime ? '<span style="color:#ffcc00;font-size:11px;font-weight:800;">OT</span>' : ''}
           </div>
           <div style="font-size:11.5px; color:#475569; margin-top:2px;">
@@ -1944,7 +1956,8 @@ async function loadDailyDutyBoard() {
           <span class="role-tag ${item.staff_type.toLowerCase()}">${esc(item.staff_type)}</span>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   };
 
   renderShiftColumn(res.dayShiftRoster, 'daily-d-counts', 'daily-d-list');
@@ -2032,7 +2045,8 @@ function exportMonthlyCsv() {
     'วันหยุดใช้ไป',
     'โควตาการหยุด',
     'ชั่วโมงรวม',
-    'ค่าตอบแทนเวรรวม (บาท)'
+    'ค่าตอบแทนเวรรวม (บาท)',
+    'สังกัด/ต้นสังกัด'
   ];
 
   const rows = [header];
@@ -2060,7 +2074,10 @@ function exportMonthlyCsv() {
       stat.used_off_total,
       stat.off_quota,
       stat.total_hours,
-      stat.total_allowance
+      stat.total_allowance,
+      st.is_cross_ward_staff
+        ? `ข้ามวอร์ด (จาก ${st.home_unit_name || st.home_unit_code || 'ไม่ระบุสังกัด'})`
+        : `ประจำวอร์ด (${d.unit?.unit_name || ''})`
     ]);
   }
 

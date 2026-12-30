@@ -77,6 +77,19 @@ const REQUEST_TYPES = Object.freeze({
   CROSS_WARD_SHIFT: 'CROSS_WARD_SHIFT'
 });
 
+const REQUEST_ID_PREFIXES = Object.freeze({
+  [REQUEST_TYPES.SHIFT_BOOKING]: 'SHB',
+  [REQUEST_TYPES.PRE_OFF_REQUEST]: 'SHO',
+  [REQUEST_TYPES.SWAP]: 'SHS',
+  [REQUEST_TYPES.CROSS_WARD_SHIFT]: 'SHC',
+  FALLBACK: 'SHR'
+});
+
+function getRequestIdPrefix(requestType) {
+  const key = String(requestType || '').trim().toUpperCase();
+  return REQUEST_ID_PREFIXES[key] || REQUEST_ID_PREFIXES.FALLBACK;
+}
+
 const ROLE_GROUPS = Object.freeze({
   ADMIN_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN])),
   MANAGER_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN, RBAC_ROLES.HEAD_NURSE])),
@@ -801,7 +814,8 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
       rbacRoles: { ...RBAC_ROLES },
       swapStatus: { ...SWAP_STATUS },
       rosterStatus: { ...ROSTER_STATUS },
-      requestTypes: { ...REQUEST_TYPES }
+      requestTypes: { ...REQUEST_TYPES },
+      requestIdPrefixes: { ...REQUEST_ID_PREFIXES }
     },
     offBookingMode: 'FIFO_WAITLIST',
     dailyOffRequestCaps: {
@@ -819,6 +833,34 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
   };
 }
 
+function getStaffHomeUnitIds(staff) {
+  const out = [];
+  if (Array.isArray(staff?.assigned_units)) {
+    for (const u of staff.assigned_units) {
+      const clean = String(u || '').trim();
+      if (clean && !out.includes(clean)) out.push(clean);
+    }
+  }
+  const primary = String(staff?.primary_unit_id || '').trim();
+  if (primary && !out.includes(primary)) out.push(primary);
+  return out;
+}
+
+function resolveStaffOriginMeta(staff, viewedUnitId = '', unitsById = {}) {
+  const homeUnitIds = getStaffHomeUnitIds(staff);
+  const homeUnitId = homeUnitIds[0] || '';
+  const homeUnit = homeUnitId ? (unitsById?.[homeUnitId] || null) : null;
+  const homeUnitCode = String(homeUnit?.unit_code || '').trim();
+  const homeUnitName = String(homeUnit?.unit_name || homeUnitId || '').trim();
+  const isCrossWard = Boolean(viewedUnitId && homeUnitIds.length > 0 && !homeUnitIds.includes(viewedUnitId));
+  return {
+    home_unit_id: homeUnitId,
+    home_unit_code: homeUnitCode,
+    home_unit_name: homeUnitName,
+    is_cross_ward: isCrossWard
+  };
+}
+
 module.exports = {
   THAI_UTC_OFFSET_MS,
   MS_PER_DAY,
@@ -829,6 +871,8 @@ module.exports = {
   SWAP_STATUS,
   ROSTER_STATUS,
   REQUEST_TYPES,
+  REQUEST_ID_PREFIXES,
+  getRequestIdPrefix,
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
@@ -870,5 +914,7 @@ module.exports = {
   computeMinShiftsFromHours,
   computePersonalMinimumMetrics,
   resolveHospitalName,
-  getPublicPolicySummary
+  getPublicPolicySummary,
+  getStaffHomeUnitIds,
+  resolveStaffOriginMeta
 };

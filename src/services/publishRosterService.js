@@ -16,7 +16,7 @@ const {
   checkShiftTotalQuotaRule,
   evaluateUnitMonthRoster
 } = require('./rosterValidator');
-const { SYSTEM_NOTES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
+const { REQUEST_TYPES, SYSTEM_NOTES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 
 /**
@@ -100,15 +100,15 @@ function createVirtualStorageOverlay(baseStorage) {
  */
 function inspectSwapCellCollision({ storage, swap }) {
   if (!swap) return { status: 'EMPTY', matchedDates: [] };
-  if (swap.request_type === 'SWAP' || swap.request_type === 'CROSS_WARD_SHIFT') {
+  if (swap.request_type === REQUEST_TYPES.SWAP || swap.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
     return { status: 'SWAP_MANUAL', matchedDates: [] };
   }
 
   const targetCode = String(
-    swap.requester_shift_code || (swap.request_type === 'PRE_OFF_REQUEST' ? 'OFF' : '')
+    swap.requester_shift_code || (swap.request_type === REQUEST_TYPES.PRE_OFF_REQUEST ? 'OFF' : '')
   ).trim().toUpperCase();
 
-  const dates = swap.request_type === 'PRE_OFF_REQUEST'
+  const dates = swap.request_type === REQUEST_TYPES.PRE_OFF_REQUEST
     ? enumerateDateRange(swap.requester_date, swap.requester_end_date || swap.requester_date)
     : [String(swap.requester_date || '').slice(0, 10)];
 
@@ -195,11 +195,11 @@ function tryApplyPendingSwapOnVirtual({ virtualStorage, unit, swap }) {
     return { ok: false, code: 'ALREADY_REVIEWED', message: 'คำขอนี้ไม่ได้อยู่ในสถานะรออนุมัติ' };
   }
 
-  if (swap.request_type === 'SWAP' || swap.request_type === 'CROSS_WARD_SHIFT') {
+  if (swap.request_type === REQUEST_TYPES.SWAP || swap.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
     return {
       ok: false,
       code: 'SWAP_REQUIRES_MANUAL_REVIEW',
-      message: swap.request_type === 'CROSS_WARD_SHIFT'
+      message: swap.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT
         ? 'คำขอขึ้นเวรข้ามวอร์ดต้องให้หัวหน้าวอร์ดปลายทางพิจารณาอนุมัติแยกต่างหาก'
         : 'คำขอแลกเวร (SWAP) ต้องให้หัวหน้าพิจารณาแยกต่างหาก'
     };
@@ -220,7 +220,7 @@ function tryApplyPendingSwapOnVirtual({ virtualStorage, unit, swap }) {
     return { ok: false, code: 'STAFF_NOT_FOUND', message: 'ไม่พบข้อมูลบุคลากรผู้ยื่นคำขอ' };
   }
 
-  if (swap.request_type === 'PRE_OFF_REQUEST') {
+  if (swap.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
     const endDate = swap.requester_end_date || swap.requester_date;
     const offCheck = checkOffDaysRules({
       storage: virtualStorage,
@@ -262,7 +262,7 @@ function tryApplyPendingSwapOnVirtual({ virtualStorage, unit, swap }) {
     if (cellsToWrite.length > 0) {
       virtualStorage.bulkUpsertRoster(cellsToWrite);
     }
-  } else if (swap.request_type === 'SHIFT_BOOKING') {
+  } else if (swap.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
     const ruleCheck = checkSingleAssignmentRules({
       storage: virtualStorage,
       staff: requester,
@@ -381,7 +381,7 @@ function evaluatePendingPublishPlan({
       target_name: targetStaff?.full_name || null,
       requester_date: sw.requester_date,
       requester_end_date: sw.requester_end_date || sw.requester_date,
-      requester_shift_code: sw.requester_shift_code || (sw.request_type === 'PRE_OFF_REQUEST' ? 'OFF' : ''),
+      requester_shift_code: sw.requester_shift_code || (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST ? 'OFF' : ''),
       reason: sw.reason || '',
       created_at: sw.created_at || ''
     };

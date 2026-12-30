@@ -46,13 +46,21 @@
       totalPendingRequests: 0,
       inQuotaRequests: 0,
       waitlistRequests: 0,
+      crossWardPendingRequests: 0,
       totalPendingCells: 0,
       overlayMap: {},
-      dailyDelta: {}
+      dailyDelta: {},
+      extraCrossWardStaff: []
     };
     const simActive = Boolean(state.simulatePendingMode);
-    const rnStaff = d.staff.filter(s => s.staff_type === 'RN');
-    const pnStaff = d.staff.filter(s => s.staff_type === 'PN');
+    const actualRnStaff = d.staff.filter(s => s.staff_type === 'RN');
+    const actualPnStaff = d.staff.filter(s => s.staff_type === 'PN');
+    const existingStaffIds = new Set(d.staff.map(s => s.staff_id));
+    const pendingExtraStaff = simActive && Array.isArray(pendingSim.extraCrossWardStaff)
+      ? pendingSim.extraCrossWardStaff.filter(s => s && s.staff_id && !existingStaffIds.has(s.staff_id))
+      : [];
+    const rnStaff = [...actualRnStaff, ...pendingExtraStaff.filter(s => s.staff_type === 'RN')];
+    const pnStaff = [...actualPnStaff, ...pendingExtraStaff.filter(s => s.staff_type === 'PN')];
     const roleView = ['ALL', 'RN', 'PN'].includes(state.matrixRoleView) ? state.matrixRoleView : 'ALL';
     const showRn = roleView !== 'PN';
     const showPn = roleView !== 'RN';
@@ -69,7 +77,7 @@
     let hiddenSimRnCells = 0;
     let hiddenSimPnCells = 0;
     const staffTypeLookup = {};
-    for (const s of d.staff) staffTypeLookup[s.staff_id] = s.staff_type;
+    for (const s of [...d.staff, ...pendingExtraStaff]) staffTypeLookup[s.staff_id] = s.staff_type;
     for (const [sid, dateObj] of Object.entries(pendingSim.overlayMap || {})) {
       const cnt = Object.keys(dateObj || {}).length;
       if (cnt <= 0) continue;
@@ -88,7 +96,7 @@
       state, d, days, cellMap, cellWarnings, dailyHeatmap, staffStats, statsMap,
       monthHolidayMap, lookbackDays, lookbackDaySet, lookbackCellMap, lookbackHolidayMap,
       allDisplayDays, lookbackLastIso, pendingSim, simActive,
-      rnStaff, pnStaff, roleView, showRn, showPn,
+      actualRnStaff, actualPnStaff, rnStaff, pnStaff, roleView, showRn, showPn,
       simCountByStaff, visibleSimCells, hiddenSimRnCells, hiddenSimPnCells,
       rowSummaryMap, cellTooltipMap,
       dateSpanCols: allDisplayDays.length + 1
@@ -96,7 +104,7 @@
   }
 
   function syncToolbarAndSimBanner(ctx) {
-    const { state, pendingSim, simActive, rnStaff, pnStaff, roleView, visibleSimCells, hiddenSimRnCells, hiddenSimPnCells } = ctx;
+    const { state, pendingSim, simActive, actualRnStaff, actualPnStaff, roleView, visibleSimCells, hiddenSimRnCells, hiddenSimPnCells } = ctx;
     const toggleLookbackBtn = document.getElementById('btn-toggle-lookback');
     if (toggleLookbackBtn) {
       const lbOn = Boolean(state.showLookbackDays);
@@ -131,9 +139,9 @@
       const cAll = document.getElementById('role-count-all');
       const cRn = document.getElementById('role-count-rn');
       const cPn = document.getElementById('role-count-pn');
-      if (cAll) cAll.textContent = String(rnStaff.length + pnStaff.length);
-      if (cRn) cRn.textContent = String(rnStaff.length);
-      if (cPn) cPn.textContent = String(pnStaff.length);
+      if (cAll) cAll.textContent = String(actualRnStaff.length + actualPnStaff.length);
+      if (cRn) cRn.textContent = String(actualRnStaff.length);
+      if (cPn) cPn.textContent = String(actualPnStaff.length);
     }
 
     const simBanner = document.getElementById('simulate-pending-banner');
@@ -149,7 +157,11 @@
         const hiddenWarnHtml = hiddenParts.length > 0
           ? ` <span style="color:#b45309; font-weight:700;">(ซ่อนอยู่ตามตัวกรองใน${hiddenParts.join(', ')} — กดปุ่ม "ทั้งหมด" เพื่อดูครบ)</span>`
           : '';
-        simBannerText.innerHTML = `พบคำขอรออนุมัติในเดือนนี้ <strong>${pendingSim.totalPendingRequests} รายการ</strong> (อยู่ในโควตา <strong style="color:#047857;">${pendingSim.inQuotaRequests}</strong> | คิวสำรอง/เกินโควตา <strong style="color:#c2410c;">${pendingSim.waitlistRequests}</strong>) • แสดงจำลองบนตาราง <strong>${visibleSimCells}/${pendingSim.totalPendingCells} ช่อง</strong>${hiddenWarnHtml} (นำเมาส์ชี้ที่ช่องเพื่อดูรายละเอียดคิวและเหตุผล)`;
+        const cwPendingCnt = Number(pendingSim.crossWardPendingRequests || 0);
+        const cwBannerPart = cwPendingCnt > 0
+          ? ` | ข้ามวอร์ด <strong style="color:#0369a1;">${cwPendingCnt}</strong>`
+          : '';
+        simBannerText.innerHTML = `พบคำขอรออนุมัติในเดือนนี้ <strong>${pendingSim.totalPendingRequests} รายการ</strong> (อยู่ในโควตา <strong style="color:#047857;">${pendingSim.inQuotaRequests}</strong> | คิวสำรอง/เกินโควตา <strong style="color:#c2410c;">${pendingSim.waitlistRequests}</strong>${cwBannerPart}) • แสดงจำลองบนตาราง <strong>${visibleSimCells}/${pendingSim.totalPendingCells} ช่อง</strong>${hiddenWarnHtml} (นำเมาส์ชี้ที่ช่องเพื่อดูรายละเอียดคิวและเหตุผล)`;
       } else {
         simBannerText.textContent = 'ไม่มีคำขอรออนุมัติ (PENDING) ในเดือนและแผนกนี้';
       }
@@ -229,9 +241,12 @@
   function buildGroupDividerRowHtml(roleKey, count, ctx) {
     const isRn = roleKey === 'RN';
     const cls = isRn ? 'rn-group' : 'pn-group';
+    const list = isRn ? (ctx.actualRnStaff || ctx.rnStaff || []) : (ctx.actualPnStaff || ctx.pnStaff || []);
+    const cwCount = list.filter(s => s && s.is_cross_ward_staff && !s.is_pending_only_sim).length;
+    const cwSuffix = cwCount > 0 ? ` <span class="group-cross-ward-note">(รวมช่วยข้ามวอร์ด ${cwCount} คน)</span>` : '';
     const labelHtml = isRn
-      ? `กลุ่มพยาบาลวิชาชีพ (<span style="color:#3730a3;">RN — Registered Nurse</span>) • จำนวน ${count} คน`
-      : `กลุ่มผู้ช่วยพยาบาล (<span style="color:#047857;">PN — Practical Nurse</span>) • จำนวน ${count} คน`;
+      ? `กลุ่มพยาบาลวิชาชีพ (<span style="color:#3730a3;">RN — Registered Nurse</span>) • จำนวน ${count} คน${cwSuffix}`
+      : `กลุ่มผู้ช่วยพยาบาล (<span style="color:#047857;">PN — Practical Nurse</span>) • จำนวน ${count} คน${cwSuffix}`;
     return `
       <tr class="group-divider-row ${cls}">
         <td colspan="${ctx.dateSpanCols}"><div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;"><span>${labelHtml}</span><button type="button" class="roster-rules-trigger-btn no-print" data-open-roster-rules="1" title="ดูกฎรูปแบบการลงกะ (คลิกเปิดและลากย้ายหน้าต่างได้)" aria-label="ดูกฎรูปแบบการลงกะ">${ICONS.clipboardImg(16)}</button></div></td>
@@ -340,11 +355,13 @@
       const simStatusText = simCell.queue_status === 'WAITLIST'
         ? `คิวสำรอง/เกินโควตา (${simCell.queue_label})`
         : `อยู่ในโควตา (${simCell.queue_label})`;
-      const simMsg = `[จำลองคำขอรออนุมัติ] ขอลง "${simCell.shift_code}" • ${simStatusText}${simCell.reason ? ` • เหตุผล: ${simCell.reason}` : ''}`;
+      const isSimCw = simCell.request_type === 'CROSS_WARD_SHIFT';
+      const simCwOrigin = isSimCw ? ` จาก ${simCell.home_unit_name || simCell.home_unit_code || 'ไม่ระบุสังกัด'}` : '';
+      const simMsg = `[${isSimCw ? 'จำลองคำขอข้ามวอร์ดรออนุมัติ' : 'จำลองคำขอรออนุมัติ'}]${simCwOrigin} ขอลง "${simCell.shift_code}" • ${simStatusText}${simCell.reason ? ` • เหตุผล: ${simCell.reason}` : ''}`;
       tooltipParts.push(simMsg);
       if (!tipSeriesLabel) {
-        tipSeriesLabel = 'จำลองคำขอรออนุมัติ';
-        tipSeriesValue = `ขอลง "${simCell.shift_code}" (${simStatusText})`;
+        tipSeriesLabel = isSimCw ? 'จำลองคำขอข้ามวอร์ดรออนุมัติ' : 'จำลองคำขอรออนุมัติ';
+        tipSeriesValue = `${isSimCw ? `จาก ${simCell.home_unit_name || simCell.home_unit_code || 'ไม่ระบุสังกัด'} • ` : ''}ขอลง "${simCell.shift_code}" (${simStatusText})`;
       } else {
         tipMetaRows.push({ icon: '🕒', text: simMsg, tone: 'sim' });
       }
@@ -452,7 +469,7 @@
         ? (Number(state.shiftMap?.[prevCode]?.hours_count) || STANDARD_SHIFT_HOURS)
         : 0;
 
-      if (simCell.request_type === 'SHIFT_BOOKING' && (simCell.shift_code === 'D' || simCell.shift_code === 'N')) {
+      if ((simCell.request_type === 'SHIFT_BOOKING' || simCell.request_type === 'CROSS_WARD_SHIFT') && (simCell.shift_code === 'D' || simCell.shift_code === 'N')) {
         const nextCode = simCell.shift_code;
         if (prevCode !== nextCode) {
           if (nextCode === 'D') dDelta += 1;
@@ -541,16 +558,27 @@
     const ladderIconHtml = window.SmartNurseUI?.renderClinicalLadderIconHtml?.(st.clinical_ladder, 12, 'staff-ladder-corner-mark') || '';
     const ladderShortLabel = window.SmartNurseUI?.getClinicalLadderShortLabel?.(st.clinical_ladder) || st.clinical_ladder || '';
     const ladderFullLabel = window.SmartNurseUI?.getClinicalLadderFullLabel?.(st.clinical_ladder) || ladderShortLabel;
-    const ladderSubHtml = ladderShortLabel && ladderShortLabel !== '-'
-      ? `<div class="staff-ladder-sub" title="${esc(ladderFullLabel)}">${esc(ladderShortLabel)}</div>`
+    const isCrossWardStaff = Boolean(st.is_cross_ward_staff);
+    const homeUnitCode = String(st.home_unit_code || '').trim();
+    const homeUnitName = String(st.home_unit_name || st.home_unit_id || '').trim();
+    const originCompact = homeUnitCode || homeUnitName || 'ไม่ระบุสังกัด';
+    const originFull = homeUnitName || homeUnitCode || 'ไม่ระบุสังกัด';
+    const originTagHtml = isCrossWardStaff
+      ? `<span class="staff-cross-ward-tag" title="มาช่วยขึ้นเวรข้ามวอร์ด จาก ${esc(originFull)}">จาก ${esc(originCompact)}</span>`
       : '';
+    const hasLadderSub = Boolean(ladderShortLabel && ladderShortLabel !== '-');
+    const ladderSubHtml = (hasLadderSub || isCrossWardStaff)
+      ? `<div class="staff-ladder-sub" title="${esc(isCrossWardStaff ? `${ladderFullLabel || ladderShortLabel} • ข้ามวอร์ดจาก ${originFull}` : ladderFullLabel)}">${hasLadderSub ? esc(ladderShortLabel) : ''}${hasLadderSub && isCrossWardStaff ? ' • ' : ''}${originTagHtml}</div>`
+      : '';
+    const isPendingOnlySim = Boolean(st.is_pending_only_sim);
+    const staffNameTitle = `${st.full_name}${stStat.counts_in_shift_quota === false ? ' (ไม่นับอัตรากำลังในการลงกะ)' : ''}${isCrossWardStaff ? ` (${isPendingOnlySim ? 'คำขอข้ามวอร์ดรออนุมัติ' : 'ช่วยข้ามวอร์ด'}จาก ${originFull})` : ''}`;
 
     return `
-      <tr data-row-staff="${esc(st.staff_id)}" class="${rowSimCount > 0 ? 'has-sim-pending' : ''}">
-        <td class="sticky-col-staff${isHeadNurse ? ' is-head-nurse-cell' : ''}">${ladderIconHtml}
+      <tr data-row-staff="${esc(st.staff_id)}" class="${rowSimCount > 0 ? 'has-sim-pending' : ''}${isCrossWardStaff ? ' is-cross-ward-row' : ''}${isPendingOnlySim ? ' is-pending-only-sim' : ''}">
+        <td class="sticky-col-staff${isHeadNurse ? ' is-head-nurse-cell' : ''}${isCrossWardStaff ? ' is-cross-ward-staff-cell' : ''}">${ladderIconHtml}
           <div class="staff-cell-meta">
             <div style="min-width:0;">
-              <div class="staff-name-line" title="${esc(st.full_name)}${stStat.counts_in_shift_quota === false ? ' (ไม่นับอัตรากำลังในการลงกะ)' : ''}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
+              <div class="staff-name-line" title="${esc(staffNameTitle)}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
               ${ladderSubHtml}
             </div>
           </div>
@@ -769,21 +797,37 @@
     ].join('');
 
     thead.innerHTML = ctx.showRn
-      ? `${buildGroupDividerRowHtml('RN', ctx.rnStaff.length, ctx)}${buildDateHeaderRowsHtml('รายชื่อพยาบาลวิชาชีพ (RN)', ctx)}`
-      : `${buildGroupDividerRowHtml('PN', ctx.pnStaff.length, ctx)}${buildDateHeaderRowsHtml('รายชื่อผู้ช่วยพยาบาล (PN)', ctx, { isPnSubhead: true })}`;
+      ? `${buildGroupDividerRowHtml('RN', ctx.actualRnStaff.length, ctx)}${buildDateHeaderRowsHtml('รายชื่อพยาบาลวิชาชีพ (RN)', ctx)}`
+      : `${buildGroupDividerRowHtml('PN', ctx.actualPnStaff.length, ctx)}${buildDateHeaderRowsHtml('รายชื่อผู้ช่วยพยาบาล (PN)', ctx, { isPnSubhead: true })}`;
 
-    const renderStaffRows = (list) => list.map(st => buildStaffMatrixRowHtml(st, ctx)).join('');
+    const renderStaffRowsWithCrossWardSplit = (list, roleCode) => {
+      const ownList = list.filter(st => !st.is_cross_ward_staff);
+      const cwList = list.filter(st => Boolean(st.is_cross_ward_staff));
+      const ownHtml = ownList.map(st => buildStaffMatrixRowHtml(st, ctx)).join('');
+      if (cwList.length === 0) return ownHtml;
+      const cwRealCnt = cwList.filter(st => !st.is_pending_only_sim).length;
+      const cwPendingCnt = cwList.length - cwRealCnt;
+      const countText = cwPendingCnt > 0
+        ? (cwRealCnt > 0 ? `${cwRealCnt} คน • จำลองรออนุมัติ ${cwPendingCnt} คน` : `จำลองคำขอรออนุมัติ ${cwPendingCnt} คน`)
+        : `${cwRealCnt} คน`;
+      const subHeadHtml = `
+        <tr class="sub-group-divider-row cross-ward-subhead">
+          <td colspan="${ctx.dateSpanCols + 5}">บุคลากรช่วยงานข้ามวอร์ด (${esc(roleCode)}) • ${esc(countText)}</td>
+        </tr>`;
+      return `${ownHtml}${subHeadHtml}${cwList.map(st => buildStaffMatrixRowHtml(st, ctx)).join('')}`;
+    };
+
     if (ctx.showRn && ctx.showPn) {
       tbody.innerHTML = `
-        ${renderStaffRows(ctx.rnStaff)}
-        ${buildGroupDividerRowHtml('PN', ctx.pnStaff.length, ctx)}
+        ${renderStaffRowsWithCrossWardSplit(ctx.rnStaff, 'RN')}
+        ${buildGroupDividerRowHtml('PN', ctx.actualPnStaff.length, ctx)}
         ${buildDateHeaderRowsHtml('รายชื่อผู้ช่วยพยาบาล (PN)', ctx, { isPnSubhead: true })}
-        ${renderStaffRows(ctx.pnStaff)}
+        ${renderStaffRowsWithCrossWardSplit(ctx.pnStaff, 'PN')}
       `;
     } else if (ctx.showRn) {
-      tbody.innerHTML = renderStaffRows(ctx.rnStaff);
+      tbody.innerHTML = renderStaffRowsWithCrossWardSplit(ctx.rnStaff, 'RN');
     } else {
-      tbody.innerHTML = renderStaffRows(ctx.pnStaff);
+      tbody.innerHTML = renderStaffRowsWithCrossWardSplit(ctx.pnStaff, 'PN');
     }
 
     tfoot.innerHTML = buildMatrixHeatmapFooterHtml(ctx);

@@ -559,6 +559,10 @@ function renderDailyOverview() {
   box.innerHTML = rows.map(r => {
     const holHtml = r.holiday ? `<span class="daily-hol-tag">${esc(r.holiday.holiday_name_th || 'วันหยุดไทย')}</span>` : '';
     const icTxt = (r.incharge_d && r.incharge_n) ? 'IC ครบ' : 'ขาด IC';
+    const cwTotal = Number(r.cross_ward_total || 0);
+    const cwPillHtml = cwTotal > 0
+      ? `<span class="dc-pill is-cross-ward" title="บุคลากรข้ามวอร์ด: เวร D ${Number(r.cross_ward_d || 0)} คน / เวร N ${Number(r.cross_ward_n || 0)} คน">ข้ามวอร์ด +${cwTotal}</span>`
+      : '';
     return `
       <div class="daily-row-card">
         <div class="daily-date-col">
@@ -568,6 +572,7 @@ function renderDailyOverview() {
         <div class="daily-counts-col">
           <span class="dc-pill">D: RN ${r.rn_d}/${r.rn_d_max} • PN ${r.pn_d}/${r.pn_d_max}</span>
           <span class="dc-pill">N: RN ${r.rn_n}/${r.rn_n_max} • PN ${r.pn_n}/${r.pn_n_max}</span>
+          ${cwPillHtml}
           <span class="dc-pill">${icTxt}</span>
           <span class="daily-status-badge ${esc(r.status)}">${statusText[r.status] || r.status}</span>
         </div>
