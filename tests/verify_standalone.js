@@ -5288,7 +5288,7 @@ async function runVerification() {
         assert.ok(appJsTxt.includes('sbar-cross-ward-chip') && appJsTxt.includes('live.crossWardCount') && appJsTxt.includes('สังกัด/ต้นสังกัด'));
         assert.ok(appCssTxt.includes('.staff-cross-ward-tag') && appCssTxt.includes('.sbar-cross-ward-chip') && appCssTxt.includes('.cross-ward-subhead'));
         assert.ok(adminJsTxt.includes('cross_ward_total') && adminJsTxt.includes('ข้ามวอร์ด +') && adminCssTxt.includes('.dc-pill.is-cross-ward'));
-        assert.ok(idxHtmlCw.includes('app.css?v=20261230modalxl1') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230auditsuper1'));
+        assert.ok(idxHtmlCw.includes('app.css?v=20261230uam2') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230uam1'));
         assert.ok(idxHtmlCw.includes('data-drawer-group="ops"') && idxHtmlCw.includes('data-drawer-group="analytics"') && idxHtmlCw.includes('data-drawer-group="master"'));
         assert.ok(adminHtmlCw.includes('admin-portal.css?v=20261229cwphase2') && adminHtmlCw.includes('admin-portal.js?v=20261229cwphase2'));
 

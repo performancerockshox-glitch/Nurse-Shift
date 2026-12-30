@@ -300,22 +300,54 @@ async function bootstrapApp() {
   await refreshAllCurrentUnitViews();
 }
 
+function computeUserAvatarInitial(user) {
+  const rawName = String(user?.display_name || user?.full_name || '').trim();
+  const stripped = rawName
+    .replace(/^(ศ\.ดร\.|รศ\.ดร\.|ผศ\.ดร\.|ดร\.|พว\.|นพ\.|พญ\.|ผช\.|นางสาว|น\.ส\.|นาง|นาย)\s*/i, '')
+    .trim();
+  const pickSource = stripped || String(user?.username || 'U').trim();
+  const ch = Array.from(pickSource)[0] || 'U';
+  return /^[a-z]$/i.test(ch) ? ch.toUpperCase() : ch;
+}
+
+function closeUserAvatarMenu() {
+  const wrap = document.getElementById('user-avatar-menu-wrap');
+  const trigger = document.getElementById('btn-user-avatar-menu');
+  if (wrap) wrap.classList.remove('open');
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
 function renderLoggedInUserBadge() {
   const u = state.currentUser;
   const name = u?.display_name || u?.full_name || u?.username || '-';
   const role = u?.rbac_role || '-';
+  const usernameTxt = u?.username ? `@${u.username}` : '-';
+  const initial = computeUserAvatarInitial(u);
   const drawerNameEl = document.getElementById('drawer-user-name');
   const drawerRoleEl = document.getElementById('drawer-user-role');
+  const usernameEl = document.getElementById('user-menu-username');
+  const avatarSmEl = document.getElementById('user-avatar-initial');
+  const avatarLgEl = document.getElementById('user-avatar-initial-lg');
   const acctBtn = document.getElementById('btn-open-accounts-modal');
   if (drawerNameEl) drawerNameEl.textContent = name;
   if (drawerRoleEl) drawerRoleEl.textContent = role;
+  if (usernameEl) usernameEl.textContent = usernameTxt;
+  if (avatarSmEl) avatarSmEl.textContent = initial;
+  if (avatarLgEl) avatarLgEl.textContent = initial;
   if (acctBtn) {
     acctBtn.style.display = u ? 'inline-flex' : 'none';
   }
   const canViewAudits = Boolean(window.SmartNurseUI?.isSuperAdminRole?.(u));
+  const isManager = Boolean(window.SmartNurseUI?.isManagerRole?.(u) || window.SmartNurseUI?.isAdminRole?.(u));
   document.querySelectorAll('.drawer-cmd-btn[data-tab="audits"]').forEach(btn => {
     btn.style.display = canViewAudits ? '' : 'none';
   });
+  const uamAdminLink = document.getElementById('uam-link-admin');
+  if (uamAdminLink) uamAdminLink.style.display = isManager ? 'flex' : 'none';
+  const uamAlertsBtn = document.getElementById('uam-btn-login-alerts');
+  if (uamAlertsBtn) uamAlertsBtn.style.display = canViewAudits ? 'flex' : 'none';
+  const uamAuditsBtn = document.getElementById('uam-btn-audits');
+  if (uamAuditsBtn) uamAuditsBtn.style.display = canViewAudits ? 'flex' : 'none';
 }
 
 function handleSessionExpired() {
@@ -3338,7 +3370,54 @@ function bindAuthGateEvents() {
     }
   });
 
+  document.getElementById('btn-user-avatar-menu')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wrap = document.getElementById('user-avatar-menu-wrap');
+    const trigger = document.getElementById('btn-user-avatar-menu');
+    if (!wrap) return;
+    const willOpen = !wrap.classList.contains('open');
+    wrap.classList.toggle('open', willOpen);
+    if (trigger) trigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  });
+
+  document.addEventListener('click', (e) => {
+    const wrap = document.getElementById('user-avatar-menu-wrap');
+    if (wrap && wrap.classList.contains('open') && !wrap.contains(e.target)) {
+      closeUserAvatarMenu();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeUserAvatarMenu();
+  });
+
+  document.getElementById('btn-open-accounts-modal')?.addEventListener('click', () => {
+    closeUserAvatarMenu();
+  });
+
+  document.getElementById('uam-btn-login-alerts')?.addEventListener('click', () => {
+    closeUserAvatarMenu();
+    switchMainTab('attendance-master');
+    setTimeout(() => {
+      const card = document.getElementById('card-login-email-alert-policy');
+      if (card) {
+        const body = card.querySelector('.att-master-sec-body');
+        const toggleBtn = card.querySelector('[data-att-sec-toggle]');
+        if (body) body.hidden = false;
+        card.classList.add('is-expanded');
+        if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+  });
+
+  document.getElementById('uam-btn-audits')?.addEventListener('click', () => {
+    closeUserAvatarMenu();
+    switchMainTab('audits');
+  });
+
   document.getElementById('btn-auth-logout')?.addEventListener('click', async () => {
+    closeUserAvatarMenu();
     await AuthSession.logout(state.authToken);
     state.authToken = '';
     state.currentUser = null;

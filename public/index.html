@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261230mu1" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261230mu1" />
   <link rel="stylesheet" href="/css/tokens.css?v=20261229ssot2" />
-  <link rel="stylesheet" href="/css/app.css?v=20261230modalxl1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261230uam2" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261229ssot1" />
   <link rel="stylesheet" href="/css/web-analytics.css?v=20261230golddiv3" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
@@ -372,16 +372,88 @@
       <div class="auth-user-card no-print" id="auth-user-card">
         <div class="auth-banner-left">
           <div class="auth-user-meta">
-            <strong id="drawer-user-name">-</strong>
-            <span class="auth-user-role" id="drawer-user-role">-</span>
+            <strong id="topbar-user-greeting">ระบบบริหารตารางเวรทางการพยาบาล</strong>
           </div>
         </div>
         <div class="auth-user-actions">
           <div class="live-shift-indicator" id="live-clock-badge-top">กำลังโหลดเวลา...</div>
-          <button type="button" class="btn btn-xs btn-float-blue" id="btn-open-accounts-modal" style="display:none;"
-            title="ดูและแก้ไขข้อมูลโปรไฟล์ของตนเอง">โปรไฟล์ของฉัน</button>
-          <button type="button" class="btn btn-xs q-step-minus" id="btn-auth-logout"
-            title="ออกจากระบบ">ออกจากระบบ</button>
+          <div class="user-avatar-menu-wrap" id="user-avatar-menu-wrap">
+            <button type="button" class="user-avatar-trigger" id="btn-user-avatar-menu" aria-haspopup="true"
+              aria-expanded="false" title="เมนูบัญชีผู้ใช้งาน">
+              <span class="user-avatar-circle" id="user-avatar-initial" aria-hidden="true">U</span>
+              <span class="user-avatar-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="user-avatar-dropdown" id="user-avatar-dropdown" role="menu" aria-label="เมนูบัญชีผู้ใช้งาน">
+              <div class="uam-header">
+                <div class="user-avatar-circle is-lg" id="user-avatar-initial-lg" aria-hidden="true">U</div>
+                <div class="uam-header-info">
+                  <strong class="uam-display-name" id="drawer-user-name">-</strong>
+                  <div class="uam-meta-row">
+                    <span class="uam-username" id="user-menu-username">-</span>
+                    <span class="auth-user-role uam-role-pill" id="drawer-user-role">-</span>
+                  </div>
+                  <button type="button" class="uam-edit-profile-btn" id="btn-open-accounts-modal" style="display:none;"
+                    title="ดูและแก้ไขข้อมูลโปรไฟล์ของตนเอง">แก้ไขโปรไฟล์</button>
+                </div>
+              </div>
+              <div class="uam-menu-list">
+                <a href="/nurse" class="uam-menu-item" role="menuitem">
+                  <span class="uam-item-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                      <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                    </svg>
+                  </span>
+                  <span class="uam-item-label">พอร์ทัลพยาบาล (/nurse)</span>
+                </a>
+                <a href="/admin" class="uam-menu-item" id="uam-link-admin" role="menuitem">
+                  <span class="uam-item-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                      <polyline points="9 12 11 14 15 10"></polyline>
+                    </svg>
+                  </span>
+                  <span class="uam-item-label">อนุมัติเวรมือถือ (/admin)</span>
+                </a>
+                <button type="button" class="uam-menu-item" id="uam-btn-login-alerts" role="menuitem"
+                  style="display:none;">
+                  <span class="uam-item-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                    </svg>
+                  </span>
+                  <span class="uam-item-label">แจ้งเตือนเข้าสู่ระบบทางอีเมล</span>
+                </button>
+                <button type="button" class="uam-menu-item" id="uam-btn-audits" role="menuitem" style="display:none;">
+                  <span class="uam-item-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                  </span>
+                  <span class="uam-item-label">ประวัติการจัดการ (Audit Trail)</span>
+                </button>
+              </div>
+              <div class="uam-footer">
+                <button type="button" class="uam-menu-item is-logout" id="btn-auth-logout" role="menuitem"
+                  title="ออกจากระบบ">
+                  <span class="uam-item-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                      <line x1="12" y1="2" x2="12" y2="12"></line>
+                    </svg>
+                  </span>
+                  <span class="uam-item-label">ออกจากระบบ</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <header class="stage-header no-print">
@@ -3896,7 +3968,7 @@
   <script src="/js/login-alert-policy-ui.js?v=20261230la1"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261230unitcode1"></script>
   <script src="/js/staff-accounts-ui.js?v=20261229primaryunit1"></script>
-  <script src="/js/app.js?v=20261230auditsuper1"></script>
+  <script src="/js/app.js?v=20261230uam1"></script>
 </body>
 
 </html>

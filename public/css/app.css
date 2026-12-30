@@ -4984,6 +4984,8 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
 }
 
 .auth-user-card {
+  position: relative;
+  z-index: 95;
   padding: 9px 18px 9px 26px;
   min-height: 65px;
   flex-shrink: 0;
@@ -5064,8 +5066,254 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
 .auth-user-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+/* ==================== TOP-RIGHT USER AVATAR DROPDOWN POPOVER ==================== */
+.user-avatar-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.user-avatar-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 999px;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.user-avatar-trigger:hover {
+  opacity: 0.94;
+}
+
+.user-avatar-circle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #8b21a5 0%, #6d28d9 100%);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.24), inset 0 0 0 1.5px rgba(255, 255, 255, 0.28);
+  user-select: none;
+}
+
+.user-avatar-circle.is-lg {
+  width: 58px;
+  height: 58px;
+  font-size: 26px;
+  box-shadow: 0 4px 12px rgba(109, 40, 217, 0.25);
+}
+
+.user-avatar-caret {
+  font-size: 11px;
+  line-height: 1;
+  color: #ffffff;
+  opacity: 0.92;
+  transition: transform 0.16s ease;
+}
+
+.user-avatar-menu-wrap.open .user-avatar-caret {
+  transform: rotate(180deg);
+}
+
+.user-avatar-dropdown {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  width: 300px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
+  display: none;
+  flex-direction: column;
+  z-index: 180;
+}
+
+.user-avatar-menu-wrap.open .user-avatar-dropdown {
+  display: flex;
+}
+
+.user-avatar-dropdown::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  right: 26px;
+  width: 14px;
+  height: 14px;
+  background: #ffffff;
+  border-left: 1px solid #e2e8f0;
+  border-top: 1px solid #e2e8f0;
+  transform: rotate(45deg);
+}
+
+.uam-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border-bottom: 1px solid #e2e8f0;
+  position: relative;
+  z-index: 1;
+  background: #ffffff;
+  border-radius: 12px 12px 0 0;
+}
+
+.uam-header-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.uam-display-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #334155;
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uam-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.uam-username {
+  font-size: 11.5px;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.auth-user-role.uam-role-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #0d3263;
+  background: #eff4fa;
+  border: 1px solid #cbd5e1;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.uam-edit-profile-btn {
+  margin-top: 4px;
+  border: none;
+  border-radius: 6px;
+  background: #38b87c;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.uam-edit-profile-btn:hover {
+  background: #2da16b;
+}
+
+.uam-menu-list {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+}
+
+.uam-footer {
+  border-top: 1px solid #e2e8f0;
+  padding: 8px 0;
+}
+
+.uam-menu-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 10px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.uam-menu-item:hover {
+  background: #f8fafc;
+  color: #0d3263;
+}
+
+.uam-menu-item.is-logout,
+#btn-auth-logout.uam-menu-item {
+  width: 100%;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 700;
+  transform: none;
+}
+
+.uam-menu-item.is-logout:hover,
+#btn-auth-logout.uam-menu-item:hover:not(:disabled),
+#btn-auth-logout.uam-menu-item:active:not(:disabled) {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #dc2626;
+  transform: none;
+}
+
+.uam-item-icon {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.uam-menu-item.is-logout:hover .uam-item-icon {
+  color: #dc2626;
+}
+
+.uam-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .modal-box.modal-lg.admin-accounts-modal-box {
