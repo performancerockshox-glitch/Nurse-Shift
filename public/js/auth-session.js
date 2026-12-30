@@ -1,8 +1,12 @@
 /**
  * Single Source of Truth (SSOT) — Frontend Auth Session & RBAC Helpers
+ * เชื่อมกลุ่มสิทธิ์ ROLE_GROUPS จาก window.SmartNurseSharedPolicy โดยตรง (ไม่ประกาศ Set สิทธิ์ซ้ำ)
  * ใช้ร่วมกันระหว่าง /mobile, /nurse, /admin และ / (Desktop)
  */
 (function (global) {
+  const sharedPol = global.SmartNurseSharedPolicy;
+  const roleGroups = sharedPol?.ROLE_GROUPS;
+
   const KEYS = Object.freeze({
     UNIFIED_TOKEN: 'smart_nurse_roster_auth_token_v1',
     NURSE_TOKEN: 'smart_nurse_portal_token_v1',
@@ -11,9 +15,9 @@
     DESKTOP_TOKEN: 'smart_nurse_roster_desktop_token_v1'
   });
 
-  const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'ADMIN']);
-  const MANAGER_ROLES = new Set(['SUPER_ADMIN', 'ADMIN', 'HEAD_NURSE']);
-  const SELF_SERVICE_ROLES = new Set(['NURSE', 'RN', 'PN']);
+  const ADMIN_ROLES = roleGroups.ADMIN_ROLES;
+  const MANAGER_ROLES = roleGroups.MANAGER_ROLES;
+  const SELF_SERVICE_ROLES = roleGroups.SELF_SERVICE_ROLES;
 
   function getToken() {
     const direct =

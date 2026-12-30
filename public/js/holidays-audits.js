@@ -20,7 +20,7 @@
     if (!window.SmartNurseUI?.isSuperAdminRole?.(state.currentUser)) {
       state.auditLogsList = [];
       if (el) {
-        el.innerHTML = `<div style="color:#94a3b8; text-align:center; padding:24px;">ประวัติการจัดการ (Audit Trail) ดูได้เฉพาะบัญชี SUPER_ADMIN เท่านั้น</div>`;
+        el.innerHTML = `<div class="u-color-hex-94a3b8-5dcd u-text-align-center-91a8 u-padding-24px-ddaf">ประวัติการจัดการ (Audit Trail) ดูได้เฉพาะบัญชี SUPER_ADMIN เท่านั้น</div>`;
       }
       return;
     }
@@ -39,20 +39,20 @@
     const state = deps.getState();
     const el = document.getElementById('audit-log-list');
     if (!el) return;
-    const q = String(document.getElementById('audit-search-input')?.value || '').trim().toLowerCase();
+    const searchQuery = String(document.getElementById('audit-search-input')?.value || '').trim().toLowerCase();
     const logs = (state.auditLogsList || []).filter(l => {
-      if (!q) return true;
+      if (!searchQuery) return true;
       const hay = `${l.action || ''} ${l.detail || ''} ${l.actor || ''} ${l.unit_id || ''}`.toLowerCase();
-      return hay.includes(q);
+      return hay.includes(searchQuery);
     });
     if (logs.length === 0) {
-      el.innerHTML = `<div style="color:#94a3b8; text-align:center; padding:24px;">${q ? 'ไม่พบประวัติการดำเนินการที่ตรงกับคำค้นหา' : 'ยังไม่มีประวัติการดำเนินการ'}</div>`;
+      el.innerHTML = `<div class="u-color-hex-94a3b8-5dcd u-text-align-center-91a8 u-padding-24px-ddaf">${searchQuery ? 'ไม่พบประวัติการดำเนินการที่ตรงกับคำค้นหา' : 'ยังไม่มีประวัติการดำเนินการ'}</div>`;
       return;
     }
     el.innerHTML = logs.map(l => `
-      <div style="padding:8px 2px; border-bottom:1px solid #e2e8f0; font-size:12.5px; display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
-        <div><strong style="color:#1e293b;">[${deps.esc(l.action)}]</strong> ${deps.esc(deps.formatDisplayTextDates(l.detail))} <span style="color:#64748b;">— โดย ${deps.esc(l.actor)}</span></div>
-        <div style="color:#64748b; white-space:nowrap; font-size:12px;">${deps.esc(deps.formatDateTimeDMY(l.created_at))}</div>
+      <div class="u-padding-8px-2px-40e4 u-border-bottom-1px-solid-e2e8f0-4976 u-font-size-12-5px-6750 u-justify-content-space-between-a562 u-align-items-flex-start-0486 u-gap-12px-ed7b" style="display:flex;">
+        <div><strong class="u-color-hex-1e293b-4979">[${deps.esc(l.action)}]</strong> ${deps.esc(deps.formatDisplayTextDates(l.detail))} <span class="u-color-hex-64748b-0640">— โดย ${deps.esc(l.actor)}</span></div>
+        <div class="u-color-hex-64748b-0640 u-white-space-nowrap-86ab u-font-size-12px-6cb2">${deps.esc(deps.formatDateTimeDMY(l.created_at))}</div>
       </div>
     `).join('');
   }
@@ -66,7 +66,7 @@
     const yearHolidays = (state.holidays || []).filter(h => !activeYear || String(h.holiday_date).startsWith(`${activeYear}-`));
     if (yearHolidays.length === 0) {
       const activeYearBe = activeYear ? Number(activeYear) + 543 : '';
-      tbody.innerHTML = `<tr><td colspan="5" class="text-center" style="color:#94a3b8; padding:18px;">ไม่พบรายการวันหยุดในปี พ.ศ. ${deps.esc(activeYearBe)} — กดปุ่มซิงก์หรือเพิ่มวันหยุดด้านบน</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="text-center u-color-hex-94a3b8-5dcd u-padding-18px-8e11">ไม่พบรายการวันหยุดในปี พ.ศ. ${deps.esc(activeYearBe)} — กดปุ่มซิงก์หรือเพิ่มวันหยุดด้านบน</td></tr>`;
       return;
     }
     const typeLabelMap = {
@@ -83,10 +83,10 @@
       const inCurMonth = state.currentMonth && String(h.holiday_date).startsWith(`${state.currentMonth}-`);
       return `
         <tr style="${inCurMonth ? 'background:#fffbeb;' : ''}">
-          <td><strong>${deps.esc(deps.formatDMY(h.holiday_date))}</strong>${inCurMonth ? '<br><small style="color:#d97706;font-weight:700;">(เดือนนี้)</small>' : ''}</td>
+          <td><strong>${deps.esc(deps.formatDMY(h.holiday_date))}</strong>${inCurMonth ? '<br><small class="u-color-hex-d97706-488b u-font-weight-700-e3ec">(เดือนนี้)</small>' : ''}</td>
           <td>🇹🇭 <strong>${deps.esc(h.holiday_name_th)}</strong></td>
           <td>${deps.esc(typeLabelMap[h.holiday_type] || h.holiday_type)}</td>
-          <td><small style="color:#64748b;">${deps.esc(srcLabelMap[h.source] || h.source)}</small></td>
+          <td><small class="u-color-hex-64748b-0640">${deps.esc(srcLabelMap[h.source] || h.source)}</small></td>
           <td class="text-center">
             <button type="button" class="btn btn-xs q-step-minus" onclick="window.removeThaiHoliday('${deps.esc(h.holiday_date)}')">ลบ</button>
           </td>

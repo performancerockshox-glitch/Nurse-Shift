@@ -73,6 +73,9 @@
   --muted: #64748b;
 
   /* Brand & Semantic Colors */
+  --brand-navy: #0d3263;
+  --brand-navy-light: #103b73;
+  --brand-gold-divider: #ad841f;
   --primary: #0284c7;
   --primary-dark: #0369a1;
   --primary-soft: #eff6ff;

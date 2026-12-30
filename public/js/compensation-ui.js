@@ -31,7 +31,7 @@
       const codeEsc = deps.esc(sh.shift_code);
       const timeHint = (sh.start_time && sh.end_time) ? `${sh.start_time} – ${sh.end_time} น.` : '';
       return `
-        <div class="rate-section-box" data-extra-shift-rate-code="${codeEsc}" style="padding-top:12px;">
+        <div class="rate-section-box u-padding-top-12px-c1ff" data-extra-shift-rate-code="${codeEsc}">
           <div class="rate-section-head">
             <span class="rate-shift-title" style="color:${deps.esc(sh.badge_color || '#0369a1')};">เวร ${codeEsc} — ${deps.esc(sh.shift_name_th)}${timeHint ? ` (${deps.esc(timeHint)})` : ''}</span>
             <span class="rate-unit-hint">บาท / กะ (${Number(sh.hours_count || 8)} ชม.)</span>
@@ -76,7 +76,7 @@
     const shiftD = (state.shifts || []).find(s => s.shift_code === 'D') || {};
     const shiftN = (state.shifts || []).find(s => s.shift_code === 'N') || {};
     const defComp = POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
-    const cp = state.compensationPolicy || {};
+    const compPolicy = state.compensationPolicy || {};
     const readNum = (id, fallback) => {
       if (!fromFormInputs) return Number(fallback || 0);
       const el = document.getElementById(id);
@@ -90,30 +90,30 @@
     const nPn = readNum('rate-n-pn', shiftN.pn_allowance_rate ?? 0);
     const nRnOt = readNum('rate-n-rn-ot', shiftN.rn_ot_rate ?? 0);
     const nPnOt = readNum('rate-n-pn-ot', shiftN.pn_ot_rate ?? 0);
-    const rnIc = readNum('comp-rn-incharge', cp.rn_in_charge_rate ?? defComp.rn_in_charge_rate);
-    const pnIc = readNum('comp-pn-incharge', cp.pn_in_charge_rate ?? defComp.pn_in_charge_rate);
-    const stdHrs = Math.max(1, readNum('comp-std-hours', cp.std_hours_per_day ?? defComp.std_hours_per_day));
+    const rnIc = readNum('comp-rn-incharge', compPolicy.rn_in_charge_rate ?? defComp.rn_in_charge_rate);
+    const pnIc = readNum('comp-pn-incharge', compPolicy.pn_in_charge_rate ?? defComp.pn_in_charge_rate);
+    const stdHrs = Math.max(1, readNum('comp-std-hours', compPolicy.std_hours_per_day ?? defComp.std_hours_per_day));
     const otStackEl = document.getElementById('comp-ot-stack-mode');
     const holModeEl = document.getElementById('comp-holiday-pay-mode');
     const otCalcModeEl = document.getElementById('comp-ot-calc-mode');
     const otStack = fromFormInputs && otStackEl
       ? otStackEl.value === '1'
-      : Boolean(cp.ot_stack_shift_allowance ?? defComp.ot_stack_shift_allowance);
+      : Boolean(compPolicy.ot_stack_shift_allowance ?? defComp.ot_stack_shift_allowance);
     const holidayPayMode = fromFormInputs && holModeEl
       ? (holModeEl.value === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT')
-      : ((cp.holiday_pay_mode || defComp.holiday_pay_mode) === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT');
+      : ((compPolicy.holiday_pay_mode || defComp.holiday_pay_mode) === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT');
     const otCalcMode = fromFormInputs && otCalcModeEl
       ? (otCalcModeEl.value === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG')
-      : ((cp.ot_calc_mode || defComp.ot_calc_mode) === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG');
+      : ((compPolicy.ot_calc_mode || defComp.ot_calc_mode) === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG');
     return { dRn, dPn, dRnOt, dPnOt, nRn, nPn, nRnOt, nPnOt, rnIc, pnIc, stdHrs, otStack, holidayPayMode, otCalcMode };
   }
 
   function buildCompensationFormulaHtml(snap) {
     const state = deps.getState();
     const fmt = (n) => Number(n || 0).toLocaleString();
-    const ev = state.rosterData?.evaluation || {};
-    const stdWorkdays = Number(ev.standardWorkdays || 0);
-    const stdMonthlyHours = Number(ev.standardMonthlyHours || 0);
+    const evalData = state.rosterData?.evaluation || {};
+    const stdWorkdays = Number(evalData.standardWorkdays || 0);
+    const stdMonthlyHours = Number(evalData.standardMonthlyHours || 0);
     const stdMonthHint = stdWorkdays > 0
       ? `เดือน ${deps.formatThaiMonthLabel(state.currentMonth)}: ${stdWorkdays} วันทำการ × ${snap.stdHrs} ชม. = <strong>${stdMonthlyHours} ชม.</strong>`
       : `(จำนวนวันในเดือน − ส.-อา. − วันหยุดไทย) × ${snap.stdHrs} ชม.`;
@@ -179,7 +179,7 @@
         </div>
       </div>
       <div class="formula-example-bar">
-        <div style="font-weight:700; color:#0f172a;">ตัวอย่างยอดค่าตอบแทนต่อ 1 กะ (ยังไม่รวมค่าอาหาร):</div>
+        <div class="u-font-weight-700-e3ec u-color-hex-0f172a-46ba">ตัวอย่างยอดค่าตอบแทนต่อ 1 กะ (ยังไม่รวมค่าอาหาร):</div>
         <div class="formula-example-row">
           <span class="formula-chip"><strong class="rn">RN</strong> ปกติ: D = ${fmt(snap.dRn)} บาท | Di${starIconHtml}= ${fmt(snap.dRn + snap.rnIc)} บาท | N = ${fmt(snap.nRn)} บาท | Ni${starIconHtml}= ${fmt(snap.nRn + snap.rnIc)} บาท</span>
         </div>
@@ -216,7 +216,7 @@
       const modeLabel = snap.holidayPayMode === 'EXPLICIT_OT_ONLY' ? `OT เฉพาะติ๊ก ${thunderIco}` : 'วันหยุดคิด OT อัตโนมัติ';
       const stackLabel = snap.otStack ? 'OT+ค่าผลัด' : 'เรต OT รวม';
       const starIco = ICONS.starImg(13, 'vertical-align:-0.16em; margin:0 2px;');
-      staffSummaryEl.innerHTML = `RN: D <strong>${snap.dRn.toLocaleString()} บาท</strong> / N <strong>${snap.nRn.toLocaleString()} บาท</strong> / <span style="color:#ffcc00; font-weight:700;">OT ${snap.dRnOt.toLocaleString()} บาท</span> / ${starIco}<strong>${snap.rnIc.toLocaleString()} บาท</strong> &nbsp;|&nbsp; PN: D <strong>${snap.dPn.toLocaleString()} บาท</strong> / N <strong>${snap.nPn.toLocaleString()} บาท</strong> / <span style="color:#ffcc00; font-weight:700;">OT ${snap.dPnOt.toLocaleString()} บาท</span> &nbsp;•&nbsp; <span style="color:#0369a1; font-weight:700;">${stackLabel} • ${modeLabel}</span>`;
+      staffSummaryEl.innerHTML = `RN: D <strong>${snap.dRn.toLocaleString()} บาท</strong> / N <strong>${snap.nRn.toLocaleString()} บาท</strong> / <span class="u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">OT ${snap.dRnOt.toLocaleString()} บาท</span> / ${starIco}<strong>${snap.rnIc.toLocaleString()} บาท</strong> &nbsp;|&nbsp; PN: D <strong>${snap.dPn.toLocaleString()} บาท</strong> / N <strong>${snap.nPn.toLocaleString()} บาท</strong> / <span class="u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">OT ${snap.dPnOt.toLocaleString()} บาท</span> &nbsp;•&nbsp; <span class="u-color-hex-0369a1-15cd u-font-weight-700-e3ec">${stackLabel} • ${modeLabel}</span>`;
     }
     const staffDetailBody = document.getElementById('staff-formula-detail-body');
     if (staffDetailBody) staffDetailBody.innerHTML = html;
@@ -265,7 +265,7 @@
     const formEl = document.getElementById('form-meal-group');
     if (formEl) formEl.style.display = isAdmin ? '' : 'none';
     if (groups.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="text-center" style="color:#64748b; padding:16px;">ยังไม่มีกลุ่มค่าอาหาร — สามารถเพิ่มกลุ่มได้จากฟอร์มด้านบน</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center u-color-hex-64748b-0640 u-padding-16px-287f">ยังไม่มีกลุ่มค่าอาหาร — สามารถเพิ่มกลุ่มได้จากฟอร์มด้านบน</td></tr>';
       renderCompensationFormulaGuides(false);
       return;
     }
@@ -275,12 +275,12 @@
         <td class="text-right">${Number(g.day_rate || 0).toLocaleString()} บาท</td>
         <td class="text-right">${Number(g.night_rate || 0).toLocaleString()} บาท</td>
         <td class="text-center"><strong>${Number(g.staff_count || 0)}</strong> คน</td>
-        <td style="color:#475569; font-size:12.5px;">${deps.esc(g.description || '-')}</td>
+        <td class="u-color-hex-475569-0c43 u-font-size-12-5px-6750">${deps.esc(g.description || '-')}</td>
         <td class="text-center">
           ${isAdmin ? `
             <button type="button" class="btn btn-xs btn-float-blue" onclick="window.editMealGroup('${deps.esc(g.group_id)}')">แก้ไข</button>
             <button type="button" class="btn btn-xs q-step-minus" onclick="window.deleteMealGroup('${deps.esc(g.group_id)}')">ลบ</button>
-          ` : '<span style="color:#94a3b8; font-size:12px;">ดูอย่างเดียว</span>'}
+          ` : '<span class="u-color-hex-94a3b8-5dcd u-font-size-12px-6cb2">ดูอย่างเดียว</span>'}
         </td>
       </tr>
     `).join('');
@@ -298,16 +298,16 @@
     const state = deps.getState();
     const container = document.getElementById('bulk-mg-staff-list');
     if (!container) return;
-    const q = String(document.getElementById('bulk-mg-search')?.value || '').trim().toLowerCase();
+    const searchQuery = String(document.getElementById('bulk-mg-search')?.value || '').trim().toLowerCase();
     const unitNameMap = Object.fromEntries((state.allUnits || state.units || []).map(u => [u.unit_id, u.unit_name]));
     const groupNameMap = Object.fromEntries((state.mealGroups || []).map(g => [g.group_id, g.group_name]));
     const filtered = bulkMealStaffCache.filter(s => {
-      if (!q) return true;
+      if (!searchQuery) return true;
       const uName = unitNameMap[s.primary_unit_id] || '';
-      return `${s.full_name} ${s.nickname || ''} ${s.employee_code} ${s.staff_type} ${uName}`.toLowerCase().includes(q);
+      return `${s.full_name} ${s.nickname || ''} ${s.employee_code} ${s.staff_type} ${uName}`.toLowerCase().includes(searchQuery);
     });
     if (filtered.length === 0) {
-      container.innerHTML = '<div style="text-align:center; color:#64748b; padding:16px;">ไม่พบบุคลากรที่ตรงกับคำค้นหา</div>';
+      container.innerHTML = '<div class="u-text-align-center-91a8 u-color-hex-64748b-0640 u-padding-16px-287f">ไม่พบบุคลากรที่ตรงกับคำค้นหา</div>';
       updateBulkMealSelectedCount();
       return;
     }
@@ -316,10 +316,10 @@
       const curGroup = s.meal_group_id ? (groupNameMap[s.meal_group_id] || s.meal_group_id) : 'เรตมาตรฐานกลาง';
       const roleColor = s.staff_type === 'RN' ? '#3730a3' : '#047857';
       return `
-        <label class="assign-staff-item" style="margin:0; background:#ffffff;">
+        <label class="assign-staff-item u-margin-0-1169 u-background-hex-ffffff-60b3">
           <input type="checkbox" value="${deps.esc(s.staff_id)}" onchange="window.updateBulkMealSelectedCount()" />
           <span style="font-weight:700; color:${roleColor}; min-width:28px;">${deps.esc(s.staff_type)}</span>
-          <span class="assign-staff-meta" style="flex:1;">
+          <span class="assign-staff-meta u-flex-1-9744">
             <strong>${deps.esc(s.full_name)}${s.nickname ? ` (${deps.esc(s.nickname)})` : ''}</strong>
             <small>${deps.esc(s.employee_code)} • ${deps.esc(uName)}</small>
           </span>
@@ -346,15 +346,15 @@
 
     window.editMealGroup = function (groupId) {
       const state = deps.getState();
-      const g = (state.mealGroups || []).find(x => x.group_id === groupId);
-      if (!g) return;
-      document.getElementById('mg-edit-id').value = g.group_id;
-      document.getElementById('mg-name').value = g.group_name || '';
-      document.getElementById('mg-day-rate').value = g.day_rate ?? 0;
-      document.getElementById('mg-night-rate').value = g.night_rate ?? 0;
-      document.getElementById('mg-desc').value = g.description || '';
+      const mealGroup = (state.mealGroups || []).find(x => x.group_id === groupId);
+      if (!mealGroup) return;
+      document.getElementById('mg-edit-id').value = mealGroup.group_id;
+      document.getElementById('mg-name').value = mealGroup.group_name || '';
+      document.getElementById('mg-day-rate').value = mealGroup.day_rate ?? 0;
+      document.getElementById('mg-night-rate').value = mealGroup.night_rate ?? 0;
+      document.getElementById('mg-desc').value = mealGroup.description || '';
       const titleEl = document.getElementById('mg-form-title');
-      if (titleEl) titleEl.textContent = `แก้ไขกลุ่มค่าอาหาร: ${g.group_name}`;
+      if (titleEl) titleEl.textContent = `แก้ไขกลุ่มค่าอาหาร: ${mealGroup.group_name}`;
       const cancelBtn = document.getElementById('btn-cancel-meal-group');
       if (cancelBtn) cancelBtn.style.display = 'inline-flex';
       document.getElementById('mg-name')?.focus();
@@ -362,16 +362,16 @@
 
     window.deleteMealGroup = async function (groupId) {
       const state = deps.getState();
-      const g = (state.mealGroups || []).find(x => x.group_id === groupId);
-      if (!g) return;
-      if (!confirm(`ยืนยันการลบกลุ่มค่าอาหาร "${g.group_name}"?\nบุคลากรในกลุ่มนี้ (${g.staff_count || 0} คน) จะถูกปรับกลับไปใช้เรตค่าอาหารมาตรฐานกลาง`)) return;
+      const mealGroup = (state.mealGroups || []).find(x => x.group_id === groupId);
+      if (!mealGroup) return;
+      if (!confirm(`ยืนยันการลบกลุ่มค่าอาหาร "${mealGroup.group_name}"?\nบุคลากรในกลุ่มนี้ (${mealGroup.staff_count || 0} คน) จะถูกปรับกลับไปใช้เรตค่าอาหารมาตรฐานกลาง`)) return;
       try {
         const res = await deps.api(`/api/meal-groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
         state.mealGroups = res.mealGroups || [];
         resetMealGroupForm();
         renderMealGroupSelectors();
         renderMealGroupsTable();
-        deps.showToast(`ลบกลุ่มค่าอาหาร "${g.group_name}" เรียบร้อยแล้ว`, 'success');
+        deps.showToast(`ลบกลุ่มค่าอาหาร "${mealGroup.group_name}" เรียบร้อยแล้ว`, 'success');
         if (state.currentUnitId) await deps.refreshAllCurrentUnitViews();
       } catch (err) {
         deps.showToast(`⛔ ${err.message}`, 'error');

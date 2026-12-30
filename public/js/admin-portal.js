@@ -39,6 +39,8 @@ const adminState = {
 };
 
 const {
+  RBAC_ROLES,
+  SWAP_STATUS,
   ICONS,
   SWAP_STATUS_LABELS,
   REQUEST_TYPE_LABELS,
@@ -68,9 +70,9 @@ function formatCreatedTime(iso) {
   if (!iso) return '-';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  const d = dt.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  const t = dt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
-  return `${d} ${t} น.`;
+  const dateLabel = dt.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const timeLabel = dt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `${dateLabel} ${timeLabel} น.`;
 }
 
 const adminApi = window.SmartNurseUI.createApiClient({
@@ -88,15 +90,15 @@ async function initAdminPortal() {
     adminState.authToken = getUnifiedAdminToken();
     const meHeaders = adminState.authToken ? { Authorization: `Bearer ${adminState.authToken}` } : {};
     const meRes = await fetch('/api/auth/me', { credentials: 'same-origin', headers: meHeaders });
-    const me = await meRes.json().catch(() => ({}));
+    const meData = await meRes.json().catch(() => ({}));
 
-    if (!me.authenticated || !me.user) {
+    if (!meData.authenticated || !meData.user) {
       await redirectAdminToLogin();
       return;
     }
 
-    if (!ADMIN_MANAGER_ROLES.has(me.user.rbac_role)) {
-      if (me.user.staff_id) {
+    if (!ADMIN_MANAGER_ROLES.has(meData.user.rbac_role)) {
+      if (meData.user.staff_id) {
         window.location.replace('/nurse');
       } else {
         await redirectAdminToLogin('unlinked');
@@ -115,7 +117,7 @@ async function initAdminPortal() {
 
     const switchNurseBtn = document.getElementById('admin-btn-switch-nurse');
     if (switchNurseBtn) {
-      switchNurseBtn.style.display = me.user.staff_id ? 'inline-flex' : 'none';
+      switchNurseBtn.style.display = meData.user.staff_id ? 'inline-flex' : 'none';
     }
 
     const roleLabels = {
@@ -123,7 +125,7 @@ async function initAdminPortal() {
       ADMIN: 'ADMIN',
       HEAD_NURSE: 'HEAD NURSE'
     };
-    const scope = Array.isArray(me.user.abac_unit_scope) ? me.user.abac_unit_scope : [];
+    const scope = Array.isArray(meData.user.abac_unit_scope) ? meData.user.abac_unit_scope : [];
     const savedUnit = (() => {
       try {
         const raw = localStorage.getItem(ADMIN_SESSION_KEY);
@@ -133,17 +135,17 @@ async function initAdminPortal() {
       }
     })();
 
-    let preferredUnit = savedUnit || scope[0] || me.user.primary_unit_id || dir.units[0]?.unit_id || '';
-    if (me.user.rbac_role === 'HEAD_NURSE' && scope.length > 0 && !scope.includes(preferredUnit)) {
+    let preferredUnit = savedUnit || scope[0] || meData.user.primary_unit_id || dir.units[0]?.unit_id || '';
+    if (meData.user.rbac_role === RBAC_ROLES.HEAD_NURSE && scope.length > 0 && !scope.includes(preferredUnit)) {
       preferredUnit = scope[0];
     }
 
     adminState.profile = {
-      staff_id: me.user.staff_id || me.user.auth_id || me.user.username,
-      full_name: me.user.display_name || me.user.username || 'หัวหน้าพยาบาล',
-      role_label: roleLabels[me.user.rbac_role] || me.user.rbac_role,
-      rbac_role: me.user.rbac_role,
-      primary_unit_id: me.user.primary_unit_id || scope[0] || '',
+      staff_id: meData.user.staff_id || meData.user.auth_id || meData.user.username,
+      full_name: meData.user.display_name || meData.user.username || 'หัวหน้าพยาบาล',
+      role_label: roleLabels[meData.user.rbac_role] || meData.user.rbac_role,
+      rbac_role: meData.user.rbac_role,
+      primary_unit_id: meData.user.primary_unit_id || scope[0] || '',
       abac_unit_scope: scope
     };
     adminState.unitId = preferredUnit;
@@ -235,10 +237,10 @@ async function loadAdminDashboard() {
 }
 
 function renderHeaderAndKpis() {
-  const d = adminState.dashboard;
-  if (!d) return;
+  const dashData = adminState.dashboard;
+  if (!dashData) return;
 
-  document.getElementById('admin-unit-subtitle').textContent = d.unit ? d.unit.unit_name : 'ยังไม่มีหอผู้ป่วยในระบบ';
+  document.getElementById('admin-unit-subtitle').textContent = dashData.unit ? dashData.unit.unit_name : 'ยังไม่มีหอผู้ป่วยในระบบ';
 
   // Mobile Hero Card
   const mGreet = document.getElementById('admin-mobile-greeting');
@@ -249,40 +251,40 @@ function renderHeaderAndKpis() {
   if (mToday) mToday.textContent = formatThaiShortToday();
   const mRoleDot = document.getElementById('admin-mobile-role-dot');
   if (mRoleDot) {
-    const rl = adminState.profile?.rbac_role === 'HEAD_NURSE' ? 'HN' : 'ADM';
-    mRoleDot.textContent = rl;
+    const roleShort = adminState.profile?.rbac_role === RBAC_ROLES.HEAD_NURSE ? 'HN' : 'ADM';
+    mRoleDot.textContent = roleShort;
   }
   const mMonthLabel = document.getElementById('admin-mobile-month-label');
-  if (mMonthLabel) mMonthLabel.textContent = formatMonthLabel(d.month);
+  if (mMonthLabel) mMonthLabel.textContent = formatMonthLabel(dashData.month);
 
   const monthInp = document.getElementById('admin-input-month');
   if (monthInp) {
-    monthInp.value = d.month;
-    if (d.horizon?.maxAllowedMonth) monthInp.max = d.horizon.maxAllowedMonth;
+    monthInp.value = dashData.month;
+    if (dashData.horizon?.maxAllowedMonth) monthInp.max = dashData.horizon.maxAllowedMonth;
     else monthInp.removeAttribute('max');
   }
 
   const unitSel = document.getElementById('admin-unit-select');
   const mobileUnitSel = document.getElementById('admin-mobile-unit-select');
   const abacScope = Array.isArray(adminState.profile?.abac_unit_scope) ? adminState.profile.abac_unit_scope : [];
-  const visibleUnits = (adminState.profile?.rbac_role === 'HEAD_NURSE' && abacScope.length > 0)
-    ? (d.units || []).filter(u => abacScope.includes(u.unit_id))
-    : (d.units || []);
+  const visibleUnits = (adminState.profile?.rbac_role === RBAC_ROLES.HEAD_NURSE && abacScope.length > 0)
+    ? (dashData.units || []).filter(u => abacScope.includes(u.unit_id))
+    : (dashData.units || []);
   const unitOptionsHtml = visibleUnits.length === 0
     ? `<option value="">ยังไม่มีหอผู้ป่วย (กรุณาเพิ่มที่หน้าหลัก)</option>`
     : visibleUnits.map(u => {
       const pendTxt = u.pending_count > 0 ? ` (รอ ${u.pending_count})` : '';
-      return `<option value="${esc(u.unit_id)}" ${u.unit_id === d.unit?.unit_id ? 'selected' : ''}>${esc(u.unit_name)}${pendTxt}</option>`;
+      return `<option value="${esc(u.unit_id)}" ${u.unit_id === dashData.unit?.unit_id ? 'selected' : ''}>${esc(u.unit_name)}${pendTxt}</option>`;
     }).join('');
   if (unitSel) unitSel.innerHTML = unitOptionsHtml;
   if (mobileUnitSel) mobileUnitSel.innerHTML = unitOptionsHtml;
 
-  const c = d.counts || {};
-  document.getElementById('kpi-pending-val').textContent = String(c.pending || 0);
-  document.getElementById('kpi-approved-val').textContent = String(c.approved || 0);
-  document.getElementById('kpi-closed-val').textContent = String((c.rejected || 0) + (c.cancelled || 0));
+  const countsSummary = dashData.counts || {};
+  document.getElementById('kpi-pending-val').textContent = String(countsSummary.pending || 0);
+  document.getElementById('kpi-approved-val').textContent = String(countsSummary.approved || 0);
+  document.getElementById('kpi-closed-val').textContent = String((countsSummary.rejected || 0) + (countsSummary.cancelled || 0));
 
-  const crit = d.evaluationSummary?.criticalCount || 0;
+  const crit = dashData.evaluationSummary?.criticalCount || 0;
   const safetyValEl = document.getElementById('kpi-safety-val');
   safetyValEl.textContent = crit === 0 ? 'ผ่าน' : `${crit} จุด`;
   safetyValEl.style.color = crit === 0 ? '#166534' : '#dc2626';
@@ -290,8 +292,8 @@ function renderHeaderAndKpis() {
   for (const id of ['admin-badge-desktop', 'admin-nav-badge-pending', 'admin-badge-seg']) {
     const badge = document.getElementById(id);
     if (!badge) continue;
-    badge.style.display = (c.pending || 0) > 0 ? 'inline-flex' : 'none';
-    badge.textContent = String(c.pending || 0);
+    badge.style.display = (countsSummary.pending || 0) > 0 ? 'inline-flex' : 'none';
+    badge.textContent = String(countsSummary.pending || 0);
   }
   renderAdminAccountPanel();
 }
@@ -299,15 +301,15 @@ function renderHeaderAndKpis() {
 function renderAdminAccountPanel() {
   const container = document.getElementById('admin-account-body');
   if (!container) return;
-  const p = adminState.profile || {};
+  const profileData = adminState.profile || {};
   const unitName = adminState.dashboard?.unit?.unit_name || '-';
-  const hasStaffId = Boolean(p.staff_id && !String(p.staff_id).startsWith('ADMIN'));
+  const hasStaffId = Boolean(profileData.staff_id && !String(profileData.staff_id).startsWith('ADMIN'));
 
   container.innerHTML = `
     <div class="account-profile-banner">
-      <div style="font-size:15.5px; font-weight:700; color:#0f172a;">${esc(p.full_name || 'หัวหน้าพยาบาล')}</div>
-      <div style="font-size:12.5px; color:#475569; margin-top:2px;">${esc(unitName)}</div>
-      <div style="font-size:11.5px; color:#0f766e; font-weight:700; margin-top:2px;">${esc(p.role_label || 'HEAD NURSE')}</div>
+      <div class="u-font-size-15-5px-aebf u-font-weight-700-e3ec u-color-hex-0f172a-46ba">${esc(profileData.full_name || 'หัวหน้าพยาบาล')}</div>
+      <div class="u-font-size-12-5px-6750 u-color-hex-475569-0c43 u-margin-top-2px-7a21">${esc(unitName)}</div>
+      <div class="u-font-size-11-5px-1ca9 u-color-hex-0f766e-96ca u-font-weight-700-e3ec u-margin-top-2px-7a21">${esc(profileData.role_label || 'HEAD NURSE')}</div>
     </div>
     <div class="account-menu-list">
       <button type="button" class="account-action-btn primary" id="admin-acc-refresh">
@@ -369,12 +371,12 @@ function renderActivePanel() {
 }
 
 function filterSwapsList(swaps) {
-  const q = adminState.searchQuery.trim().toLowerCase();
+  const searchQuery2 = adminState.searchQuery.trim().toLowerCase();
   return swaps.filter(sw => {
     if (adminState.typeFilter !== 'ALL' && sw.request_type !== adminState.typeFilter) return false;
-    if (!q) return true;
+    if (!searchQuery2) return true;
     const hay = `${sw.swap_id} ${sw.requester_name} ${sw.target_name} ${sw.requester_date} ${formatDMY(sw.requester_date)} ${sw.requester_shift_code} ${sw.reason}`.toLowerCase();
-    return hay.includes(q);
+    return hay.includes(searchQuery2);
   });
 }
 
@@ -420,9 +422,9 @@ function formatRequestShiftSummary(sw) {
 }
 
 function renderPendingQueue() {
-  const d = adminState.dashboard;
-  if (!d) return;
-  const allPending = (d.swaps || []).filter(sw => sw.status === 'PENDING');
+  const dashData = adminState.dashboard;
+  if (!dashData) return;
+  const allPending = (dashData.swaps || []).filter(sw => sw.status === SWAP_STATUS.PENDING);
   const filtered = filterSwapsList(allPending);
 
   const safePending = allPending.filter(sw => sw.can_approve);
@@ -443,8 +445,8 @@ function renderPendingQueue() {
   box.innerHTML = filtered.map(sw => {
     const roleCls = sw.requester_type === 'PN' ? 'pn' : 'rn';
     const summary = formatRequestShiftSummary(sw);
-    const fq = sw.fifo_queue;
-    const isWaitlist = fq && fq.queue_status === 'WAITLIST';
+    const fifoInfo = sw.fifo_queue;
+    const isWaitlist = fifoInfo && fifoInfo.queue_status === 'WAITLIST';
     const preCheckHtml = sw.can_approve
       ? `<div class="req-quota-check ${isWaitlist ? 'blocked' : 'safe'}">
           <span>${esc(sw.quota_snapshot || 'ผ่านเกณฑ์ความปลอดภัย')}</span>
@@ -474,7 +476,7 @@ function renderPendingQueue() {
 
         <div class="req-meta-row">
           <div>เหตุผล: ${esc(sw.reason || '-')}</div>
-          <div style="font-size:12px; color:#64748b;">รหัส ${esc(sw.swap_id)} • ยื่นเมื่อ ${esc(formatCreatedTime(sw.created_at))}</div>
+          <div class="u-font-size-12px-6cb2 u-color-hex-64748b-0640">รหัส ${esc(sw.swap_id)} • ยื่นเมื่อ ${esc(formatCreatedTime(sw.created_at))}</div>
         </div>
 
         ${preCheckHtml}
@@ -493,9 +495,9 @@ function renderPendingQueue() {
 }
 
 function renderHistoryList() {
-  const d = adminState.dashboard;
-  if (!d) return;
-  let items = d.swaps || [];
+  const dashData = adminState.dashboard;
+  if (!dashData) return;
+  let items = dashData.swaps || [];
   if (adminState.historyStatusFilter !== 'ALL') {
     items = items.filter(sw => sw.status === adminState.historyStatusFilter);
   }
@@ -532,7 +534,7 @@ function renderHistoryList() {
 
         <div class="req-meta-row">
           <div>เหตุผล: ${esc(sw.reason || '-')}</div>
-          ${sw.reviewed_at ? `<div style="font-size:12px; color:#64748b;">พิจารณาโดย: ${esc(sw.reviewed_by || '-')} • ${esc(formatCreatedTime(sw.reviewed_at))}${sw.review_note ? ` • หมายเหตุ: ${esc(sw.review_note)}` : ''}</div>` : ''}
+          ${sw.reviewed_at ? `<div class="u-font-size-12px-6cb2 u-color-hex-64748b-0640">พิจารณาโดย: ${esc(sw.reviewed_by || '-')} • ${esc(formatCreatedTime(sw.reviewed_at))}${sw.review_note ? ` • หมายเหตุ: ${esc(sw.review_note)}` : ''}</div>` : ''}
         </div>
       </article>
     `;
@@ -540,16 +542,16 @@ function renderHistoryList() {
 }
 
 function renderDailyOverview() {
-  const d = adminState.dashboard;
-  if (!d) return;
-  const ev = d.evaluationSummary || { criticalCount: 0, warningCount: 0, isSafeToPublish: true };
-  document.getElementById('daily-banner-title').textContent = `สถานะตารางเวร ${formatMonthLabel(d.month)}`;
-  document.getElementById('daily-banner-sub').textContent = ev.criticalCount === 0
-    ? `ผ่านเกณฑ์ความปลอดภัย (0 จุดวิกฤต • แจ้งเตือน ${ev.warningCount} จุด)`
-    : `พบจุดวิกฤต ${ev.criticalCount} จุด (แนะนำแก้ไขบนตารางรวมก่อนประกาศ)`;
+  const dashData = adminState.dashboard;
+  if (!dashData) return;
+  const evalData = dashData.evaluationSummary || { criticalCount: 0, warningCount: 0, isSafeToPublish: true };
+  document.getElementById('daily-banner-title').textContent = `สถานะตารางเวร ${formatMonthLabel(dashData.month)}`;
+  document.getElementById('daily-banner-sub').textContent = evalData.criticalCount === 0
+    ? `ผ่านเกณฑ์ความปลอดภัย (0 จุดวิกฤต • แจ้งเตือน ${evalData.warningCount} จุด)`
+    : `พบจุดวิกฤต ${evalData.criticalCount} จุด (แนะนำแก้ไขบนตารางรวมก่อนประกาศ)`;
 
   const box = document.getElementById('admin-daily-list');
-  const rows = d.dailyOverview || [];
+  const rows = dashData.dailyOverview || [];
   if (rows.length === 0) {
     box.innerHTML = `<div class="empty-state">ยังไม่มีข้อมูลตารางเวรในเดือนนี้</div>`;
     return;
@@ -600,13 +602,13 @@ window.approveSwapMobile = async function (swapId) {
 };
 
 window.openRejectModal = function (swapId) {
-  const sw = (adminState.dashboard?.swaps || []).find(s => s.swap_id === swapId);
-  if (!sw) return;
+  const swapRec = (adminState.dashboard?.swaps || []).find(s => s.swap_id === swapId);
+  if (!swapRec) return;
   adminState.pendingRejectSwapId = swapId;
-  const sum = formatRequestShiftSummary(sw);
+  const sum = formatRequestShiftSummary(swapRec);
   document.getElementById('reject-target-summary').innerHTML = `
-    <strong>${esc(sw.requester_name)}</strong> (${esc(sw.requester_type)})<br>
-    ${esc(describeRequestType(sw.request_type))} • ${sum.dateTxt}
+    <strong>${esc(swapRec.requester_name)}</strong> (${esc(swapRec.requester_type)})<br>
+    ${esc(describeRequestType(swapRec.request_type))} • ${sum.dateTxt}
   `;
   document.getElementById('reject-note-input').value = '';
   document.getElementById('modal-admin-reject').style.display = 'flex';
@@ -682,13 +684,13 @@ function openAdminConfirmDialog({ title, bodyHtml, confirmLabel = 'ยืนย�
 }
 
 async function handleBatchApprove() {
-  const d = adminState.dashboard;
-  if (!d) return;
-  const safeCount = (d.swaps || []).filter(s => s.status === 'PENDING' && s.can_approve).length;
+  const dashData = adminState.dashboard;
+  if (!dashData) return;
+  const safeCount = (dashData.swaps || []).filter(s => s.status === SWAP_STATUS.PENDING && s.can_approve).length;
   if (safeCount === 0) return;
   const ok = await openAdminConfirmDialog({
     title: 'ยืนยันอนุมัติคำขอในโควตา (FIFO)',
-    bodyHtml: `ยืนยันอนุมัติคำขอที่ผ่านเกณฑ์ในโควตาจำนวน <strong>${safeCount} รายการ</strong> ของแผนก <strong>${esc(d.unit.unit_name)}</strong> (${esc(formatMonthLabel(d.month))}) ลงตารางเวรจริงตามลำดับคิว FIFO ใช่หรือไม่?`,
+    bodyHtml: `ยืนยันอนุมัติคำขอที่ผ่านเกณฑ์ในโควตาจำนวน <strong>${safeCount} รายการ</strong> ของแผนก <strong>${esc(dashData.unit.unit_name)}</strong> (${esc(formatMonthLabel(dashData.month))}) ลงตารางเวรจริงตามลำดับคิว FIFO ใช่หรือไม่?`,
     confirmLabel: `ยืนยันอนุมัติ ${safeCount} รายการ`
   });
   if (!ok) return;
@@ -699,8 +701,8 @@ async function handleBatchApprove() {
     const res = await adminApi('/api/admin/swaps/approve-batch', {
       method: 'POST',
       body: JSON.stringify({
-        unitId: d.unit.unit_id,
-        month: d.month,
+        unitId: dashData.unit.unit_id,
+        month: dashData.month,
         reviewed_by: adminState.profile?.full_name || 'หัวหน้าพยาบาล (Mobile)'
       })
     });
@@ -715,14 +717,14 @@ async function handleBatchApprove() {
 }
 
 async function handlePublishMonth() {
-  const d = adminState.dashboard;
-  if (!d) return;
+  const dashData = adminState.dashboard;
+  if (!dashData) return;
   const btn = document.getElementById('btn-admin-publish-month');
   btn.disabled = true;
   try {
     const preview = await adminApi('/api/roster/publish/preview', {
       method: 'POST',
-      body: JSON.stringify({ unitId: d.unit.unit_id, month: d.month })
+      body: JSON.stringify({ unitId: dashData.unit.unit_id, month: dashData.month })
     });
     if (!preview.safety?.isSafeToPublish) {
       showToast(`ไม่สามารถประกาศตารางได้ พบจุดวิกฤต ${preview.safety?.afterCriticalCount || 0} จุด`, 'error');
@@ -731,14 +733,14 @@ async function handlePublishMonth() {
     const hasPending = Number(preview.totalPendingCount || 0) > 0;
     const rejectableCnt = (preview.blockedItems || []).filter(i => i.request_type !== 'SWAP').length;
     const pendingHtml = hasPending
-      ? `<div style="margin-top:8px; font-size:12.5px; line-height:1.5;">
+      ? `<div class="u-margin-top-8px-8a77 u-font-size-12-5px-6750 u-line-height-1-5-77e2">
            • อนุมัติคำขอค้างในโควตาอัตโนมัติ (FIFO): <strong>${preview.eligibleCount} รายการ</strong><br>
            • ปฏิเสธคำขอเกินโควตา/ขัดตารางพร้อมแจ้งเหตุผล: <strong>${rejectableCnt} รายการ</strong>
          </div>`
-      : '<div style="margin-top:6px; font-size:12px; color:#15803d;">(ไม่มีคำขอรออนุมัติค้างในเดือนนี้)</div>';
+      : '<div class="u-margin-top-6px-fe7b u-font-size-12px-6cb2 u-color-hex-15803d-4a12">(ไม่มีคำขอรออนุมัติค้างในเดือนนี้)</div>';
     const ok = await openAdminConfirmDialog({
       title: 'ยืนยันอนุมัติประกาศตารางเวร',
-      bodyHtml: `ยืนยันอนุมัติและประกาศใช้ตารางเวร <strong>${esc(formatMonthLabel(d.month))}</strong> ของ <strong>${esc(d.unit.unit_name)}</strong> อย่างเป็นทางการ?${pendingHtml}`,
+      bodyHtml: `ยืนยันอนุมัติและประกาศใช้ตารางเวร <strong>${esc(formatMonthLabel(dashData.month))}</strong> ของ <strong>${esc(dashData.unit.unit_name)}</strong> อย่างเป็นทางการ?${pendingHtml}`,
       confirmLabel: hasPending && preview.eligibleCount > 0
         ? `ยืนยันอนุมัติ ${preview.eligibleCount} คำขอ & ประกาศ`
         : 'ยืนยันประกาศตารางเวร'
@@ -750,8 +752,8 @@ async function handlePublishMonth() {
     const res = await adminApi('/api/roster/publish', {
       method: 'POST',
       body: JSON.stringify({
-        unitId: d.unit.unit_id,
-        month: d.month,
+        unitId: dashData.unit.unit_id,
+        month: dashData.month,
         autoApprovePending: hasPending,
         unapprovedAction: hasPending ? 'REJECT_WITH_REASON' : 'KEEP_PENDING',
         rejectReason: preview.defaultRejectReason || window.SmartNurseUI?.getRuntimePolicy?.()?.systemNotes?.publishAutoRejectReason || '',

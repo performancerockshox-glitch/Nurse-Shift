@@ -1,0 +1,238 @@
+/*
+ * Atomic Utility Classes (Auto-generated for Static Inline Style Migration — Phase 5)
+ * - Static layout/typography utilities use !important to preserve exact inline cascade
+ * - Runtime JS-mutated properties (color, width, max-width, gap, align-items, flex-shrink)
+ *   use `html body .u-*` without !important so runtime `el.style.<prop> = ...` always wins.
+ */
+
+html body .u-align-items-center-7c61 { align-items: center; }
+html body .u-align-items-end-9bc0 { align-items: end; }
+html body .u-align-items-flex-end-7fed { align-items: flex-end; }
+html body .u-align-items-flex-start-0486 { align-items: flex-start; }
+.u-background-hex-0284c7-5192 { background: #0284c7 !important; }
+.u-background-hex-23b3ae-6fca { background: #23B3AE !important; }
+.u-background-hex-6366f1-6b56 { background: #6366f1 !important; }
+.u-background-hex-cbd5e1-469c { background: #cbd5e1 !important; }
+.u-background-hex-ecfdf5-6104 { background: #ecfdf5 !important; }
+.u-background-hex-f0f9ff-bab2 { background: #f0f9ff !important; }
+.u-background-hex-f0fdfa-907d { background: #f0fdfa !important; }
+.u-background-hex-f1f5f9-1306 { background: #f1f5f9 !important; }
+.u-background-hex-f59e0b-070d { background: #f59e0b !important; }
+.u-background-hex-f8fafc-238a { background: #f8fafc !important; }
+.u-background-hex-fef2f2-60cd { background: #fef2f2 !important; }
+.u-background-hex-fff-2a77 { background: #fff !important; }
+.u-background-hex-fffbeb-4ba4 { background: #fffbeb !important; }
+.u-background-hex-ffffff-60b3 { background: #ffffff !important; }
+.u-background-transparent-a886 { background: transparent !important; }
+.u-border-1px-solid-99f6e4-e0d9 { border: 1px solid #99f6e4 !important; }
+.u-border-1px-solid-bae6fd-776f { border: 1px solid #bae6fd !important; }
+.u-border-1px-solid-cbd5e1-c017 { border: 1px solid #cbd5e1 !important; }
+.u-border-1px-solid-e2e8f0-83bb { border: 1px solid #e2e8f0 !important; }
+.u-border-1px-solid-fcd34d-e344 { border: 1px solid #fcd34d !important; }
+.u-border-1px-solid-fde68a-a122 { border: 1px solid #fde68a !important; }
+.u-border-1px-solid-fecaca-8700 { border: 1px solid #fecaca !important; }
+.u-border-1px-solid-var---border-810550 { border: 1px solid var(--border) !important; }
+.u-border-bottom-1-5px-solid-3385ff-62ed { border-bottom: 1.5px solid #3385ff !important; }
+.u-border-bottom-1px-solid-ad841f-aba8 { border-bottom: 1px solid var(--brand-gold-divider) !important; }
+.u-border-bottom-1px-solid-e2e8f0-4976 { border-bottom: 1px solid #e2e8f0 !important; }
+.u-border-color-hex-99f6e4-ed73 { border-color: #99f6e4 !important; }
+.u-border-color-hex-bae6fd-fcad { border-color: #bae6fd !important; }
+.u-border-color-hex-cbd5e1-b804 { border-color: #cbd5e1 !important; }
+.u-border-color-hex-fcd34d-03a4 { border-color: #fcd34d !important; }
+.u-border-color-hex-fecaca-1009 { border-color: #fecaca !important; }
+.u-border-none-2eda { border: none !important; }
+.u-border-radius-0-8852 { border-radius: 0 !important; }
+.u-border-radius-10px-e609 { border-radius: 10px !important; }
+.u-border-radius-6px-0dc8 { border-radius: 6px !important; }
+.u-border-radius-7px-95a5 { border-radius: 7px !important; }
+.u-border-radius-8px-28a5 { border-radius: 8px !important; }
+.u-border-radius-999px-a286 { border-radius: 999px !important; }
+.u-border-top-1-5px-solid-3385ff-aede { border-top: 1.5px solid #3385ff !important; }
+html body .u-color-hex-000000-f6b9 { color: #000000; }
+html body .u-color-hex-0369a1-15cd { color: #0369a1; }
+html body .u-color-hex-047857-9740 { color: #047857; }
+html body .u-color-hex-0f172a-46ba { color: #0f172a; }
+html body .u-color-hex-0f766e-96ca { color: #0f766e; }
+html body .u-color-hex-15803d-4a12 { color: #15803d; }
+html body .u-color-hex-1d4ed8-a372 { color: #1d4ed8; }
+html body .u-color-hex-1e293b-4979 { color: #1e293b; }
+html body .u-color-hex-1e3a8a-142d { color: #1e3a8a; }
+html body .u-color-hex-334155-6944 { color: #334155; }
+html body .u-color-hex-3730a3-6b49 { color: #3730a3; }
+html body .u-color-hex-475569-0c43 { color: #475569; }
+html body .u-color-hex-4ade80-77c2 { color: #4ade80; }
+html body .u-color-hex-64748b-0640 { color: #64748b; }
+html body .u-color-hex-78350f-f02f { color: #78350f; }
+html body .u-color-hex-92400e-91ee { color: #92400e; }
+html body .u-color-hex-94a3b8-5dcd { color: #94a3b8; }
+html body .u-color-hex-991b1b-cc58 { color: #991b1b; }
+html body .u-color-hex-b45309-6ddf { color: #b45309; }
+html body .u-color-hex-b91c1c-881d { color: #b91c1c; }
+html body .u-color-hex-c2410c-b339 { color: #c2410c; }
+html body .u-color-hex-cbd5e1-f8c6 { color: #cbd5e1; }
+html body .u-color-hex-d97706-488b { color: #d97706; }
+html body .u-color-hex-dc2626-2056 { color: #dc2626; }
+html body .u-color-hex-ea580c-c874 { color: #ea580c; }
+html body .u-color-hex-ef4444-b0eb { color: #ef4444; }
+html body .u-color-hex-ffcc00-9448 { color: #ffcc00; }
+.u-cursor-default-2a92 { cursor: default !important; }
+.u-cursor-pointer-3b6a { cursor: pointer !important; }
+.u-fill-hex-94a3b8-5b51 { fill: #94a3b8 !important; }
+.u-flex-0-0-175px-5b72 { flex: 0 0 175px !important; }
+.u-flex-0-0-215px-992c { flex: 0 0 215px !important; }
+.u-flex-0-0-auto-ac6e { flex: 0 0 auto !important; }
+.u-flex-1-1-220px-908f { flex: 1 1 220px !important; }
+.u-flex-1-9744 { flex: 1 !important; }
+.u-flex-direction-column-06c8 { flex-direction: column !important; }
+html body .u-flex-shrink-0-6ee0 { flex-shrink: 0; }
+.u-flex-wrap-wrap-62da { flex-wrap: wrap !important; }
+.u-font-family-monospace-7212 { font-family: monospace !important; }
+.u-font-size-10-5px-4ade { font-size: 10.5px !important; }
+.u-font-size-10px-0d5b { font-size: 10px !important; }
+.u-font-size-11-5px-1ca9 { font-size: 11.5px !important; }
+.u-font-size-11px-11a5 { font-size: 11px !important; }
+.u-font-size-12-5px-6750 { font-size: 12.5px !important; }
+.u-font-size-12px-6cb2 { font-size: 12px !important; }
+.u-font-size-13-5px-e785 { font-size: 13.5px !important; }
+.u-font-size-13px-5e0f { font-size: 13px !important; }
+.u-font-size-14px-433d { font-size: 14px !important; }
+.u-font-size-15-5px-aebf { font-size: 15.5px !important; }
+.u-font-size-15px-de00 { font-size: 15px !important; }
+.u-font-size-8px-3494 { font-size: 8px !important; }
+.u-font-size-9px-fb29 { font-size: 9px !important; }
+.u-font-weight-400-7e3a { font-weight: 400 !important; }
+.u-font-weight-500-02a2 { font-weight: 500 !important; }
+.u-font-weight-600-eed0 { font-weight: 600 !important; }
+.u-font-weight-700-e3ec { font-weight: 700 !important; }
+.u-font-weight-800-2b95 { font-weight: 800 !important; }
+html body .u-gap-10px-f3d7 { gap: 10px; }
+html body .u-gap-12px-ed7b { gap: 12px; }
+html body .u-gap-14px-34d1 { gap: 14px; }
+html body .u-gap-4px-d767 { gap: 4px; }
+html body .u-gap-5px-e51a { gap: 5px; }
+html body .u-gap-6px-f0ab { gap: 6px; }
+html body .u-gap-7px-32eb { gap: 7px; }
+html body .u-gap-8px-33fc { gap: 8px; }
+.u-grid-column-1--1-4ddcfb { grid-column: 1 / -1 !important; }
+.u-grid-template-columns-repeat-auto-fit-minmax-2-95dc16 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)) !important; }
+.u-height-34px-1ebb { height: 34px !important; }
+.u-height-36px-903d { height: 36px !important; }
+.u-justify-content-center-03c4 { justify-content: center !important; }
+.u-justify-content-flex-end-455f { justify-content: flex-end !important; }
+.u-justify-content-space-between-a562 { justify-content: space-between !important; }
+.u-line-height-1-4-ea7c { line-height: 1.4 !important; }
+.u-line-height-1-45-5ce6 { line-height: 1.45 !important; }
+.u-line-height-1-5-77e2 { line-height: 1.5 !important; }
+.u-margin-0-1169 { margin: 0 !important; }
+.u-margin-2px-0-0-5955 { margin: 2px 0 0 !important; }
+.u-margin-auto-0-0337 { margin: auto 0 !important; }
+.u-margin-bottom-10px-761d { margin-bottom: 10px !important; }
+.u-margin-bottom-12px-da12 { margin-bottom: 12px !important; }
+.u-margin-bottom-14px-2b58 { margin-bottom: 14px !important; }
+.u-margin-bottom-4px-c81c { margin-bottom: 4px !important; }
+.u-margin-bottom-6px-4e42 { margin-bottom: 6px !important; }
+.u-margin-bottom-8px-fdf3 { margin-bottom: 8px !important; }
+.u-margin-left-6px-391e { margin-left: 6px !important; }
+.u-margin-right-4px-c6b7 { margin-right: 4px !important; }
+.u-margin-right-5px-8896 { margin-right: 5px !important; }
+.u-margin-right-6px-db2f { margin-right: 6px !important; }
+.u-margin-top-10px-d2c1 { margin-top: 10px !important; }
+.u-margin-top-12px-56f4 { margin-top: 12px !important; }
+.u-margin-top-14px-d6f2 { margin-top: 14px !important; }
+.u-margin-top-16px-1b0f { margin-top: 16px !important; }
+.u-margin-top-2px-7a21 { margin-top: 2px !important; }
+.u-margin-top-3px-c00d { margin-top: 3px !important; }
+.u-margin-top-4px-96ad { margin-top: 4px !important; }
+.u-margin-top-5px-55ce { margin-top: 5px !important; }
+.u-margin-top-6px-fe7b { margin-top: 6px !important; }
+.u-margin-top-8px-8a77 { margin-top: 8px !important; }
+.u-max-height-320px-0ace { max-height: 320px !important; }
+.u-max-height-360px-017b { max-height: 360px !important; }
+.u-max-height-92vh-565e { max-height: 92vh !important; }
+.u-max-height-96px-73eb { max-height: 96px !important; }
+html body .u-max-width-180px-532b { max-width: 180px; }
+html body .u-max-width-220px-27af { max-width: 220px; }
+html body .u-max-width-280px-2f3f { max-width: 280px; }
+html body .u-max-width-290px-0bf7 { max-width: 290px; }
+html body .u-max-width-520px-0439 { max-width: 520px; }
+html body .u-max-width-560px-765d { max-width: 560px; }
+html body .u-max-width-620px-7fc1 { max-width: 620px; }
+html body .u-max-width-680px-48a0 { max-width: 680px; }
+html body .u-max-width-720px-b129 { max-width: 720px; }
+.u-min-height-36px-9efc { min-height: 36px !important; }
+.u-min-height-38px-b3a5 { min-height: 38px !important; }
+.u-min-height-42px-4c26 { min-height: 42px !important; }
+.u-min-width-0-3922 { min-width: 0 !important; }
+.u-min-width-105px-e809 { min-width: 105px !important; }
+.u-min-width-165px-5b42 { min-width: 165px !important; }
+.u-min-width-210px-c98d { min-width: 210px !important; }
+.u-min-width-220px-5af5 { min-width: 220px !important; }
+.u-min-width-260px-bec7 { min-width: 260px !important; }
+.u-min-width-28px-367b { min-width: 28px !important; }
+.u-min-width-290px-eac3 { min-width: 290px !important; }
+.u-object-fit-contain-d3c7 { object-fit: contain !important; }
+.u-overflow-hidden-6982 { overflow: hidden !important; }
+.u-overflow-x-auto-0ddf { overflow-x: auto !important; }
+.u-overflow-y-auto-03df { overflow-y: auto !important; }
+.u-padding-0-10px-5bcb { padding: 0 10px !important; }
+.u-padding-0-12px-5947 { padding: 0 12px !important; }
+.u-padding-0-41d7 { padding: 0 !important; }
+.u-padding-0-5px-55a4 { padding: 0 5px !important; }
+.u-padding-10px-12px-2285 { padding: 10px 12px !important; }
+.u-padding-12px-14px-60bd { padding: 12px 14px !important; }
+.u-padding-14px-8ebc { padding: 14px !important; }
+.u-padding-16px-287f { padding: 16px !important; }
+.u-padding-18px-8e11 { padding: 18px !important; }
+.u-padding-18px-8px-9b12 { padding: 18px 8px !important; }
+.u-padding-20px-769f { padding: 20px !important; }
+.u-padding-24px-ddaf { padding: 24px !important; }
+.u-padding-28px-6091 { padding: 28px !important; }
+.u-padding-2px-6px-fe9a { padding: 2px 6px !important; }
+.u-padding-2px-8px-c8ee { padding: 2px 8px !important; }
+.u-padding-2px-efc4 { padding: 2px !important; }
+.u-padding-32px-16px-e548 { padding: 32px 16px !important; }
+.u-padding-36px-20px-1345 { padding: 36px 20px !important; }
+.u-padding-3px-12px-5265 { padding: 3px 12px !important; }
+.u-padding-4px-0-b7c2 { padding: 4px 0 !important; }
+.u-padding-4px-8px-f261 { padding: 4px 8px !important; }
+.u-padding-5px-9px-8fa9 { padding: 5px 9px !important; }
+.u-padding-6px-10px-7aab { padding: 6px 10px !important; }
+.u-padding-6px-8px-8c20 { padding: 6px 8px !important; }
+.u-padding-7px-10px-d1b3 { padding: 7px 10px !important; }
+.u-padding-8px-10px-cfa1 { padding: 8px 10px !important; }
+.u-padding-8px-12px-8308 { padding: 8px 12px !important; }
+.u-padding-8px-2px-40e4 { padding: 8px 2px !important; }
+.u-padding-8px-e2c9 { padding: 8px !important; }
+.u-padding-bottom-5px-a94a { padding-bottom: 5px !important; }
+.u-padding-bottom-6px-44c2 { padding-bottom: 6px !important; }
+.u-padding-bottom-8px-a5ca { padding-bottom: 8px !important; }
+.u-padding-top-12px-c1ff { padding-top: 12px !important; }
+.u-padding-top-6px-af98 { padding-top: 6px !important; }
+.u-padding-top-8px-54dc { padding-top: 8px !important; }
+.u-text-align-center-91a8 { text-align: center !important; }
+.u-text-align-right-54c2 { text-align: right !important; }
+.u-text-decoration-underline-36ec { text-decoration: underline !important; }
+.u-text-overflow-ellipsis-2bf1 { text-overflow: ellipsis !important; }
+.u-text-transform-uppercase-a484 { text-transform: uppercase !important; }
+.u-vertical-align-0-18em-b4a5 { vertical-align: -0.18em !important; }
+.u-vertical-align-0-22em-6052 { vertical-align: -0.22em !important; }
+.u-vertical-align-0-2em-4757 { vertical-align: -0.2em !important; }
+.u-white-space-nowrap-86ab { white-space: nowrap !important; }
+html body .u-width-100pct-0466 { width: 100%; }
+html body .u-width-118px-8ee8 { width: 118px; }
+html body .u-width-120px-465b { width: 120px; }
+html body .u-width-136px-4325 { width: 136px; }
+html body .u-width-140px-830e { width: 140px; }
+html body .u-width-170px-d52d { width: 170px; }
+html body .u-width-180px-54f9 { width: 180px; }
+html body .u-width-190px-fc2c { width: 190px; }
+html body .u-width-34px-fb6a { width: 34px; }
+html body .u-width-36px-3872 { width: 36px; }
+html body .u-width-44px-8fb3 { width: 44px; }
+html body .u-width-54px-7cf0 { width: 54px; }
+html body .u-width-64px-38ac { width: 64px; }
+html body .u-width-90px-581b { width: 90px; }
+html body .u-width-92px-f679 { width: 92px; }
+html body .u-width-94px-6b14 { width: 94px; }
+html body .u-width-95pct-4157 { width: 95%; }
+html body .u-width-auto-30e7 { width: auto; }

@@ -249,7 +249,7 @@ if (require.main === module) {
     console.log(`\n🛑 ได้รับสัญญาณ ${signal} กำลังปิดการเชื่อมต่อฐานข้อมูลอย่างปลอดภัย...`);
     try {
       await storage.close();
-    } catch (e) {}
+    } catch (closeErr) { /* best-effort DB close during SIGINT/SIGTERM */ }
     server.close(() => process.exit(0));
   };
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));

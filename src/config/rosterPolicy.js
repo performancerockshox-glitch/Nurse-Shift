@@ -1,8 +1,37 @@
 /**
- * Single Source of Truth (SSOT) — Smart Nurse Roster Policy & Rules
- * ศูนย์รวมค่าคงที่ กฎความปลอดภัย โควตาวันหยุดแยกสายวิชาชีพ และสิทธิ์ RBAC ของทั้งระบบ
- * ห้ามกำหนดค่ากฎหรือรหัสเวรซ้ำแยกตามไฟล์อื่น ให้ import จากไฟล์นี้เท่านั้น
+ * Single Source of Truth (SSOT) — Smart Nurse Roster Policy & Rules (Backend)
+ * เชื่อมต่อค่าคงที่และฟังก์ชันกลางแบบ Isomorphic จาก public/js/shared-policy.js
+ * ห้ามกำหนดค่ากฎ คีย์ตั้งค่า หรือรหัสเวรซ้ำแยกตามไฟล์อื่น ให้ import จากไฟล์นี้เท่านั้น
  */
+
+const sharedPolicy = require('../../public/js/shared-policy');
+
+const {
+  THAI_UTC_OFFSET_MS,
+  MS_PER_DAY,
+  STANDARD_SHIFT_HOURS,
+  AVATAR_POLICY,
+  isValidAvatarDataUrl,
+  compareUnitsByNameThenCode,
+  RBAC_ROLES,
+  ROLE_GROUPS,
+  isSuperAdminRole,
+  isAdminRole,
+  isManagerRole,
+  SWAP_STATUS,
+  ROSTER_STATUS,
+  REQUEST_TYPES,
+  DUTY_ROLE_LABELS,
+  SYSTEM_NOTES,
+  isAutoFillNote,
+  stripAutoFillPrefix,
+  isAutoApproveRecord,
+  CLINICAL_LADDER_CATALOG,
+  CLINICAL_LADDER_BY_CODE,
+  ALL_CLINICAL_LADDERS,
+  SENIOR_CLINICAL_LADDERS,
+  SHARED_SYSTEM_DEFAULTS: SYSTEM_DEFAULTS
+} = sharedPolicy;
 
 const BASE_OFF_CODES = ['OFF', 'V', 'SICK', 'TRN', 'EDU'];
 const BASE_EXPLICIT_LEAVE_CODES = ['V', 'SICK', 'TRN', 'EDU'];
@@ -20,13 +49,13 @@ function syncShiftCodeSets(shifts = []) {
   OFF_CODES.clear();
   EXPLICIT_LEAVE_CODES.clear();
   WORK_SHIFT_CODES.clear();
-  for (const c of BASE_OFF_CODES) OFF_CODES.add(c);
-  for (const c of BASE_EXPLICIT_LEAVE_CODES) EXPLICIT_LEAVE_CODES.add(c);
-  for (const c of BASE_WORK_SHIFT_CODES) WORK_SHIFT_CODES.add(c);
+  for (const shiftCode of BASE_OFF_CODES) OFF_CODES.add(shiftCode);
+  for (const shiftCode of BASE_EXPLICIT_LEAVE_CODES) EXPLICIT_LEAVE_CODES.add(shiftCode);
+  for (const shiftCode of BASE_WORK_SHIFT_CODES) WORK_SHIFT_CODES.add(shiftCode);
 
-  for (const s of (shifts || [])) {
-    const code = String(s.shift_code || '').trim().toUpperCase();
-    const cat = String(s.shift_category || '').trim().toUpperCase();
+  for (const shiftItem of (shifts || [])) {
+    const code = String(shiftItem.shift_code || '').trim().toUpperCase();
+    const cat = String(shiftItem.shift_category || '').trim().toUpperCase();
     if (!code) continue;
     if (cat === 'WORK') {
       WORK_SHIFT_CODES.add(code);
@@ -44,39 +73,6 @@ function syncShiftCodeSets(shifts = []) {
   }
 }
 
-const THAI_UTC_OFFSET_MS = 7 * 3600 * 1000;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const STANDARD_SHIFT_HOURS = 12;
-
-const RBAC_ROLES = Object.freeze({
-  SUPER_ADMIN: 'SUPER_ADMIN',
-  ADMIN: 'ADMIN',
-  HEAD_NURSE: 'HEAD_NURSE',
-  NURSE: 'NURSE',
-  RN: 'RN',
-  PN: 'PN'
-});
-
-const SWAP_STATUS = Object.freeze({
-  PENDING: 'PENDING',
-  APPROVED: 'APPROVED',
-  REJECTED: 'REJECTED',
-  CANCELLED: 'CANCELLED'
-});
-
-const ROSTER_STATUS = Object.freeze({
-  DRAFT: 'DRAFT',
-  PUBLISHED: 'PUBLISHED',
-  SWAPPED: 'SWAPPED'
-});
-
-const REQUEST_TYPES = Object.freeze({
-  SHIFT_BOOKING: 'SHIFT_BOOKING',
-  PRE_OFF_REQUEST: 'PRE_OFF_REQUEST',
-  SWAP: 'SWAP',
-  CROSS_WARD_SHIFT: 'CROSS_WARD_SHIFT'
-});
-
 const REQUEST_ID_PREFIXES = Object.freeze({
   [REQUEST_TYPES.SHIFT_BOOKING]: 'SHB',
   [REQUEST_TYPES.PRE_OFF_REQUEST]: 'SHO',
@@ -90,113 +86,30 @@ function getRequestIdPrefix(requestType) {
   return REQUEST_ID_PREFIXES[key] || REQUEST_ID_PREFIXES.FALLBACK;
 }
 
-const ROLE_GROUPS = Object.freeze({
-  SUPER_ADMIN_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN])),
-  ADMIN_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN])),
-  MANAGER_ROLES: Object.freeze(new Set([RBAC_ROLES.SUPER_ADMIN, RBAC_ROLES.ADMIN, RBAC_ROLES.HEAD_NURSE])),
-  SELF_SERVICE_ROLES: Object.freeze(new Set([RBAC_ROLES.NURSE, RBAC_ROLES.RN, RBAC_ROLES.PN]))
+const SECURITY_POLICY = Object.freeze({
+  MAX_FAILED_LOGIN_ATTEMPTS: 5,
+  MAX_IP_FAILED_ATTEMPTS: 25,
+  ACCOUNT_LOCKOUT_MINUTES: 15,
+  SESSION_MAX_AGE_SECONDS: 12 * 3600,
+  buildAccountLockedMessage(secretLabel = 'รหัสผ่าน') {
+    return `บัญชีถูกล็อกชั่วคราวเนื่องจากใส่${secretLabel}ผิดเกินกำหนด กรุณาติดต่อผู้ดูแลระบบหรือรอ ${SECURITY_POLICY.ACCOUNT_LOCKOUT_MINUTES} นาที`;
+  },
+  buildLockoutTriggeredMessage(
+    secretLabel = 'รหัสผ่าน',
+    maxAttempts = SECURITY_POLICY.MAX_FAILED_LOGIN_ATTEMPTS,
+    lockMinutes = SECURITY_POLICY.ACCOUNT_LOCKOUT_MINUTES
+  ) {
+    return `ใส่${secretLabel}ผิดครบ ${maxAttempts} ครั้ง บัญชีถูกล็อกชั่วคราว ${lockMinutes} นาที`;
+  }
 });
 
-function resolveNormalizedRole(roleOrUser) {
-  const raw = (roleOrUser && typeof roleOrUser === 'object') ? roleOrUser.rbac_role : roleOrUser;
-  return String(raw || '').trim().toUpperCase();
-}
-
-function isSuperAdminRole(roleOrUser) {
-  return ROLE_GROUPS.SUPER_ADMIN_ROLES.has(resolveNormalizedRole(roleOrUser));
-}
-
-function isAdminRole(roleOrUser) {
-  return ROLE_GROUPS.ADMIN_ROLES.has(resolveNormalizedRole(roleOrUser));
-}
-
-function isManagerRole(roleOrUser) {
-  return ROLE_GROUPS.MANAGER_ROLES.has(resolveNormalizedRole(roleOrUser));
-}
-
-const DUTY_ROLE_LABELS = Object.freeze({
-  IN_CHARGE: 'หัวหน้าเวร',
-  IN_CHARGE_ZONE: 'หัวหน้าเวรรวม'
-});
-
-const CLINICAL_LADDER_CATALOG = Object.freeze([
-  Object.freeze({
-    code: 'HEAD',
-    staffType: 'RN',
-    shortLabel: 'Head Nurse',
-    label: 'Head Nurse — หัวหน้าหอผู้ป่วย/แผนก',
-    rank: 1,
-    isSenior: true,
-    aliases: Object.freeze(['HEAD', 'HN', 'HEAD NURSE', 'HEAD_NURSE', 'HEADNURSE', 'หัวหน้าหอผู้ป่วย/แผนก', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าแผนก', 'หัวหน้าตึก', 'หัวหน้าพยาบาล', 'หัวหน้างาน'])
-  }),
-  Object.freeze({
-    code: 'SR_RN',
-    staffType: 'RN',
-    shortLabel: 'Senior RN',
-    label: 'Senior RN — พยาบาลวิชาชีพอาวุโส',
-    rank: 2,
-    isSenior: true,
-    aliases: Object.freeze(['SR_RN', 'SENIOR RN', 'SENIOR_RN', 'SENIORRN', 'SR RN', 'N4', 'N3', 'RN4', 'RN3', 'พยาบาลวิชาชีพชำนาญการพิเศษ', 'พยาบาลชำนาญการพิเศษ', 'ชำนาญการพิเศษ', 'พยาบาลเชี่ยวชาญ', 'เชี่ยวชาญ', 'พยาบาลวิชาชีพอาวุโส', 'พยาบาลอาวุโส', 'พยาบาลวิชาชีพชำนาญการ', 'พยาบาลชำนาญการ', 'ชำนาญการ'])
-  }),
-  Object.freeze({
-    code: 'RN',
-    staffType: 'RN',
-    shortLabel: 'RN',
-    label: 'RN — พยาบาลวิชาชีพปฏิบัติการ',
-    rank: 3,
-    isSenior: false,
-    aliases: Object.freeze(['RN', 'STAFF RN', 'STAFF_RN', 'GENERAL RN', 'RN_STAFF', 'N2', 'RN2', 'พยาบาลวิชาชีพปฏิบัติการ', 'พยาบาลปฏิบัติการ', 'พยาบาลวิชาชีพ', 'พยาบาลทั่วไป'])
-  }),
-  Object.freeze({
-    code: 'NEW_RN',
-    staffType: 'RN',
-    shortLabel: 'New RN',
-    label: 'New RN — พยาบาลวิชาชีพใหม่',
-    rank: 4,
-    isSenior: false,
-    aliases: Object.freeze(['NEW_RN', 'NEW RN', 'NEWRN', 'N1', 'RN1', 'พยาบาลวิชาชีพใหม่', 'พยาบาลใหม่', 'พยาบาลจบใหม่', 'จบใหม่', 'NEW GRAD'])
-  }),
-  Object.freeze({
-    code: 'SR_PN',
-    staffType: 'PN',
-    shortLabel: 'Senior PN',
-    label: 'Senior PN — ผู้ช่วยพยาบาลอาวุโส',
-    rank: 5,
-    isSenior: false,
-    aliases: Object.freeze(['SR_PN', 'SENIOR PN', 'SENIOR_PN', 'SENIORPN', 'SR PN', 'PN2', 'ผู้ช่วยพยาบาลอาวุโส', 'ผู้ช่วยอาวุโส', 'ผู้ช่วยพยาบาลชำนาญงาน', 'ผู้ช่วยชำนาญงาน'])
-  }),
-  Object.freeze({
-    code: 'PN',
-    staffType: 'PN',
-    shortLabel: 'PN',
-    label: 'PN — ผู้ช่วยพยาบาลปฏิบัติการ',
-    rank: 6,
-    isSenior: false,
-    aliases: Object.freeze(['PN', 'STAFF PN', 'STAFF_PN', 'GENERAL PN', 'PN_STAFF', 'PN1', 'ผู้ช่วยพยาบาลปฏิบัติการ', 'ผู้ช่วยปฏิบัติการ', 'ผู้ช่วยพยาบาล', 'ผู้ช่วย'])
-  }),
-  Object.freeze({
-    code: 'NEW_PN',
-    staffType: 'PN',
-    shortLabel: 'New PN',
-    label: 'New PN — ผู้ช่วยพยาบาลใหม่',
-    rank: 7,
-    isSenior: false,
-    aliases: Object.freeze(['NEW_PN', 'NEW PN', 'NEWPN', 'PN0', 'ผู้ช่วยพยาบาลใหม่', 'ผู้ช่วยใหม่', 'ผู้ช่วยจบใหม่'])
-  })
-]);
-
-const ALL_CLINICAL_LADDERS = Object.freeze(CLINICAL_LADDER_CATALOG.map(x => x.code));
-const SENIOR_CLINICAL_LADDERS = Object.freeze(CLINICAL_LADDER_CATALOG.filter(x => x.isSenior).map(x => x.code));
-const CLINICAL_LADDER_BY_CODE = Object.freeze(
-  Object.fromEntries(CLINICAL_LADDER_CATALOG.map(x => [x.code, x]))
-);
 const CLINICAL_LADDER_ALIAS_MAP = new Map();
 for (const opt of CLINICAL_LADDER_CATALOG) {
   CLINICAL_LADDER_ALIAS_MAP.set(opt.code.toLowerCase(), opt.code);
   CLINICAL_LADDER_ALIAS_MAP.set(opt.shortLabel.toLowerCase(), opt.code);
   CLINICAL_LADDER_ALIAS_MAP.set(opt.label.toLowerCase().replace(/\s+/g, ' '), opt.code);
-  for (const al of opt.aliases) {
-    CLINICAL_LADDER_ALIAS_MAP.set(al.toLowerCase().replace(/\s+/g, ' '), opt.code);
+  for (const aliasText of opt.aliases) {
+    CLINICAL_LADDER_ALIAS_MAP.set(aliasText.toLowerCase().replace(/\s+/g, ' '), opt.code);
   }
 }
 
@@ -205,18 +118,10 @@ function getDefaultLadderForStaffType(staffType = 'RN') {
 }
 
 function normalizeThaiPrefix(rawPrefix) {
-  const s = String(rawPrefix ?? '').trim();
-  if (!s) return '';
-  if (s === 'นางสาว' || s === 'นางสาว.' || s === 'น.ส') return 'น.ส.';
-  return s;
-}
-
-function getClinicalLadderLabel(code) {
-  const key = String(code || '').trim().toUpperCase();
-  const matched = CLINICAL_LADDER_BY_CODE[key];
-  if (matched) return matched.shortLabel;
-  const resolved = CLINICAL_LADDER_ALIAS_MAP.get(key.toLowerCase());
-  return resolved ? CLINICAL_LADDER_BY_CODE[resolved].shortLabel : (key || '-');
+  const strVal = String(rawPrefix ?? '').trim();
+  if (!strVal) return '';
+  if (strVal === 'นางสาว' || strVal === 'นางสาว.' || strVal === 'น.ส') return 'น.ส.';
+  return strVal;
 }
 
 function normalizeClinicalLadderCode(rawVal, staffType = 'RN', fallbackCode = '') {
@@ -236,7 +141,6 @@ function normalizeClinicalLadderCode(rawVal, staffType = 'RN', fallbackCode = ''
   if (CLINICAL_LADDER_BY_CODE[upper]) {
     resolvedCode = upper;
   }
-  // ตัดส่วนคำอธิบายด้านหลัง เช่น "Head Nurse — หัวหน้าหอผู้ป่วย/แผนก", "Senior RN - ...", "HEAD — ...", "N2 — ..."
   if (!resolvedCode) {
     const prefixPart = collapsed.split(/\s*[\u2014\u2013\-:|/(]\s*/)[0].trim().toLowerCase();
     if (prefixPart && CLINICAL_LADDER_ALIAS_MAP.has(prefixPart)) {
@@ -316,6 +220,15 @@ function normalizeClinicalLadderCode(rawVal, staffType = 'RN', fallbackCode = ''
 }
 
 const SETTING_KEYS = Object.freeze({
+  HOSPITAL_NAME: 'hospital_name',
+  CLEAR_ROSTER_PASSWORD_HASH: 'clear_roster_password_hash',
+  ATTENDANCE_MASTER_POLICY: 'attendance_master_policy',
+  COMP_RN_IN_CHARGE_RATE: 'comp_rn_in_charge_rate',
+  COMP_PN_IN_CHARGE_RATE: 'comp_pn_in_charge_rate',
+  COMP_OT_STACK_ALLOWANCE: 'comp_ot_stack_allowance',
+  COMP_HOLIDAY_PAY_MODE: 'comp_holiday_pay_mode',
+  COMP_OT_CALC_MODE: 'comp_ot_calc_mode',
+  COMP_STD_HOURS_PER_DAY: 'comp_std_hours_per_day',
   AUTO_APPROVE_POLICY: 'auto_approve_policy_json',
   FAIR_TIER_POLICY: 'fair_request_tier_policy_json',
   SHIFT_HEADCOUNT_POLICY: 'shift_headcount_policy_json',
@@ -329,98 +242,25 @@ const SETTING_KEYS = Object.freeze({
   BOOKING_OPEN_HOUR: 'booking_open_hour'
 });
 
-const SYSTEM_NOTES = Object.freeze({
-  AUTO_FILL_PREFIX: '[Auto-Fill]',
-  AUTO_APPROVE_TAG: '[Auto-Approve]',
-  AUTO_APPROVE_ACTOR: 'ระบบอนุมัติอัตโนมัติ (ในโควตา)',
-  AUTO_APPROVE_ACTOR_MATCH: 'อนุมัติอัตโนมัติ',
-  PUBLISH_AUTO_APPROVE_NOTE: 'อนุมัติอัตโนมัติพร้อมประกาศตารางเวรประจำเดือน',
-  PUBLISH_AUTO_REJECT_REASON: 'ประกาศตารางเวรประจำเดือนแล้ว (คำขอเกินโควตาหรือขัดกับตารางที่หัวหน้าจัด)'
-});
-
-const SYSTEM_DEFAULTS = Object.freeze({
-  HOSPITAL_NAME: 'ศูนย์การแพทย์กาญจนาภิเษก',
-  BOOKING_OPEN_DAY: 1,
-  BOOKING_OPEN_HOUR_THAI: 8,
-  STD_HOURS_PER_DAY: 8,
-  CLEAR_ROSTER_DEFAULT_PIN: '1234',
-  DEFAULT_COMPENSATION_POLICY: Object.freeze({
-    rn_in_charge_rate: 150,
-    pn_in_charge_rate: 0,
-    ot_stack_shift_allowance: false,
-    holiday_pay_mode: 'AUTO_HOLIDAY_OT',
-    ot_calc_mode: 'SHIFT_FLAG',
-    std_hours_per_day: 8
-  }),
-  HOSPITAL_PRESET_COMPENSATION: Object.freeze({
-    shiftD: Object.freeze({ rn_allowance_rate: 160, pn_allowance_rate: 100, rn_ot_rate: 1800, pn_ot_rate: 1170 }),
-    shiftN: Object.freeze({ rn_allowance_rate: 630, pn_allowance_rate: 380, rn_ot_rate: 1800, pn_ot_rate: 1170 }),
-    policy: Object.freeze({
-      rn_in_charge_rate: 150,
-      pn_in_charge_rate: 0,
-      ot_stack_shift_allowance: true,
-      holiday_pay_mode: 'EXPLICIT_OT_ONLY',
-      ot_calc_mode: 'SHIFT_FLAG',
-      std_hours_per_day: 8
-    })
-  }),
-  DEFAULT_FAIR_TIER_POLICY: Object.freeze({
-    tiers: Object.freeze([
-      Object.freeze({ tier_id: 'TIER_1', label_th: 'ขอน้อย / ยืดหยุ่นสูง (0–5 วัน)', min_req: 0, max_req: 5, target_shifts: 18 }),
-      Object.freeze({ tier_id: 'TIER_2', label_th: 'ขอปานกลาง (6–10 วัน)', min_req: 6, max_req: 10, target_shifts: 16 }),
-      Object.freeze({ tier_id: 'TIER_3', label_th: 'ขอมาก (11–15+ วัน)', min_req: 11, max_req: 99, target_shifts: 14 })
-    ]),
-    tier_step_shifts: 2,
-    min_threshold_mode: 'NET_HOURS_ROUND',
-    deduct_leave_from_min_hours: true,
-    auto_mark_ot_above_min: true,
-    allow_ot_above_ward_cap: false
-  }),
-  DEFAULT_SHIFT_HEADCOUNT_POLICY: Object.freeze({
-    // ตัวเลือก A (Whitelist): ระดับที่อยู่ในรายการนี้นับเป็นอัตรากำลังลงกะและเข้า Auto-Fill • ระดับที่ไม่ได้ติ๊กไม่นับและข้าม Auto-Fill เสมอ
-    counted_ladders: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),
-    auto_fill_non_headcount: 'SKIP'
-  }),
-  DEFAULT_CROSS_WARD_POLICY: Object.freeze({
-    enabled: true,
-    blocked_ladders: Object.freeze(['NEW_RN', 'NEW_PN']),
-    allow_replace_home_off: true,
-    min_monthly_rest_days: 4,
-    default_is_overtime: true,
-    unit_rules: Object.freeze({})
-  }),
-  DEFAULT_LOGIN_EMAIL_ALERT_POLICY: Object.freeze({
-    enabled: false,
-    recipients: Object.freeze([]),
-    notify_on_success: true,
-    notify_on_lockout: true,
-    notify_roles: Object.freeze([]),
-    skip_usernames: Object.freeze([]),
-    cooldown_seconds: 60
-  })
-});
-
 const RULES = Object.freeze({
   ADVANCE_BOOKING_MAX_MONTHS: 2,
   DEFAULT_BOOKING_OPEN_HOUR_THAI: 8,
-  MAX_CONSECUTIVE_SAME_SHIFT: 3,            // ห้าม D เกิน 3 วันติด และห้าม N เกิน 3 คืนติด
-  PREFERRED_MAX_CONSECUTIVE_SHIFTS: 5,      // เกณฑ์เวรทำงานต่อเนื่องปกติ (เช่น DDDNN 5 เวรติด; พยาบาลกดขอเวร/แลกเวรเองได้สูงสุด 5 เวรติด)
-  MAX_CONSECUTIVE_SHIFTS_DEFAULT: 6,        // เพดานเวรทำงานรวมต่อเนื่องสูงสุดกรณีขาดคน (เช่น DDDNNN 6 เวรติด หัวหน้า/ระบบจัดได้พร้อมขึ้นเตือน WARNING)
-  ALLOW_SYSTEM_NXD: true,                   // หัวหน้า/ระบบจัดตาราง N_D (N -> หยุด 1 วัน -> D) ได้
-  FORBID_SELF_BOOKING_NXD: true,            // ห้ามพยาบาลกดขอเวร/ขอหยุด/แลกเวรให้เกิด N_D (NXD)
-  MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP: 9,     // ห้ามขอหยุดต่อเนื่องเกิน 9 วัน
+  MAX_CONSECUTIVE_SAME_SHIFT: 3,
+  PREFERRED_MAX_CONSECUTIVE_SHIFTS: 5,
+  MAX_CONSECUTIVE_SHIFTS_DEFAULT: 6,
+  ALLOW_SYSTEM_NXD: true,
+  FORBID_SELF_BOOKING_NXD: true,
+  MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP: 9,
   DEFAULT_MONTHLY_OFF_QUOTA: 15,
-  // เกณฑ์ควบคุมความเท่าเทียมสัดส่วนเวร D : N (ป้องกันความเหลื่อมล้ำค่าเวร D vs N)
-  FAIRNESS_IDEAL_MAX_DN_DIFF: 3,            // กรอบผลต่าง |D - N| สมดุลดีเยี่ยม (±3 เวร)
-  FAIRNESS_HARD_MAX_DN_DIFF: 4,             // เพดานผลต่าง |D - N| ผ่อนผันสูงสุด (±4 เวร ตามเกณฑ์จัดเวรหน้างานจริง)
-  AUTO_FILL_NOTE_PREFIX: SYSTEM_NOTES.AUTO_FILL_PREFIX, // ป้ายกำกับช่องเวรที่ระบบเติมอัตโนมัติ (รองรับ Undo ย้อนกลับ 100%)
+  FAIRNESS_IDEAL_MAX_DN_DIFF: 3,
+  FAIRNESS_HARD_MAX_DN_DIFF: 4,
+  AUTO_FILL_NOTE_PREFIX: SYSTEM_NOTES.AUTO_FILL_PREFIX,
   AUTO_APPROVE_NOTE_TAG: SYSTEM_NOTES.AUTO_APPROVE_TAG,
   AUTO_APPROVE_ACTOR: SYSTEM_NOTES.AUTO_APPROVE_ACTOR,
-  // โควตาขอหยุดรายวันแยกสายวิชาชีพตามวันในสัปดาห์ (Phase ปัจจุบัน)
-  RN_OFF_CAP_MON_TUE_WED_FRI: 3,      // RN: จันทร์, อังคาร, พุธ, ศุกร์ ไม่เกิน 3 คน/วัน
-  RN_OFF_CAP_THU_SAT_SUN: 4,          // RN: พฤหัสบดี, เสาร์, อาทิตย์ ไม่เกิน 4 คน/วัน
-  PN_OFF_CAP_DAILY: 5,                // PN: ทุกวัน ไม่เกิน 5 คน/วัน
-  RN_FOUR_OFF_DOWS: Object.freeze([0, 4, 6]), // 0=อาทิตย์, 4=พฤหัสบดี, 6=เสาร์
+  RN_OFF_CAP_MON_TUE_WED_FRI: 3,
+  RN_OFF_CAP_THU_SAT_SUN: 4,
+  PN_OFF_CAP_DAILY: 5,
+  RN_FOUR_OFF_DOWS: Object.freeze([0, 4, 6]),
   DEFAULT_UNIT_QUOTAS: Object.freeze({
     min_rn_day: 7,
     max_rn_day: 8,
@@ -437,9 +277,6 @@ const THAI_DOW_NAMES = Object.freeze([
   'อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'
 ]);
 
-/**
- * คำนวณเพดานโควตาขอหยุดรายวันตามวันในสัปดาห์แยกสาย RN / PN (SSOT)
- */
 function getDayOfWeekOffCap(workDate) {
   const dt = new Date(`${workDate}T00:00:00Z`);
   const dow = Number.isNaN(dt.getTime()) ? 1 : dt.getUTCDay();
@@ -453,37 +290,34 @@ function getDayOfWeekOffCap(workDate) {
 }
 
 function clampMaxConsecutiveOffDays(val) {
-  const n = Number(val ?? RULES.MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP);
-  if (!Number.isFinite(n)) return RULES.MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP;
-  return Math.min(RULES.MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP, Math.max(1, Math.round(n)));
+  const numVal = Number(val ?? RULES.MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP);
+  if (!Number.isFinite(numVal)) return RULES.MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP;
+  return Math.min(RULES.MAX_CONSECUTIVE_OFF_DAYS_HARD_CAP, Math.max(1, Math.round(numVal)));
 }
 
 function normalizeBookingOpenHour(val) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI;
-  return Math.min(23, Math.max(0, Math.floor(n)));
+  const numVal = Number(val);
+  if (!Number.isFinite(numVal)) return RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI;
+  return Math.min(23, Math.max(0, Math.floor(numVal)));
 }
 
 function clampAdvanceBookingMaxMonths(val) {
-  const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return RULES.ADVANCE_BOOKING_MAX_MONTHS;
-  return Math.min(12, Math.max(1, Math.round(n)));
+  const numVal = Number(val);
+  if (!Number.isFinite(numVal) || numVal <= 0) return RULES.ADVANCE_BOOKING_MAX_MONTHS;
+  return Math.min(12, Math.max(1, Math.round(numVal)));
 }
 
 function clampBookingOpenDay(val) {
-  const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return SYSTEM_DEFAULTS.BOOKING_OPEN_DAY;
-  return Math.min(28, Math.max(1, Math.round(n)));
+  const numVal = Number(val);
+  if (!Number.isFinite(numVal) || numVal <= 0) return SYSTEM_DEFAULTS.BOOKING_OPEN_DAY;
+  return Math.min(28, Math.max(1, Math.round(numVal)));
 }
 
 function formatBookingOpenTime(hour) {
-  const h = normalizeBookingOpenHour(hour);
-  return `${String(h).padStart(2, '0')}:00`;
+  const hourNum = normalizeBookingOpenHour(hour);
+  return `${String(hourNum).padStart(2, '0')}:00`;
 }
 
-/**
- * อ่านค่าตั้งค่ากฎจำกัดการจองและจัดตารางล่วงหน้าจาก m_system_settings (SSOT)
- */
 function resolveHorizonSettings(storage = null) {
   const defaults = {
     enabled: true,
@@ -505,28 +339,14 @@ function resolveHorizonSettings(storage = null) {
   return { enabled, maxMonths, openDay, openHour };
 }
 
-function isAutoFillNote(note) {
-  return String(note || '').startsWith(SYSTEM_NOTES.AUTO_FILL_PREFIX);
-}
-
-function stripAutoFillPrefix(note) {
-  return String(note || '').replace(/^\[Auto-Fill\]\s*/i, '').trim();
-}
-
-function isAutoApproveRecord(swap) {
-  if (!swap || swap.status !== 'APPROVED') return false;
-  return String(swap.review_note || '').includes(SYSTEM_NOTES.AUTO_APPROVE_TAG) ||
-    String(swap.reviewed_by || '').includes(SYSTEM_NOTES.AUTO_APPROVE_ACTOR_MATCH);
-}
-
 function normalizeCountInShiftQuotaFlag(val) {
   if (val === null || val === undefined) return null;
   if (typeof val === 'boolean') return val;
   if (typeof val === 'number') return val === 0 ? false : (val === 1 ? true : null);
-  const s = String(val).trim().toLowerCase();
-  if (!s || ['auto', 'default', 'null', 'ตามนโยบาย', 'อัตโนมัติ'].includes(s)) return null;
-  if (['1', 'true', 'yes', 'y', 'on', 'ใช่', 'นับ', 'นับกำลัง', 'เปิด'].includes(s)) return true;
-  if (['0', 'false', 'no', 'n', 'off', 'ไม่ใช่', 'ไม่นับ', 'ไม่นับกำลัง', 'ปิด', 'supernumerary'].includes(s)) return false;
+  const strVal = String(val).trim().toLowerCase();
+  if (!strVal || ['auto', 'default', 'null', 'ตามนโยบาย', 'อัตโนมัติ'].includes(strVal)) return null;
+  if (['1', 'true', 'yes', 'y', 'on', 'ใช่', 'นับ', 'นับกำลัง', 'เปิด'].includes(strVal)) return true;
+  if (['0', 'false', 'no', 'n', 'off', 'ไม่ใช่', 'ไม่นับ', 'ไม่นับกำลัง', 'ปิด', 'supernumerary'].includes(strVal)) return false;
   return null;
 }
 
@@ -535,8 +355,8 @@ function sanitizeShiftHeadcountPolicy(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const rawList = Array.isArray(src.counted_ladders) ? src.counted_ladders : def.counted_ladders;
   const mapped = [];
-  for (const x of rawList) {
-    const token = String(x || '').trim().toUpperCase();
+  for (const rawItem of rawList) {
+    const token = String(rawItem || '').trim().toUpperCase();
     if (!token) continue;
     if (CLINICAL_LADDER_BY_CODE[token]) {
       mapped.push(token);
@@ -547,7 +367,6 @@ function sanitizeShiftHeadcountPolicy(raw = {}) {
   const cleanLadders = Array.from(new Set(mapped));
   return {
     counted_ladders: cleanLadders,
-    // บังคับมาตรฐานเดียว: ระดับที่ไม่ได้ติ๊กจะไม่นับเป็นอัตรากำลังและข้ามออกจากระบบ Auto-Fill เสมอ
     auto_fill_non_headcount: 'SKIP'
   };
 }
@@ -597,34 +416,21 @@ function isStaffCountedInShiftQuota(staff, headcountPolicy = null) {
   return pol.counted_ladders.includes(canonical);
 }
 
-/**
- * ตรวจว่าช่องเวรทำงานนี้นับรวมในกรอบโควตาอัตรากำลังรายวันของหอผู้ป่วยหรือไม่ (SSOT)
- * - หากบุคลากรถูกตั้งค่าไม่นับเป็นอัตรากำลัง (Supernumerary หรืออยู่นอก Whitelist) -> คืนค่า false ทันที
- * - เวรปกติ (!is_overtime) และ เวร OT ในกรอบวอร์ด (is_overtime && ot_in_quota) -> นับรวมในกรอบวอร์ด 100% (ป้องกันจัดคนล้นวอร์ด)
- * - เวรเสริมพิเศษนอกกรอบ (is_overtime && !ot_in_quota) -> ไม่กินโควตาปกติ (เฉพาะหัวหน้า Override เอง)
- */
 function countsTowardDailyQuota(cell, staff = null, headcountPolicy = null) {
   if (!cell) return false;
   if (staff && !isStaffCountedInShiftQuota(staff, headcountPolicy)) return false;
   return !cell.is_overtime || Boolean(cell.ot_in_quota);
 }
 
-/**
- * แปลงชั่วโมงเกณฑ์ขั้นต่ำเป็นจำนวนเวรเต็ม (กะละ 12 ชม.) ตามโหมดนโยบายกลาง (SSOT)
- */
 function computeMinShiftsFromHours(hours, mode = 'NET_HOURS_ROUND', shiftHours = 12) {
-  const h = Math.max(0, Number(hours || 0));
+  const hourNum = Math.max(0, Number(hours || 0));
   const perShift = Math.max(1, Number(shiftHours || 12));
-  if (h <= 0) return 0;
+  if (hourNum <= 0) return 0;
   return String(mode || '').toUpperCase() === 'NET_HOURS_CEIL'
-    ? Math.ceil(h / perShift)
-    : Math.round(h / perShift);
+    ? Math.ceil(hourNum / perShift)
+    : Math.round(hourNum / perShift);
 }
 
-/**
- * คำนวณชั่วโมงขั้นต่ำสุทธิและจำนวนเวรขั้นต่ำสุทธิรายบุคคลหลังหักวันลาตามสิทธิ์ (SSOT)
- * ใช้ร่วมกันทั้งระบบ: evaluateUnitMonthRoster, Fair-Request Tier Engine, Publish Preview, Payroll & Nurse Portal
- */
 function computePersonalMinimumMetrics({
   standardMonthlyHours = 0,
   stdHoursPerDay = SYSTEM_DEFAULTS.STD_HOURS_PER_DAY,
@@ -657,9 +463,9 @@ function computePersonalMinimumMetrics({
 function resolveHospitalName(storage = null, config = null) {
   let dbName = '';
   if (storage && typeof storage.getSetting === 'function') {
-    dbName = String(storage.getSetting('hospital_name', '') || '').trim();
+    dbName = String(storage.getSetting(SETTING_KEYS.HOSPITAL_NAME, '') || '').trim();
   } else if (storage && typeof storage.getSettingsMap === 'function') {
-    dbName = String(storage.getSettingsMap()?.hospital_name || '').trim();
+    dbName = String(storage.getSettingsMap()?.[SETTING_KEYS.HOSPITAL_NAME] || '').trim();
   }
   if (dbName) return dbName;
   const cfgName = String(config?.hospitalName || '').trim();
@@ -676,9 +482,9 @@ function sanitizeCrossWardPolicy(raw = {}) {
   const blockedRaw = Array.isArray(src.blocked_ladders) ? src.blocked_ladders : [...def.blocked_ladders];
   const blockedSet = new Set();
   for (const item of blockedRaw) {
-    const k = String(item || '').trim().toUpperCase();
-    const canonical = CLINICAL_LADDER_BY_CODE[k]
-      ? k
+    const keyUpper = String(item || '').trim().toUpperCase();
+    const canonical = CLINICAL_LADDER_BY_CODE[keyUpper]
+      ? keyUpper
       : (CLINICAL_LADDER_ALIAS_MAP.get(String(item || '').trim().toLowerCase()) || '');
     if (canonical && CLINICAL_LADDER_BY_CODE[canonical]) blockedSet.add(canonical);
   }
@@ -696,7 +502,7 @@ function sanitizeCrossWardPolicy(raw = {}) {
       const rMinPnRaw = String(ruleRaw.min_pn_ladder || '').trim().toUpperCase();
       const rMinPn = ['SR_PN', 'PN'].includes(rMinPnRaw) ? rMinPnRaw : '';
       const reqSkills = Array.isArray(ruleRaw.required_skills)
-        ? [...new Set(ruleRaw.required_skills.map(s => String(s || '').trim()).filter(Boolean))]
+        ? [...new Set(ruleRaw.required_skills.map(skillTxt => String(skillTxt || '').trim()).filter(Boolean))]
         : [];
       unitRules[uid] = {
         accept_cross_ward: ruleRaw.accept_cross_ward === undefined ? true : Boolean(ruleRaw.accept_cross_ward),
@@ -708,12 +514,11 @@ function sanitizeCrossWardPolicy(raw = {}) {
   }
   return {
     enabled,
-    blocked_ladders: ALL_CLINICAL_LADDERS.filter(c => blockedSet.has(c)),
+    blocked_ladders: ALL_CLINICAL_LADDERS.filter(code => blockedSet.has(code)),
     allow_replace_home_off: src.allow_replace_home_off === undefined
       ? def.allow_replace_home_off
       : Boolean(src.allow_replace_home_off),
     min_monthly_rest_days: minMonthlyRestDays,
-    // กติกาโรงพยาบาล: ข้ามวอร์ดนับเป็น OT ทุกครั้ง (ot_in_quota = true เพื่อนับรวมเติมกรอบโควตาวอร์ดปลายทางด้วย) และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
     default_is_overtime: true,
     unit_rules: unitRules
   };
@@ -753,9 +558,9 @@ const VALID_ALERT_ROLES = Object.freeze([
 ]);
 
 function isValidEmailAddress(raw) {
-  const s = String(raw || '').trim();
-  if (!s || s.length > 254) return false;
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+  const strVal = String(raw || '').trim();
+  if (!strVal || strVal.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(strVal);
 }
 
 function parseEmailList(input) {
@@ -793,7 +598,7 @@ function sanitizeLoginEmailAlertPolicy(raw = {}, { strictEmailValidation = false
   const src = raw && typeof raw === 'object' ? raw : {};
 
   const parsedRecipients = src.recipients !== undefined ? parseEmailList(src.recipients) : [...def.recipients];
-  const invalidEmails = parsedRecipients.filter(e => !isValidEmailAddress(e));
+  const invalidEmails = parsedRecipients.filter(addr => !isValidEmailAddress(addr));
   if (strictEmailValidation && invalidEmails.length > 0) {
     const err = new Error(`รูปแบบอีเมลผู้รับไม่ถูกต้อง: ${invalidEmails.join(', ')}`);
     err.statusCode = 400;
@@ -804,7 +609,7 @@ function sanitizeLoginEmailAlertPolicy(raw = {}, { strictEmailValidation = false
 
   const rawRoles = Array.isArray(src.notify_roles) ? src.notify_roles : [...def.notify_roles];
   const validRolesSet = new Set(VALID_ALERT_ROLES);
-  const notifyRoles = [...new Set(rawRoles.map(r => String(r || '').trim().toUpperCase()).filter(r => validRolesSet.has(r)))];
+  const notifyRoles = [...new Set(rawRoles.map(roleTxt => String(roleTxt || '').trim().toUpperCase()).filter(roleTxt => validRolesSet.has(roleTxt)))];
 
   const skipUsernames = src.skip_usernames !== undefined ? parseUsernameList(src.skip_usernames) : [...def.skip_usernames];
   const rawCooldown = Number(src.cooldown_seconds);
@@ -848,9 +653,6 @@ function saveLoginEmailAlertPolicy(storage, rawPolicy) {
   return clean;
 }
 
-/**
- * ส่งออกสรุปกติการะบบ (SSOT) สำหรับให้ Frontend แสดงผลโดยไม่ต้อง Hardcode
- */
 function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI, headcountPolicy = null, crossWardPolicy = null) {
   const isObj = horizonOrHour && typeof horizonOrHour === 'object';
   const limitEnabled = isObj ? (horizonOrHour.enabled !== false) : true;
@@ -886,18 +688,18 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
     defaultCompensationPolicy: { ...SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY },
     defaultFairTierPolicy: {
       ...SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY,
-      tiers: SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(t => ({ ...t }))
+      tiers: SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY.tiers.map(tier => ({ ...tier }))
     },
     allClinicalLadders: [...ALL_CLINICAL_LADDERS],
     seniorClinicalLadders: [...SENIOR_CLINICAL_LADDERS],
-    clinicalLadderCatalog: CLINICAL_LADDER_CATALOG.map(x => ({
-      code: x.code,
-      staffType: x.staffType,
-      shortLabel: x.shortLabel,
-      label: x.label,
-      rank: x.rank,
-      isSenior: x.isSenior,
-      aliases: [...x.aliases]
+    clinicalLadderCatalog: CLINICAL_LADDER_CATALOG.map(item => ({
+      code: item.code,
+      staffType: item.staffType,
+      shortLabel: item.shortLabel,
+      label: item.label,
+      rank: item.rank,
+      isSenior: item.isSenior,
+      aliases: [...item.aliases]
     })),
     defaultShiftHeadcountPolicy: {
       ...SYSTEM_DEFAULTS.DEFAULT_SHIFT_HEADCOUNT_POLICY,
@@ -955,8 +757,8 @@ function getPublicPolicySummary(horizonOrHour = RULES.DEFAULT_BOOKING_OPEN_HOUR_
 function getStaffHomeUnitIds(staff) {
   const out = [];
   if (Array.isArray(staff?.assigned_units)) {
-    for (const u of staff.assigned_units) {
-      const clean = String(u || '').trim();
+    for (const unitItem of staff.assigned_units) {
+      const clean = String(unitItem || '').trim();
       if (clean && !out.includes(clean)) out.push(clean);
     }
   }
@@ -980,10 +782,20 @@ function resolveStaffOriginMeta(staff, viewedUnitId = '', unitsById = {}) {
   };
 }
 
+const EXTERNAL_SERVICE_URLS = Object.freeze({
+  RESEND_EMAILS_API: process.env.RESEND_API_URL || 'https://api.resend.com/emails',
+  THAI_HOLIDAY_ICS: process.env.THAI_HOLIDAY_ICS_URL || 'https://calendar.google.com/calendar/ical/th.th%23holiday%40group.v.calendar.google.com/public/basic.ics'
+});
+
 module.exports = {
   THAI_UTC_OFFSET_MS,
   MS_PER_DAY,
   STANDARD_SHIFT_HOURS,
+  AVATAR_POLICY,
+  SECURITY_POLICY,
+  EXTERNAL_SERVICE_URLS,
+  isValidAvatarDataUrl,
+  compareUnitsByNameThenCode,
   RBAC_ROLES,
   isSuperAdminRole,
   isAdminRole,
@@ -991,7 +803,6 @@ module.exports = {
   SWAP_STATUS,
   ROSTER_STATUS,
   REQUEST_TYPES,
-  REQUEST_ID_PREFIXES,
   getRequestIdPrefix,
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
@@ -1003,7 +814,6 @@ module.exports = {
   SENIOR_CLINICAL_LADDERS,
   getDefaultLadderForStaffType,
   normalizeThaiPrefix,
-  getClinicalLadderLabel,
   normalizeClinicalLadderCode,
   ROLE_GROUPS,
   DUTY_ROLE_LABELS,
@@ -1026,11 +836,9 @@ module.exports = {
   sanitizeShiftHeadcountPolicy,
   loadShiftHeadcountPolicy,
   saveShiftHeadcountPolicy,
-  sanitizeCrossWardPolicy,
   loadCrossWardPolicy,
   saveCrossWardPolicy,
   isValidEmailAddress,
-  sanitizeLoginEmailAlertPolicy,
   loadLoginEmailAlertPolicy,
   saveLoginEmailAlertPolicy,
   isStaffCountedInShiftQuota,

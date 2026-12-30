@@ -210,10 +210,10 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
 
       // เรียงลำดับความยุติธรรม + ป้องกันคนหยุดต่อเนื่องเกิน 9 วัน + Stagger หมุนเวียนสมดุล
       candidates.sort((a, b) => {
-        const ca = counters[a.staff_id];
-        const cb = counters[b.staff_id];
-        const aMustBreakOff = ca.offStreak >= (maxConsecutiveOff - 1) ? 1 : 0;
-        const bMustBreakOff = cb.offStreak >= (maxConsecutiveOff - 1) ? 1 : 0;
+        const counterA = counters[a.staff_id];
+        const counterB = counters[b.staff_id];
+        const aMustBreakOff = counterA.offStreak >= (maxConsecutiveOff - 1) ? 1 : 0;
+        const bMustBreakOff = counterB.offStreak >= (maxConsecutiveOff - 1) ? 1 : 0;
         if (aMustBreakOff !== bMustBreakOff) return bMustBreakOff - aMustBreakOff;
 
         // ป้องกันการเกิด NXD กรณีเมื่อวานเป็น N และพรุ่งนี้ถูกล็อกเป็น D ไว้ (ต้องเชื่อมด้วย D หรือ N ในวันนี้ ห้ามปล่อยว่างเป็น OFF)
@@ -268,23 +268,23 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
           if (aFromN !== bFromN) return aFromN - bFromN;
         }
 
-        const aLoadDiff = ca.total - ca.targetWork;
-        const bLoadDiff = cb.total - cb.targetWork;
+        const aLoadDiff = counterA.total - counterA.targetWork;
+        const bLoadDiff = counterB.total - counterB.targetWork;
         // ถ่วงดุลสัดส่วน D : N ก่อนหากผู้สมัครมีผลต่าง |D - N| เริ่มเอียงเกินกรอบสมดุล (±3 เวร) และยอดเวรรวมห่างกันไม่เกิน 1 เวร
         if (Math.abs(aLoadDiff - bLoadDiff) <= 1) {
-          const aNextDiff = Math.abs((shiftCode === 'D' ? ca.d + 1 : ca.d) - (shiftCode === 'N' ? ca.n + 1 : ca.n));
-          const bNextDiff = Math.abs((shiftCode === 'D' ? cb.d + 1 : cb.d) - (shiftCode === 'N' ? cb.n + 1 : cb.n));
-          const aCurrDiff = Math.abs(ca.d - ca.n);
-          const bCurrDiff = Math.abs(cb.d - cb.n);
+          const aNextDiff = Math.abs((shiftCode === 'D' ? counterA.d + 1 : counterA.d) - (shiftCode === 'N' ? counterA.n + 1 : counterA.n));
+          const bNextDiff = Math.abs((shiftCode === 'D' ? counterB.d + 1 : counterB.d) - (shiftCode === 'N' ? counterB.n + 1 : counterB.n));
+          const aCurrDiff = Math.abs(counterA.d - counterA.n);
+          const bCurrDiff = Math.abs(counterB.d - counterB.n);
           const aImprovesSkew = aCurrDiff >= RULES.FAIRNESS_IDEAL_MAX_DN_DIFF && aNextDiff < aCurrDiff ? 1 : 0;
           const bImprovesSkew = bCurrDiff >= RULES.FAIRNESS_IDEAL_MAX_DN_DIFF && bNextDiff < bCurrDiff ? 1 : 0;
           if (aImprovesSkew !== bImprovesSkew) return bImprovesSkew - aImprovesSkew;
         }
         if (aLoadDiff !== bLoadDiff) return aLoadDiff - bLoadDiff;
-        if (ca.total !== cb.total) return ca.total - cb.total;
+        if (counterA.total !== counterB.total) return counterA.total - counterB.total;
         if (aSameStreak !== bSameStreak) return aSameStreak - bSameStreak;
-        if (shiftCode === 'N' && ca.n !== cb.n) return ca.n - cb.n;
-        if (shiftCode === 'D' && ca.d !== cb.d) return ca.d - cb.d;
+        if (shiftCode === 'N' && counterA.n !== counterB.n) return counterA.n - counterB.n;
+        if (shiftCode === 'D' && counterA.d !== counterB.d) return counterA.d - counterB.d;
         return ((dayIdx + a.staff_id.charCodeAt(a.staff_id.length - 1)) % 7) -
                ((dayIdx + b.staff_id.charCodeAt(b.staff_id.length - 1)) % 7);
       });
@@ -380,7 +380,7 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
       return chosen;
     };
 
-    const dq = getEffectiveDailyShiftQuota({
+    const dailyQuota = getEffectiveDailyShiftQuota({
       unit,
       activeStaff: staffList,
       dailyOverrideMap,
@@ -388,8 +388,8 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
     });
 
     const countLockedOnShift = (pool, shiftCode) => pool.filter(s => {
-      const c = assigned[s.staff_id][dStr];
-      return c && !c._otherUnit && c.shift_code === shiftCode && countsTowardDailyQuota(c);
+      const colVal = assigned[s.staff_id][dStr];
+      return colVal && !colVal._otherUnit && colVal.shift_code === shiftCode && countsTowardDailyQuota(colVal);
     }).length;
 
     const lockedRnDCount = countLockedOnShift(rnPool, 'D');
@@ -400,16 +400,16 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
     const availableRnsToday = rnPool.filter(s => !assigned[s.staff_id][dStr] && isValidRnLicense(s, dStr)).length;
     const availablePnsToday = pnPool.filter(s => !assigned[s.staff_id][dStr]).length;
 
-    const remMaxRnN = Math.max(0, dq.effectiveMaxRnN - lockedRnNCount);
-    const remMaxPnN = Math.max(0, dq.effectiveMaxPnN - lockedPnNCount);
+    const remMaxRnN = Math.max(0, dailyQuota.effectiveMaxRnN - lockedRnNCount);
+    const remMaxPnN = Math.max(0, dailyQuota.effectiveMaxPnN - lockedPnNCount);
 
     const targetRnD = Math.min(
-      dq.effectiveMaxRnD,
-      Math.max(dq.effectiveMinRnD, lockedRnDCount + availableRnsToday - remMaxRnN)
+      dailyQuota.effectiveMaxRnD,
+      Math.max(dailyQuota.effectiveMinRnD, lockedRnDCount + availableRnsToday - remMaxRnN)
     );
     const targetPnD = Math.min(
-      dq.effectiveMaxPnD,
-      Math.max(dq.effectiveMinPnD, lockedPnDCount + availablePnsToday - remMaxPnN)
+      dailyQuota.effectiveMaxPnD,
+      Math.max(dailyQuota.effectiveMinPnD, lockedPnDCount + availablePnsToday - remMaxPnN)
     );
 
     const markAssigned = (st, shiftCode, dutyRole, zoneName) => {
@@ -427,8 +427,8 @@ function generateUnitMonthlyRoster({ storage, unit, monthStr, preserveLeaves = t
     };
 
     for (const [shiftCode, minRn, targetRn, minPn, targetPn, otherRn, otherPn, lockedRnOnShift, lockedPnOnShift, lockedOtherRn, lockedOtherPn] of [
-      ['D', dq.effectiveMinRnD, targetRnD, dq.effectiveMinPnD, targetPnD, dq.effectiveMinRnN, dq.effectiveMinPnN, lockedRnDCount, lockedPnDCount, lockedRnNCount, lockedPnNCount],
-      ['N', dq.effectiveMinRnN, dq.effectiveMaxRnN, dq.effectiveMinPnN, dq.effectiveMaxPnN, dq.effectiveMinRnD, dq.effectiveMinPnD, lockedRnNCount, lockedPnNCount, lockedRnDCount, lockedPnDCount]
+      ['D', dailyQuota.effectiveMinRnD, targetRnD, dailyQuota.effectiveMinPnD, targetPnD, dailyQuota.effectiveMinRnN, dailyQuota.effectiveMinPnN, lockedRnDCount, lockedPnDCount, lockedRnNCount, lockedPnNCount],
+      ['N', dailyQuota.effectiveMinRnN, dailyQuota.effectiveMaxRnN, dailyQuota.effectiveMinPnN, dailyQuota.effectiveMaxPnN, dailyQuota.effectiveMinRnD, dailyQuota.effectiveMinPnD, lockedRnNCount, lockedPnNCount, lockedRnDCount, lockedPnDCount]
     ]) {
       const existingLockedRns = rnPool.filter(s => !assigned[s.staff_id][dStr]?._otherUnit && assigned[s.staff_id][dStr]?.shift_code === shiftCode);
       const existingHasInCharge = existingLockedRns.some(s => assigned[s.staff_id][dStr]?.duty_role === 'IN_CHARGE');

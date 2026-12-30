@@ -17,11 +17,11 @@ const THAI_MONTHS = [
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
-    let c = i;
+    let colVal = i;
     for (let k = 0; k < 8; k++) {
-      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      colVal = (colVal & 1) ? (0xedb88320 ^ (colVal >>> 1)) : (colVal >>> 1);
     }
-    table[i] = c >>> 0;
+    table[i] = colVal >>> 0;
   }
   return table;
 })();
@@ -125,8 +125,8 @@ function xmlEsc(str) {
 }
 
 function fmtNum(val) {
-  const n = Number(val || 0);
-  return Number.isFinite(n) ? n.toLocaleString('en-US') : '0';
+  const numVal = Number(val || 0);
+  return Number.isFinite(numVal) ? numVal.toLocaleString('en-US') : '0';
 }
 
 function fmtBaht(val) {
@@ -135,21 +135,21 @@ function fmtBaht(val) {
 
 function formatThaiMonth(monthStr) {
   const [yStr, mStr] = String(monthStr || '').split('-');
-  const y = Number(yStr);
-  const m = Number(mStr);
-  if (!y || !m || m < 1 || m > 12) return String(monthStr || '');
-  return `${THAI_MONTHS[m - 1]} พ.ศ. ${y + 543}`;
+  const yearNum = Number(yStr);
+  const monthNum = Number(mStr);
+  if (!yearNum || !monthNum || monthNum < 1 || monthNum > 12) return String(monthStr || '');
+  return `${THAI_MONTHS[monthNum - 1]} พ.ศ. ${yearNum + 543}`;
 }
 
 function formatThaiTimestamp(date = new Date()) {
   const thaiMs = date.getTime() + THAI_UTC_OFFSET_MS;
-  const d = new Date(thaiMs);
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  const mm = THAI_MONTHS[d.getUTCMonth()];
-  const yyyy = d.getUTCFullYear() + 543;
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mi = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${dd} ${mm} ${yyyy} เวลา ${hh}:${mi} น.`;
+  const dateObj = new Date(thaiMs);
+  const dayPad = String(dateObj.getUTCDate()).padStart(2, '0');
+  const monthPad = THAI_MONTHS[dateObj.getUTCMonth()];
+  const yyyy = dateObj.getUTCFullYear() + 543;
+  const hoursPad = String(dateObj.getUTCHours()).padStart(2, '0');
+  const minuteVal = String(dateObj.getUTCMinutes()).padStart(2, '0');
+  return `${dayPad} ${monthPad} ${yyyy} เวลา ${hoursPad}:${minuteVal} น.`;
 }
 
 function wRun(text, { bold = false, italic = false, sizePt = 13, color = '0F172A', font = 'TH Sarabun New' } = {}) {
@@ -157,19 +157,19 @@ function wRun(text, { bold = false, italic = false, sizePt = 13, color = '0F172A
   const lines = String(text ?? '').split('\n');
   const rPr = `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/>${bold ? '<w:b/><w:bCs/>' : ''}${italic ? '<w:i/><w:iCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${halfPts}"/><w:szCs w:val="${halfPts}"/></w:rPr>`;
   return lines.map((line, idx) => {
-    const br = idx > 0 ? '<w:br/>' : '';
-    return `<w:r>${rPr}${br}<w:t xml:space="preserve">${xmlEsc(line)}</w:t></w:r>`;
+    const lineBreakXml = idx > 0 ? '<w:br/>' : '';
+    return `<w:r>${rPr}${lineBreakXml}<w:t xml:space="preserve">${xmlEsc(line)}</w:t></w:r>`;
   }).join('');
 }
 
 function wPara(runsXml, { align = 'left', spaceBefore = 0, spaceAfter = 60, line = 240, shading = null, borderBottom = null, keepNext = false } = {}) {
-  const jc = align !== 'left' ? `<w:jc w:val="${align}"/>` : '';
+  const justifyXml = align !== 'left' ? `<w:jc w:val="${align}"/>` : '';
   const shd = shading ? `<w:shd w:val="clear" w:color="auto" w:fill="${shading}"/>` : '';
   const pBdr = borderBottom
     ? `<w:pBdr><w:bottom w:val="single" w:sz="${borderBottom.sz || 8}" w:space="4" w:color="${borderBottom.color || '2563EB'}"/></w:pBdr>`
     : '';
-  const kn = keepNext ? '<w:keepNext/>' : '';
-  return `<w:p><w:pPr>${kn}${pBdr}${shd}<w:spacing w:before="${spaceBefore}" w:after="${spaceAfter}" w:line="${line}" w:lineRule="auto"/>${jc}</w:pPr>${runsXml}</w:p>`;
+  const keepNextXml = keepNext ? '<w:keepNext/>' : '';
+  return `<w:p><w:pPr>${keepNextXml}${pBdr}${shd}<w:spacing w:before="${spaceBefore}" w:after="${spaceAfter}" w:line="${line}" w:lineRule="auto"/>${justifyXml}</w:pPr>${runsXml}</w:p>`;
 }
 
 function wCell(contentXml, {
@@ -264,23 +264,23 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 // ==================== AGGREGATION HELPER ====================
 function aggregateStats(items) {
   return items.reduce((acc, row) => {
-    const s = row.stat || {};
+    const staffItem = row.stat || {};
     acc.count += 1;
-    acc.d += Number(s.count_d || 0);
-    acc.n += Number(s.count_n || 0);
-    acc.hol += Number(s.count_holiday_work || 0);
-    acc.ot += Number(s.count_ot || 0);
-    acc.ic += Number(s.count_in_charge || 0);
-    acc.hours += Number(s.total_hours || 0);
-    acc.icPay += Number(s.in_charge_allowance || 0);
-    acc.regPay += Number(s.regular_allowance || 0);
-    acc.holPay += Number(s.holiday_allowance || 0);
-    acc.otBasePay += Number(s.ot_base_allowance ?? s.ot_allowance ?? 0);
-    acc.otShiftPay += Number(s.ot_shift_allowance || 0);
-    acc.otPay += Number(s.ot_allowance || 0);
-    acc.mealPay += Number(s.meal_allowance || 0);
-    acc.shiftTotalPay += Number(s.shift_total_allowance ?? (Number(s.total_allowance || 0) - Number(s.meal_allowance || 0)));
-    acc.totalPay += Number(s.total_allowance || 0);
+    acc.d += Number(staffItem.count_d || 0);
+    acc.n += Number(staffItem.count_n || 0);
+    acc.hol += Number(staffItem.count_holiday_work || 0);
+    acc.ot += Number(staffItem.count_ot || 0);
+    acc.ic += Number(staffItem.count_in_charge || 0);
+    acc.hours += Number(staffItem.total_hours || 0);
+    acc.icPay += Number(staffItem.in_charge_allowance || 0);
+    acc.regPay += Number(staffItem.regular_allowance || 0);
+    acc.holPay += Number(staffItem.holiday_allowance || 0);
+    acc.otBasePay += Number(staffItem.ot_base_allowance ?? staffItem.ot_allowance ?? 0);
+    acc.otShiftPay += Number(staffItem.ot_shift_allowance || 0);
+    acc.otPay += Number(staffItem.ot_allowance || 0);
+    acc.mealPay += Number(staffItem.meal_allowance || 0);
+    acc.shiftTotalPay += Number(staffItem.shift_total_allowance ?? (Number(staffItem.total_allowance || 0) - Number(staffItem.meal_allowance || 0)));
+    acc.totalPay += Number(staffItem.total_allowance || 0);
     return acc;
   }, {
     count: 0, d: 0, n: 0, hol: 0, ot: 0, ic: 0, hours: 0,
@@ -336,7 +336,7 @@ function generateShiftCompensationDocx({
 
   const thaiMonthLabel = formatThaiMonth(monthStr);
   const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
-  const cp = {
+  const compPolicy = {
     rn_in_charge_rate: Number(compensationPolicy?.rn_in_charge_rate ?? defComp.rn_in_charge_rate),
     pn_in_charge_rate: Number(compensationPolicy?.pn_in_charge_rate ?? defComp.pn_in_charge_rate),
     ot_stack_shift_allowance: Boolean(compensationPolicy?.ot_stack_shift_allowance),
@@ -365,7 +365,7 @@ function generateShiftCompensationDocx({
   ));
   parts.push(wPara(
     wRun(
-      `เกณฑ์ชั่วโมงทำงานมาตรฐานเดือนนี้: ${standardWorkdays} วันทำการ × ${cp.std_hours_per_day} ชม. = ${fmtNum(standardMonthlyHours)} ชม.`
+      `เกณฑ์ชั่วโมงทำงานมาตรฐานเดือนนี้: ${standardWorkdays} วันทำการ × ${compPolicy.std_hours_per_day} ชม. = ${fmtNum(standardMonthlyHours)} ชม.`
       + `   |   ออกรายงานเมื่อ: ${formatThaiTimestamp(generatedAt)}   |   ผู้จัดทำ: ${generatedBy}`,
       { sizePt: 11.5, color: '475569' }
     ),
@@ -457,19 +457,19 @@ function generateShiftCompensationDocx({
     ));
 
     rows.forEach((item, idx) => {
-      const st = item.staff;
-      const s = item.stat;
-      const sap = String(st.employee_code || st.sap_id || st.staff_id || '-').trim();
-      const nick = st.nickname ? ` (${st.nickname})` : '';
-      const mealGrp = st.meal_group_id ? mealGroupById[st.meal_group_id] : null;
-      const nameLine = `${st.full_name || `${st.prefix || ''}${st.first_name || ''} ${st.last_name || ''}`.trim()}${nick}`;
+      const staffRec = item.staff;
+      const staffItem = item.stat;
+      const sap = String(staffRec.employee_code || staffRec.sap_id || staffRec.staff_id || '-').trim();
+      const nick = staffRec.nickname ? ` (${staffRec.nickname})` : '';
+      const mealGrp = staffRec.meal_group_id ? mealGroupById[staffRec.meal_group_id] : null;
+      const nameLine = `${staffRec.full_name || `${staffRec.prefix || ''}${staffRec.first_name || ''} ${staffRec.last_name || ''}`.trim()}${nick}`;
       const subNote = mealGrp && Number(mealGrp.day_rate) === 0 && Number(mealGrp.night_rate) === 0
         ? ' [ยกเว้นค่าอาหาร]'
         : '';
 
-      const holAndOt = Number(s.holiday_allowance || 0) + Number(s.ot_allowance || 0);
-      const otSub = (Number(s.ot_shift_allowance || 0) > 0)
-        ? `\n(OT ${fmtNum(s.ot_base_allowance)} + ผลัด ${fmtNum(s.ot_shift_allowance)})`
+      const holAndOt = Number(staffItem.holiday_allowance || 0) + Number(staffItem.ot_allowance || 0);
+      const otSub = (Number(staffItem.ot_shift_allowance || 0) > 0)
+        ? `\n(OT ${fmtNum(staffItem.ot_base_allowance)} + ผลัด ${fmtNum(staffItem.ot_shift_allowance)})`
         : '';
       const rowBg = idx % 2 === 1 ? 'F8FAFC' : 'FFFFFF';
 
@@ -477,18 +477,18 @@ function generateShiftCompensationDocx({
         { text: String(idx + 1), align: 'center' },
         { text: sap, align: 'center', bold: true },
         { text: nameLine + subNote, align: 'left' },
-        { text: st.clinical_ladder || '-', align: 'center' },
-        { text: fmtNum(s.count_d), align: 'center' },
-        { text: fmtNum(s.count_n), align: 'center' },
-        { text: fmtNum(s.count_holiday_work), align: 'center' },
-        { text: fmtNum(s.count_ot), align: 'center' },
-        { text: fmtNum(s.count_in_charge), align: 'center' },
-        { text: fmtNum(s.total_hours), align: 'right' },
-        { text: fmtNum(s.in_charge_allowance), align: 'right' },
-        { text: fmtNum(s.regular_allowance), align: 'right' },
+        { text: staffRec.clinical_ladder || '-', align: 'center' },
+        { text: fmtNum(staffItem.count_d), align: 'center' },
+        { text: fmtNum(staffItem.count_n), align: 'center' },
+        { text: fmtNum(staffItem.count_holiday_work), align: 'center' },
+        { text: fmtNum(staffItem.count_ot), align: 'center' },
+        { text: fmtNum(staffItem.count_in_charge), align: 'center' },
+        { text: fmtNum(staffItem.total_hours), align: 'right' },
+        { text: fmtNum(staffItem.in_charge_allowance), align: 'right' },
+        { text: fmtNum(staffItem.regular_allowance), align: 'right' },
         { text: `${fmtNum(holAndOt)}${otSub}`, align: 'right', sizePt: otSub ? 10 : 11.5 },
-        { text: fmtNum(s.meal_allowance), align: 'right' },
-        { text: fmtNum(s.total_allowance), align: 'right', bold: true }
+        { text: fmtNum(staffItem.meal_allowance), align: 'right' },
+        { text: fmtNum(staffItem.total_allowance), align: 'right', bold: true }
       ];
 
       detRowsXml.push(wRow(
@@ -564,13 +564,13 @@ function generateShiftCompensationDocx({
     { spaceBefore: 160, spaceAfter: 50, keepNext: true }
   ));
 
-  const otCalcModeText = cp.ot_calc_mode === 'HOURLY_NET_EXCESS'
+  const otCalcModeText = compPolicy.ot_calc_mode === 'HOURLY_NET_EXCESS'
     ? 'คิดตามชั่วโมงสุทธิเกินเกณฑ์มาตรฐาน ((ชั่วโมงรวม − ชั่วโมงขั้นต่ำสุทธิหลังหักวันลา) × เรต OT รายชั่วโมง)'
     : 'คิดตามป้ายเวร OT รายกะ 12 ชม. (รวมทั้ง OT ในกรอบอัตรากำลังวอร์ดและเวรเสริมพิเศษ)';
-  const otRuleText = cp.ot_stack_shift_allowance
+  const otRuleText = compPolicy.ot_stack_shift_allowance
     ? 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (ค่าเวร OT = ค่า OT พื้นฐาน + ค่าผลัดกะนั้น)'
     : 'จ่ายเฉพาะเรต OT รวม (ไม่บวกค่าผลัดซ้ำ)';
-  const holRuleText = cp.holiday_pay_mode === 'EXPLICIT_OT_ONLY'
+  const holRuleText = compPolicy.holiday_pay_mode === 'EXPLICIT_OT_ONLY'
     ? 'เวรปกติวันหยุดนักขัตฤกษ์คิดเป็นค่าผลัดปกติ (จ่าย OT เฉพาะช่องที่ระบุเป็นเวร OT)'
     : 'เวรปกติที่ขึ้นตรงวันหยุดราชการ/นักขัตฤกษ์ไทยคิดเรตพิเศษ/OT อัตโนมัติ';
   const mealListText = (mealGroups || []).filter(g => g.is_active !== false).length > 0
@@ -585,7 +585,7 @@ function generateShiftCompensationDocx({
         wPara(wRun('อัตราค่าผลัดปกติ & ค่าล่วงเวลา OT (บาท/กะ 12 ชม.)', { bold: true, sizePt: 11.5, color: '0369A1' }), { spaceAfter: 20 })
         + wPara(wRun(`• พยาบาลวิชาชีพ (RN): กะ D ปกติ ${fmtNum(shiftD.rn_allowance_rate)} บาท / OT ${fmtNum(shiftD.rn_ot_rate)} บาท   |   กะ N ปกติ ${fmtNum(shiftN.rn_allowance_rate)} บาท / OT ${fmtNum(shiftN.rn_ot_rate)} บาท`, { sizePt: 11 }), { spaceAfter: 10 })
         + wPara(wRun(`• ผู้ช่วยพยาบาล (PN): กะ D ปกติ ${fmtNum(shiftD.pn_allowance_rate)} บาท / OT ${fmtNum(shiftD.pn_ot_rate)} บาท   |   กะ N ปกติ ${fmtNum(shiftN.pn_allowance_rate)} บาท / OT ${fmtNum(shiftN.pn_ot_rate)} บาท`, { sizePt: 11 }), { spaceAfter: 10 })
-        + wPara(wRun(`• ค่า${DUTY_ROLE_LABELS.IN_CHARGE} (⭐): RN = ${fmtNum(cp.rn_in_charge_rate)} บาท/เวร  |  PN = ${fmtNum(cp.pn_in_charge_rate)} บาท/เวร`, { sizePt: 11 }), { spaceAfter: 0 }),
+        + wPara(wRun(`• ค่า${DUTY_ROLE_LABELS.IN_CHARGE} (⭐): RN = ${fmtNum(compPolicy.rn_in_charge_rate)} บาท/เวร  |  PN = ${fmtNum(compPolicy.pn_in_charge_rate)} บาท/เวร`, { sizePt: 11 }), { spaceAfter: 0 }),
         { widthTwips: refCols[0], shading: 'F0F9FF', padTop: 80, padBottom: 80, padLeft: 110, padRight: 110 }
       )
       + wCell(
@@ -601,7 +601,7 @@ function generateShiftCompensationDocx({
       wCell(
         wPara(
           wRun('สูตรยอดรวมสุทธิรายบุคคล = ค่าหัวหน้าเวร (⭐) + ค่าผลัดปกติ + ค่าเวรวันหยุด + ค่าล่วงเวลา OT', { bold: true, sizePt: 11.5, color: '065F46' })
-          + wRun(cp.ot_stack_shift_allowance ? ' + ค่าผลัด OT' : '', { bold: true, sizePt: 11.5, color: '065F46' })
+          + wRun(compPolicy.ot_stack_shift_allowance ? ' + ค่าผลัด OT' : '', { bold: true, sizePt: 11.5, color: '065F46' })
           + wRun(' + ค่าอาหาร (ตามกลุ่มบุคลากร)', { bold: true, sizePt: 11.5, color: '065F46' }),
           { align: 'center', spaceAfter: 0 }
         ),

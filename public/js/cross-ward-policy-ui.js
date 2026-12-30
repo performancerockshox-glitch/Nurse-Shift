@@ -85,20 +85,20 @@
       const rules = pol.unit_rules || {};
       const visibleUnits = lastUnits.length > 0 ? lastUnits : (state.units || []);
       tbody.innerHTML = visibleUnits.map(u => {
-        const r = rules[u.unit_id] || {};
+        const unitRule = rules[u.unit_id] || {};
         const canEditRow = isAdmin || (isHeadScoped && abacScope.has(u.unit_id));
-        const acceptChecked = r.accept_cross_ward !== false;
-        const minRn = String(r.min_rn_ladder || '').toUpperCase();
-        const minPn = String(r.min_pn_ladder || '').toUpperCase();
-        const skillsTxt = Array.isArray(r.required_skills) ? r.required_skills.join(', ') : '';
+        const acceptChecked = unitRule.accept_cross_ward !== false;
+        const minRn = String(unitRule.min_rn_ladder || '').toUpperCase();
+        const minPn = String(unitRule.min_pn_ladder || '').toUpperCase();
+        const skillsTxt = Array.isArray(unitRule.required_skills) ? unitRule.required_skills.join(', ') : '';
         const isCritical = u.unit_type === 'ICU' || u.unit_type === 'NICU';
         return `
           <tr data-cw-unit-row="${esc(u.unit_id)}">
             <td>
               <strong>${esc(u.unit_name)}</strong>
-              ${isCritical ? '<div style="font-size:10.5px; color:#b45309; font-weight:600;">วอร์ดวิกฤต — แนะนำตั้งระดับ/ทักษะ</div>' : `<div style="font-size:10.5px; color:#64748b;">${esc(u.unit_code || u.unit_id)} • ${esc(u.unit_type || 'WARD')}</div>`}
+              ${isCritical ? '<div class="u-font-size-10-5px-4ade u-color-hex-b45309-6ddf u-font-weight-600-eed0">วอร์ดวิกฤต — แนะนำตั้งระดับ/ทักษะ</div>' : `<div class="u-font-size-10-5px-4ade u-color-hex-64748b-0640">${esc(u.unit_code || u.unit_id)} • ${esc(u.unit_type || 'WARD')}</div>`}
             </td>
-            <td style="text-align:center;">
+            <td class="u-text-align-center-91a8">
               <input type="checkbox" class="cw-unit-accept" ${acceptChecked ? 'checked' : ''} ${canEditRow ? '' : 'disabled'} />
             </td>
             <td>

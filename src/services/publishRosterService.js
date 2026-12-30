@@ -16,7 +16,7 @@ const {
   checkShiftTotalQuotaRule,
   evaluateUnitMonthRoster
 } = require('./rosterValidator');
-const { REQUEST_TYPES, SYSTEM_NOTES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
+const { SWAP_STATUS, REQUEST_TYPES, SYSTEM_NOTES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 
 /**
@@ -169,9 +169,9 @@ function mapRejectionReasonCode(code) {
 
 function sortPendingSwapsFifo(swaps = []) {
   return [...swaps].sort((a, b) => {
-    const ta = String(a.created_at || '');
-    const tb = String(b.created_at || '');
-    if (ta !== tb) return ta.localeCompare(tb);
+    const createdAtA = String(a.created_at || '');
+    const createdAtB = String(b.created_at || '');
+    if (createdAtA !== createdAtB) return createdAtA.localeCompare(createdAtB);
     return String(a.swap_id || '').localeCompare(String(b.swap_id || ''));
   });
 }
@@ -179,7 +179,7 @@ function sortPendingSwapsFifo(swaps = []) {
 function getPendingSwapsForUnitMonth(storage, unitId, monthStr) {
   const allSwaps = storage.getSwaps ? storage.getSwaps(unitId) : [];
   const pending = allSwaps.filter(s => {
-    if (s.status !== 'PENDING') return false;
+    if (s.status !== SWAP_STATUS.PENDING) return false;
     const sStart = String(s.requester_date || '').slice(0, 7);
     const sEnd = String(s.requester_end_date || s.requester_date || '').slice(0, 7);
     return sStart === monthStr || sEnd === monthStr;
@@ -191,7 +191,7 @@ function getPendingSwapsForUnitMonth(storage, unitId, monthStr) {
  * จำลองการอนุมัติ 1 คำขอลงบน Virtual Storage (ไม่แตะต้อง DB จริง)
  */
 function tryApplyPendingSwapOnVirtual({ virtualStorage, unit, swap }) {
-  if (!swap || swap.status !== 'PENDING') {
+  if (!swap || swap.status !== SWAP_STATUS.PENDING) {
     return { ok: false, code: 'ALREADY_REVIEWED', message: 'คำขอนี้ไม่ได้อยู่ในสถานะรออนุมัติ' };
   }
 
@@ -450,8 +450,6 @@ function evaluatePendingPublishPlan({
 }
 
 module.exports = {
-  createVirtualStorageOverlay,
   inspectSwapCellCollision,
-  getPendingSwapsForUnitMonth,
   evaluatePendingPublishPlan
 };

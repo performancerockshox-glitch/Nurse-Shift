@@ -3,7 +3,7 @@
  * แยกออกมาจาก app.js ตามรูปแบบ Modular Strangler Refactor (100% Zero Regression)
  */
 (function () {
-  const { esc } = window.SmartNurseUI;
+  const { esc, RBAC_ROLES } = window.SmartNurseUI;
 
   let deps = null;
   let eventsBound = false;
@@ -67,7 +67,7 @@
     if (addBtn) addBtn.style.display = canAdmin ? '' : 'none';
 
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding:18px; color:#94a3b8;">ยังไม่มีข้อมูลรหัสเวร/การลาใน Master</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="text-center u-padding-18px-8e11 u-color-hex-94a3b8-5dcd">ยังไม่มีข้อมูลรหัสเวร/การลาใน Master</td></tr>`;
       return;
     }
 
@@ -84,21 +84,21 @@
       const timeStr = (shiftItem.shift_category === 'WORK' && shiftItem.start_time && shiftItem.end_time)
         ? `${shiftItem.start_time}–${shiftItem.end_time} (${Number(shiftItem.hours_count || 12)} ชม.)`
         : '-';
-      const subPreview = shiftItem.sub_label ? ` <small style="color:#64748b;">(${esc(shiftItem.sub_label)})</small>` : '';
+      const subPreview = shiftItem.sub_label ? ` <small class="u-color-hex-64748b-0640">(${esc(shiftItem.sub_label)})</small>` : '';
       const statusHtml = canAdmin
         ? `<button type="button" class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" ${isLocked ? 'disabled title="รหัสแกนหลักของระบบ (D, N, OFF) ถูกล็อกให้เปิดใช้งานเสมอ"' : `onclick="window.toggleShiftMasterStatus('${esc(shiftItem.shift_code)}', ${isActive ? 'false' : 'true'})" title="${isActive ? 'คลิกเพื่อปิดใช้งาน (Inactive)' : 'คลิกเพื่อเปิดใช้งาน (Active)'}"`}><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</button>`
-        : `<span class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" style="cursor:default;"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
+        : `<span class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'} u-cursor-default-2a92"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
 
       const actionsHtml = canAdmin
-        ? `<div style="display:inline-flex; gap:6px; align-items:center; justify-content:center;">
+        ? `<div class="u-gap-6px-f0ab u-align-items-center-7c61 u-justify-content-center-03c4" style="display:inline-flex;">
             <button type="button" class="btn btn-xs btn-float-blue" onclick="window.openEditShiftMaster('${esc(shiftItem.shift_code)}')">แก้ไข</button>
             ${!isLocked ? `<button type="button" class="btn btn-xs q-step-minus" onclick="window.deleteShiftMaster('${esc(shiftItem.shift_code)}')">ลบ</button>` : ''}
           </div>`
-        : '<span style="color:#94a3b8; font-size:11.5px;">อ่านอย่างเดียว</span>';
+        : '<span class="u-color-hex-94a3b8-5dcd u-font-size-11-5px-1ca9">อ่านอย่างเดียว</span>';
 
       return `
         <tr style="${!isActive ? 'opacity:0.65; background:#f8fafc;' : ''}">
-          <td class="text-center" style="font-weight:700; color:#475569;">${esc(shiftItem.sort_order ?? 10)}</td>
+          <td class="text-center u-font-weight-700-e3ec u-color-hex-475569-0c43">${esc(shiftItem.sort_order ?? 10)}</td>
           <td>
             <span class="shift-master-code-pill" style="background:${esc(shiftItem.badge_color || '#0d9488')};">${esc(shiftItem.shift_code)}</span>
             ${isLocked ? '<span class="shift-lock-tag" title="รหัสแกนหลักที่ผูกกับกฎความปลอดภัย NXD">ล็อกระบบ</span>' : ''}
@@ -106,7 +106,7 @@
           <td><strong>${esc(shiftItem.shift_name_th || shiftItem.shift_code)}</strong></td>
           <td>${esc(shiftItem.short_label || shiftItem.shift_code)}${subPreview}</td>
           <td><span class="shift-cat-badge ${cat.cls}">${esc(cat.text)}</span></td>
-          <td class="text-center" style="font-size:12px; color:#334155;">${esc(timeStr)}</td>
+          <td class="text-center u-font-size-12px-6cb2 u-color-hex-334155-6944">${esc(timeStr)}</td>
           <td class="text-center">${statusHtml}</td>
           <td class="text-center">${actionsHtml}</td>
         </tr>
@@ -236,7 +236,7 @@
   function syncUnitsMasterState(activeUnits, allUnits) {
     if (!deps) return;
     const state = getState();
-    const uScope = state.currentUser?.rbac_role === 'HEAD_NURSE' ? (state.currentUser?.abac_unit_scope || []) : [];
+    const uScope = state.currentUser?.rbac_role === RBAC_ROLES.HEAD_NURSE ? (state.currentUser?.abac_unit_scope || []) : [];
     if (Array.isArray(activeUnits)) {
       state.units = uScope.length > 0 ? activeUnits.filter(u => uScope.includes(u.unit_id)) : activeUnits;
     }
@@ -258,20 +258,14 @@
     const tbody = document.getElementById('unit-master-tbody');
     if (!tbody) return;
     const rawList = (state.allUnits && state.allUnits.length > 0) ? state.allUnits : (state.units || []);
-    const list = [...rawList].sort((a, b) => {
-      const nameDiff = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
-      if (nameDiff !== 0) return nameDiff;
-      const codeDiff = String(a.unit_code || '').localeCompare(String(b.unit_code || ''), 'en', { numeric: true, sensitivity: 'base' });
-      if (codeDiff !== 0) return codeDiff;
-      return String(a.unit_id || '').localeCompare(String(b.unit_id || ''), 'en', { numeric: true });
-    });
+    const list = [...rawList].sort((a, b) => window.SmartNurseUI.compareUnitsByNameThenCode(a, b));
 
     const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const addBtn = document.getElementById('btn-open-add-unit-master');
     if (addBtn) addBtn.style.display = canAdmin ? '' : 'none';
 
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding:18px; color:#94a3b8;">ยังไม่มีข้อมูลหอผู้ป่วย / แผนกใน Master — กด "+ เพิ่มหอผู้ป่วย / แผนก" เพื่อเริ่มต้น</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="text-center u-padding-18px-8e11 u-color-hex-94a3b8-5dcd">ยังไม่มีข้อมูลหอผู้ป่วย / แผนกใน Master — กด "+ เพิ่มหอผู้ป่วย / แผนก" เพื่อเริ่มต้น</td></tr>`;
       return;
     }
 
@@ -298,19 +292,19 @@
 
       const statusHtml = canAdmin
         ? `<button type="button" class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" onclick="window.toggleUnitMasterStatus('${esc(unitItem.unit_id)}', ${isActive ? 'false' : 'true'})" title="${isActive ? 'คลิกเพื่อปิดใช้งาน (Inactive)' : 'คลิกเพื่อเปิดใช้งาน (Active)'}"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</button>`
-        : `<span class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'}" style="cursor:default;"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
+        : `<span class="user-status-toggle ${isActive ? 'is-active' : 'is-inactive'} u-cursor-default-2a92"><span class="status-dot"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
 
       const actionsHtml = canAdmin
-        ? `<div style="display:inline-flex; gap:6px; align-items:center; justify-content:center;">
+        ? `<div class="u-gap-6px-f0ab u-align-items-center-7c61 u-justify-content-center-03c4" style="display:inline-flex;">
             <button type="button" class="btn btn-xs btn-float-blue" onclick="window.openEditUnitMaster('${esc(unitItem.unit_id)}')">แก้ไข</button>
             <button type="button" class="btn btn-xs q-step-minus" onclick="window.deleteUnitMaster('${esc(unitItem.unit_id)}')">ลบ</button>
           </div>`
-        : '<span style="color:#94a3b8; font-size:11.5px;">อ่านอย่างเดียว</span>';
+        : '<span class="u-color-hex-94a3b8-5dcd u-font-size-11-5px-1ca9">อ่านอย่างเดียว</span>';
 
       return `
         <tr style="${!isActive ? 'opacity:0.65; background:#f8fafc;' : ''}">
           <td>
-            <span style="display:inline-flex; align-items:center; gap:7px; font-weight:700; color:#0f172a;">
+            <span class="u-align-items-center-7c61 u-gap-7px-32eb u-font-weight-700-e3ec u-color-hex-0f172a-46ba" style="display:inline-flex;">
               <span class="unit-color-dot ${dotClass}" aria-hidden="true"></span>
               ${esc(unitItem.unit_code || unitItem.unit_id)}
             </span>
@@ -320,11 +314,11 @@
             ${zonesTxt ? `<div class="unit-zones-sub">โซน: ${esc(zonesTxt)}</div>` : ''}
           </td>
           <td class="text-center"><span class="unit-type-badge ${typeInfo.cls}">${esc(typeInfo.label)}</span></td>
-          <td class="text-center" style="font-weight:600; color:#334155;">${esc(unitItem.bed_or_room_count ?? 0)}</td>
-          <td class="text-center" style="font-weight:700; color:#0369a1;">${esc(staffCount)} คน</td>
-          <td style="font-size:12px; color:#334155;">
-            <div>D: <strong style="color:#3730a3;">RN ${esc(rnD)}</strong> • <strong style="color:#047857;">PN ${esc(pnD)}</strong></div>
-            <div>N: <strong style="color:#3730a3;">RN ${esc(rnN)}</strong> • <strong style="color:#047857;">PN ${esc(pnN)}</strong></div>
+          <td class="text-center u-font-weight-600-eed0 u-color-hex-334155-6944">${esc(unitItem.bed_or_room_count ?? 0)}</td>
+          <td class="text-center u-font-weight-700-e3ec u-color-hex-0369a1-15cd">${esc(staffCount)} คน</td>
+          <td class="u-font-size-12px-6cb2 u-color-hex-334155-6944">
+            <div>D: <strong class="u-color-hex-3730a3-6b49">RN ${esc(rnD)}</strong> • <strong class="u-color-hex-047857-9740">PN ${esc(pnD)}</strong></div>
+            <div>N: <strong class="u-color-hex-3730a3-6b49">RN ${esc(rnN)}</strong> • <strong class="u-color-hex-047857-9740">PN ${esc(pnN)}</strong></div>
           </td>
           <td class="text-center">${statusHtml}</td>
           <td class="text-center">${actionsHtml}</td>

@@ -7,6 +7,8 @@
  * - CSV Formula Injection Neutralizer & Production Error Sanitizer
  */
 
+const { SECURITY_POLICY } = require('../config/rosterPolicy');
+
 const DEFAULT_API_BODY_LIMIT_BYTES = 2 * 1024 * 1024; // 2 MB สำหรับคำขอ JSON ทั่วไป
 const UPLOAD_API_BODY_LIMIT_BYTES = 20 * 1024 * 1024; // 20 MB สำหรับอัปโหลดไฟล์ .xlsx / .csv แบบ Base64
 
@@ -30,8 +32,8 @@ function getClientIp(req) {
 }
 
 function resolveBodyLimitBytes(pathname = '') {
-  const p = String(pathname || '');
-  if (UPLOAD_BODY_PATH_PREFIXES.some(prefix => p.startsWith(prefix))) {
+  const itemRec = String(pathname || '');
+  if (UPLOAD_BODY_PATH_PREFIXES.some(prefix => itemRec.startsWith(prefix))) {
     return UPLOAD_API_BODY_LIMIT_BYTES;
   }
   return DEFAULT_API_BODY_LIMIT_BYTES;
@@ -108,7 +110,7 @@ function buildCorsHeaders(req) {
   return { 'Vary': 'Origin' };
 }
 
-function buildSessionCookie(token, { req = null, maxAgeSeconds = 12 * 3600 } = {}) {
+function buildSessionCookie(token, { req = null, maxAgeSeconds = SECURITY_POLICY.SESSION_MAX_AGE_SECONDS } = {}) {
   const forceSecure = String(process.env.COOKIE_SECURE || '').trim().toLowerCase() === 'true';
   const secureFlag = (forceSecure || isHttpsRequest(req)) ? '; Secure' : '';
   if (!token) {
@@ -128,16 +130,16 @@ function sanitizeServerErrorMessage(err, fallbackMsg = 'เกิดข้อผ
  * คงค่าตัวเลขติดลบ/บวกปกติ (เช่น -4, +2, -12.5) ไว้โดยไม่ทำให้รูปแบบตัวเลขเสียหาย
  */
 function sanitizeCsvCellFormula(val) {
-  const s = val === null || val === undefined ? '' : String(val);
-  if (!s) return '';
-  const firstChar = s[0];
+  const strVal = val === null || val === undefined ? '' : String(val);
+  if (!strVal) return '';
+  const firstChar = strVal[0];
   if (firstChar === '=' || firstChar === '@' || firstChar === '\t' || firstChar === '\r') {
-    return `'${s}`;
+    return `'${strVal}`;
   }
-  if ((firstChar === '+' || firstChar === '-') && !/^[+-]\d+(\.\d+)?$/.test(s.trim())) {
-    return `'${s}`;
+  if ((firstChar === '+' || firstChar === '-') && !/^[+-]\d+(\.\d+)?$/.test(strVal.trim())) {
+    return `'${strVal}`;
   }
-  return s;
+  return strVal;
 }
 
 /**
@@ -146,10 +148,10 @@ function sanitizeCsvCellFormula(val) {
  * - มีการล้างข้อมูลหมดอายุอัตโนมัติ ป้องกัน Memory Leak สำหรับระบบที่เปิดตลอด 24/7
  */
 function createLoginRateLimiter({
-  maxAccountFailures = 5,
-  maxIpFailures = 25,
-  windowMs = 15 * 60 * 1000,
-  lockMs = 15 * 60 * 1000,
+  maxAccountFailures = SECURITY_POLICY.MAX_FAILED_LOGIN_ATTEMPTS,
+  maxIpFailures = SECURITY_POLICY.MAX_IP_FAILED_ATTEMPTS,
+  windowMs = SECURITY_POLICY.ACCOUNT_LOCKOUT_MINUTES * 60 * 1000,
+  lockMs = SECURITY_POLICY.ACCOUNT_LOCKOUT_MINUTES * 60 * 1000,
   maxMapSize = 2000
 } = {}) {
   const accountBuckets = new Map();
@@ -198,7 +200,7 @@ function createLoginRateLimiter({
             statusCode: 423,
             code: 'ACCOUNT_LOCKED',
             retryAfterSec,
-            message: 'บัญชีถูกล็อกชั่วคราวเนื่องจากใส่รหัสผ่าน/PIN ผิดเกินกำหนด กรุณาติดต่อผู้ดูแลระบบหรือรอ 15 นาที'
+            message: SECURITY_POLICY.buildAccountLockedMessage('รหัสผ่าน/PIN')
           };
         }
         if (now - accEntry.windowStart > windowMs) {
@@ -255,7 +257,7 @@ function createLoginRateLimiter({
         statusCode: 423,
         code: 'ACCOUNT_LOCKED',
         retryAfterSec: Math.max(1, Math.ceil(lockMs / 1000)),
-        message: `ใส่รหัสผ่าน/PIN ผิดครบ ${maxAccountFailures} ครั้ง บัญชีถูกล็อกชั่วคราว 15 นาที`
+        message: SECURITY_POLICY.buildLockoutTriggeredMessage('รหัสผ่าน/PIN', maxAccountFailures)
       };
     }
     return { blocked: false };
@@ -276,9 +278,6 @@ function createLoginRateLimiter({
 }
 
 module.exports = {
-  DEFAULT_API_BODY_LIMIT_BYTES,
-  UPLOAD_API_BODY_LIMIT_BYTES,
-  isHttpsRequest,
   getClientIp,
   resolveBodyLimitBytes,
   buildSecurityHeaders,

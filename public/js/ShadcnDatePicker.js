@@ -81,8 +81,8 @@
         const clean = valStr.trim();
         if (!clean) return null;
         if (clean.includes('T')) {
-          const d = new Date(clean);
-          return isNaN(d.getTime()) ? null : d;
+          const dateObj = new Date(clean);
+          return isNaN(dateObj.getTime()) ? null : dateObj;
         } else if (/^\d{4}-\d{2}$/.test(clean)) {
           const parts = clean.split('-').map(Number);
           return new Date(parts[0], parts[1] - 1, 1, 0, 0, 0);
@@ -90,8 +90,8 @@
           const parts = clean.split('-').map(Number);
           return new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0);
         } else {
-          const d = new Date(clean);
-          return isNaN(d.getTime()) ? null : d;
+          const dateObj = new Date(clean);
+          return isNaN(dateObj.getTime()) ? null : dateObj;
         }
       } catch (e) {
         return null;
@@ -100,19 +100,19 @@
 
     formatDate(date, mode) {
       if (!date || isNaN(date.getTime())) return '';
-      const y = date.getFullYear();
-      const m = String(date.getMonth() + 1).padStart(2, '0');
-      const d = String(date.getDate()).padStart(2, '0');
+      const yearNum = date.getFullYear();
+      const monthVal = String(date.getMonth() + 1).padStart(2, '0');
+      const dayItem = String(date.getDate()).padStart(2, '0');
       if (mode === 'month') {
-        return `${y}-${m}`;
+        return `${yearNum}-${monthVal}`;
       }
       if (mode === 'date') {
-        return `${y}-${m}-${d}`;
+        return `${yearNum}-${monthVal}-${dayItem}`;
       }
-      const hh = String(date.getHours()).padStart(2, '0');
-      const mm = String(date.getMinutes()).padStart(2, '0');
-      const ss = String(date.getSeconds()).padStart(2, '0');
-      return `${y}-${m}-${d}T${hh}:${mm}:${ss}`;
+      const hoursPad = String(date.getHours()).padStart(2, '0');
+      const minutesPad = String(date.getMinutes()).padStart(2, '0');
+      const secondsPad = String(date.getSeconds()).padStart(2, '0');
+      return `${yearNum}-${monthVal}-${dayItem}T${hoursPad}:${minutesPad}:${secondsPad}`;
     }
 
     formatDisplayDate(date) {
@@ -121,23 +121,23 @@
       if (this.mode === 'month') {
         return `${MONTHS_TH[date.getMonth()]} ${yBe}`;
       }
-      const m = String(date.getMonth() + 1).padStart(2, '0');
-      const d = String(date.getDate()).padStart(2, '0');
+      const monthVal = String(date.getMonth() + 1).padStart(2, '0');
+      const dayItem = String(date.getDate()).padStart(2, '0');
       if (this.mode === 'date') {
-        return `${d}/${m}/${yBe}`;
+        return `${dayItem}/${monthVal}/${yBe}`;
       }
-      const hh = String(this.selectedHours).padStart(2, '0');
-      const mm = String(this.selectedMinutes).padStart(2, '0');
-      const ss = String(this.selectedSeconds).padStart(2, '0');
-      return `${d}/${m}/${yBe} ${hh}:${mm}:${ss}`;
+      const hoursPad = String(this.selectedHours).padStart(2, '0');
+      const minutesPad = String(this.selectedMinutes).padStart(2, '0');
+      const secondsPad = String(this.selectedSeconds).padStart(2, '0');
+      return `${dayItem}/${monthVal}/${yBe} ${hoursPad}:${minutesPad}:${secondsPad}`;
     }
 
     isMonthOutOfBounds(year, monthIdx) {
-      const ym = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+      const yearMonthStr = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
       const minYm = this.input.min ? String(this.input.min).slice(0, 7) : '';
       const maxYm = this.input.max ? String(this.input.max).slice(0, 7) : '';
-      if (minYm && ym < minYm) return true;
-      if (maxYm && ym > maxYm) return true;
+      if (minYm && yearMonthStr < minYm) return true;
+      if (maxYm && yearMonthStr > maxYm) return true;
       return false;
     }
 
@@ -192,7 +192,7 @@
         this.popover.innerHTML = `
           <div class="shadcn-dt-header shadcn-dt-month-header">
             <button type="button" class="shadcn-dt-year-nav dt-prev-year" title="ปีก่อนหน้า" aria-label="ปีก่อนหน้า">‹</button>
-            <div class="shadcn-dt-select-wrapper shadcn-dt-year-select" style="flex:1;">
+            <div class="shadcn-dt-select-wrapper shadcn-dt-year-select u-flex-1-9744">
               <select class="shadcn-dt-select dt-select-year">
                 ${this.buildYearOptions()}
               </select>
@@ -283,18 +283,18 @@
 
     buildYearOptions() {
       let html = '';
-      for (let y = this.options.maxYear; y >= this.options.minYear; y--) {
-        const label = this.options.showThaiYear ? `${y + 543} (${y})` : `${y}`;
-        html += `<option value="${y}" ${y === this.viewYear ? 'selected' : ''}>${label}</option>`;
+      for (let yearNum = this.options.maxYear; yearNum >= this.options.minYear; yearNum--) {
+        const label = this.options.showThaiYear ? `${yearNum + 543} (${yearNum})` : `${yearNum}`;
+        html += `<option value="${yearNum}" ${yearNum === this.viewYear ? 'selected' : ''}>${label}</option>`;
       }
       return html;
     }
 
     formatTimeString() {
-      const hh = String(this.selectedHours).padStart(2, '0');
-      const mm = String(this.selectedMinutes).padStart(2, '0');
-      const ss = String(this.selectedSeconds).padStart(2, '0');
-      return `${hh}:${mm}:${ss}`;
+      const hoursPad = String(this.selectedHours).padStart(2, '0');
+      const minutesPad = String(this.selectedMinutes).padStart(2, '0');
+      const secondsPad = String(this.selectedSeconds).padStart(2, '0');
+      return `${hoursPad}:${minutesPad}:${secondsPad}`;
     }
 
     renderMonthGrid() {
@@ -305,23 +305,23 @@
       const nowY = now.getFullYear();
       const nowM = now.getMonth();
 
-      for (let m = 0; m < 12; m++) {
+      for (let monthNum = 0; monthNum < 12; monthNum++) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'shadcn-dt-month-btn';
-        btn.dataset.month = String(m);
-        btn.textContent = MONTHS_SHORT_TH[m];
-        btn.title = `${MONTHS_TH[m]} ${this.viewYear + 543}`;
+        btn.dataset.month = String(monthNum);
+        btn.textContent = MONTHS_SHORT_TH[monthNum];
+        btn.title = `${MONTHS_TH[monthNum]} ${this.viewYear + 543}`;
 
-        const disabled = this.isMonthOutOfBounds(this.viewYear, m);
+        const disabled = this.isMonthOutOfBounds(this.viewYear, monthNum);
         if (disabled) {
           btn.classList.add('is-disabled');
           btn.disabled = true;
         }
-        if (this.viewYear === nowY && m === nowM) {
+        if (this.viewYear === nowY && monthNum === nowM) {
           btn.classList.add('is-today');
         }
-        if (this.selectedDate && this.selectedDate.getFullYear() === this.viewYear && this.selectedDate.getMonth() === m) {
+        if (this.selectedDate && this.selectedDate.getFullYear() === this.viewYear && this.selectedDate.getMonth() === monthNum) {
           btn.classList.add('is-selected');
         }
         grid.appendChild(btn);
@@ -360,8 +360,8 @@
       }
 
       // 2. Current month days
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dtCur = new Date(this.viewYear, this.viewMonth, d);
+      for (let dayItem = 1; dayItem <= daysInMonth; dayItem++) {
+        const dtCur = new Date(this.viewYear, this.viewMonth, dayItem);
         const isoCur = this.formatDate(dtCur, 'date');
         const cell = document.createElement('button');
         cell.type = 'button';
@@ -375,17 +375,17 @@
           cell.classList.add('is-disabled');
           cell.disabled = true;
         }
-        cell.textContent = d;
-        cell.dataset.day = d;
+        cell.textContent = dayItem;
+        cell.dataset.day = dayItem;
 
-        if (isCurrentMonthToday && today.getDate() === d) {
+        if (isCurrentMonthToday && today.getDate() === dayItem) {
           cell.classList.add('is-today');
         }
 
         if (this.selectedDate &&
             this.selectedDate.getFullYear() === this.viewYear &&
             this.selectedDate.getMonth() === this.viewMonth &&
-            this.selectedDate.getDate() === d) {
+            this.selectedDate.getDate() === dayItem) {
           cell.classList.add('is-selected');
         }
 
@@ -397,8 +397,8 @@
       const targetCells = totalCells > 35 ? 42 : 35;
       const remaining = targetCells - totalCells;
 
-      for (let d = 1; d <= remaining; d++) {
-        const dtNext = new Date(this.viewYear, this.viewMonth + 1, d);
+      for (let dayItem = 1; dayItem <= remaining; dayItem++) {
+        const dtNext = new Date(this.viewYear, this.viewMonth + 1, dayItem);
         const isoNext = this.formatDate(dtNext, 'date');
         const cell = document.createElement('button');
         cell.type = 'button';
@@ -407,9 +407,9 @@
           cell.classList.add('is-disabled');
           cell.disabled = true;
         }
-        cell.textContent = d;
+        cell.textContent = dayItem;
         cell.dataset.action = 'next-month-day';
-        cell.dataset.day = d;
+        cell.dataset.day = dayItem;
         grid.appendChild(cell);
       }
     }

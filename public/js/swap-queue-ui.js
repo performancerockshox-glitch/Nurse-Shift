@@ -7,6 +7,8 @@
  */
 (function () {
   const {
+    SWAP_STATUS,
+    REQUEST_TYPES,
     DAY_ICON_SVG,
     NIGHT_ICON_SVG,
     VAC_V_ICON_SVG,
@@ -114,7 +116,7 @@
     if (!heatmap) {
       const dLbl = role === 'RN' ? deps.fmtRange(reqUnit.min_rn_day, reqUnit.max_rn_day) : deps.fmtRange(reqUnit.min_pn_day, reqUnit.max_pn_day);
       const nLbl = role === 'RN' ? deps.fmtRange(reqUnit.min_rn_night, reqUnit.max_rn_night) : deps.fmtRange(reqUnit.min_pn_night, reqUnit.max_pn_night);
-      bar.innerHTML = `<div style="color:#475569;">เกณฑ์แผนก <strong>${esc(reqUnit.unit_name)}</strong> (${esc(role)}): ${DAY_ICON_SVG}${esc(role)} Day <strong>${dLbl}</strong> คน • ${NIGHT_ICON_SVG}${esc(role)} Night <strong>${nLbl}</strong> คน</div>`;
+      bar.innerHTML = `<div class="u-color-hex-475569-0c43">เกณฑ์แผนก <strong>${esc(reqUnit.unit_name)}</strong> (${esc(role)}): ${DAY_ICON_SVG}${esc(role)} Day <strong>${dLbl}</strong> คน • ${NIGHT_ICON_SVG}${esc(role)} Night <strong>${nLbl}</strong> คน</div>`;
       return;
     }
 
@@ -163,8 +165,8 @@
         ใช้ไปแล้ว <strong>${stat.used_off_total}</strong> / โควตา <strong>${stat.off_quota}</strong> วัน
         (<span style="color:${remColor}; font-weight:700;">คงเหลือ ${stat.remaining_off_quota} วัน</span>)
       </div>
-      <div style="display:flex; align-items:center; gap:4px;">
-        <span style="font-size:11.5px; color:#475569;">ปรับโควตา:</span>
+      <div class="u-align-items-center-7c61 u-gap-4px-d767" style="display:flex;">
+        <span class="u-font-size-11-5px-1ca9 u-color-hex-475569-0c43">ปรับโควตา:</span>
         <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustStaffOffQuota('${esc(stat.staff_id)}', -1)">-</button>
         <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustStaffOffQuota('${esc(stat.staff_id)}', 1)">+</button>
       </div>
@@ -247,7 +249,7 @@
     const res = await deps.api('/api/swaps');
     state.swapsList = res.data || [];
 
-    const pendingCount = state.swapsList.filter(x => x.status === 'PENDING').length;
+    const pendingCount = state.swapsList.filter(item => item.status === SWAP_STATUS.PENDING).length;
     const badge = document.getElementById('pending-swap-badge');
     if (badge) {
       badge.style.display = pendingCount > 0 ? 'inline-flex' : 'none';
@@ -352,7 +354,7 @@
     const start = Math.max(2, currentPage - 1);
     const end = Math.min(totalPages - 1, currentPage + 1);
     if (start > 2) items.push('...');
-    for (let p = start; p <= end; p++) items.push(p);
+    for (let itemRec = start; itemRec <= end; itemRec++) items.push(itemRec);
     if (end < totalPages - 1) items.push('...');
     items.push(totalPages);
     return items;
@@ -386,19 +388,19 @@
     const rowsHtml = pageRows.map((swapItem, idx) => {
       const rowNo = startIdx + idx + 1;
       const isAutoApproved = isAutoApproveRecord(swapItem);
-      const statusBadge = swapItem.status === 'PENDING'
+      const statusBadge = swapItem.status === SWAP_STATUS.PENDING
         ? `<span class="kpi-pill warn swap-status-pill">${esc(SWAP_STATUS_LABELS.PENDING)}</span>`
-        : (swapItem.status === 'APPROVED'
+        : (swapItem.status === SWAP_STATUS.APPROVED
           ? (isAutoApproved
-            ? `<span class="kpi-pill ok swap-status-pill" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">${esc(SWAP_STATUS_LABELS.APPROVED_AUTO)}</span>`
+            ? `<span class="kpi-pill ok swap-status-pill u-background-hex-ecfdf5-6104 u-color-hex-0f766e-96ca u-border-color-hex-99f6e4-ed73">${esc(SWAP_STATUS_LABELS.APPROVED_AUTO)}</span>`
             : `<span class="kpi-pill ok swap-status-pill">${esc(SWAP_STATUS_LABELS.APPROVED)}</span>`)
-          : (swapItem.status === 'CANCELLED'
+          : (swapItem.status === SWAP_STATUS.CANCELLED
             ? `<span class="kpi-pill swap-status-pill is-cancelled">${esc(SWAP_STATUS_LABELS.CANCELLED)}</span>`
             : `<span class="kpi-pill crit swap-status-pill">${esc(SWAP_STATUS_LABELS.REJECTED)}</span>`));
 
       let typeCellHtml = '';
       let detailHtml = '';
-      if (swapItem.request_type === 'PRE_OFF_REQUEST') {
+      if (swapItem.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
         const endD = swapItem.requester_end_date || swapItem.requester_date;
         const rangeTxt = endD !== swapItem.requester_date
           ? `${formatDMY(swapItem.requester_date)} – ${formatDMY(endD)}`
@@ -409,14 +411,14 @@
             <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
             ขอ <strong>${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(rangeTxt)}</strong>
           </div>`;
-      } else if (swapItem.request_type === 'SHIFT_BOOKING') {
+      } else if (swapItem.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
         typeCellHtml = `<span class="swap-type-chip is-booking">${ICONS.bookingImg(14)}<span>${esc(REQUEST_TYPE_LABELS.SHIFT_BOOKING)}</span></span>`;
         detailHtml = `
           <div class="swap-detail-main">
             <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
             จองเวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong>
           </div>`;
-      } else if (swapItem.request_type === 'CROSS_WARD_SHIFT') {
+      } else if (swapItem.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
         const homeLbl = swapItem.home_unit_name && swapItem.home_unit_name !== '-' ? swapItem.home_unit_name : 'ไม่ระบุสังกัด';
         typeCellHtml = `<span class="swap-type-chip is-booking">${ICONS.bookingImg(14)}<span>${esc(REQUEST_TYPE_LABELS.CROSS_WARD_SHIFT)}</span></span>`;
         detailHtml = `
@@ -424,7 +426,7 @@
             <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
             จาก <strong>${esc(homeLbl)}</strong> <span class="swap-pair-arrow">➔</span> <strong>${esc(swapItem.unit_name || swapItem.unit_id)}</strong>
             • เวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong>
-            <span style="margin-left:6px; font-size:11px; color:#b45309; font-weight:700;">(นับเป็น OT • วอร์ดปลายทางจ่ายงบ)</span>
+            <span class="u-margin-left-6px-391e u-font-size-11px-11a5 u-color-hex-b45309-6ddf u-font-weight-700-e3ec">(นับเป็น OT • วอร์ดปลายทางจ่ายงบ)</span>
           </div>`;
       } else {
         typeCellHtml = `<span class="swap-type-chip is-swap">${ICONS.swapArrowsImg(14)}<span>${esc(REQUEST_TYPE_LABELS.SWAP)} [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]</span></span>`;
@@ -444,14 +446,14 @@
         ? `<div class="swap-unit-label">${esc(swapItem.unit_name)}</div>`
         : '';
 
-      const replyHtml = (swapItem.review_note || swapItem.status === 'REJECTED' || (swapItem.status === 'APPROVED' && swapItem.reviewed_by))
-        ? `<div class="swap-reply-note ${swapItem.status === 'REJECTED' ? 'is-rejected' : (swapItem.status === 'APPROVED' ? 'is-approved' : '')}">
-             <div class="swap-reply-text">${esc(swapItem.review_note || (swapItem.status === 'REJECTED' ? 'ไม่ได้ระบุเหตุผลเพิ่มเติม' : 'อนุมัติตามคำขอ'))}</div>
+      const replyHtml = (swapItem.review_note || swapItem.status === SWAP_STATUS.REJECTED || (swapItem.status === SWAP_STATUS.APPROVED && swapItem.reviewed_by))
+        ? `<div class="swap-reply-note ${swapItem.status === SWAP_STATUS.REJECTED ? 'is-rejected' : (swapItem.status === SWAP_STATUS.APPROVED ? 'is-approved' : '')}">
+             <div class="swap-reply-text">${esc(swapItem.review_note || (swapItem.status === SWAP_STATUS.REJECTED ? 'ไม่ได้ระบุเหตุผลเพิ่มเติม' : 'อนุมัติตามคำขอ'))}</div>
              ${swapItem.reviewed_by ? `<small class="swap-reply-actor">โดย ${esc(swapItem.reviewed_by)}</small>` : ''}
            </div>`
         : `<span class="swap-muted-dash">—</span>`;
 
-      const actionHtml = swapItem.status === 'PENDING'
+      const actionHtml = swapItem.status === SWAP_STATUS.PENDING
         ? `<div class="swap-row-actions">
             <button type="button" class="btn btn-success btn-xs btn-float-green" onclick="window.reviewSwap('${esc(swapItem.swap_id)}', 'APPROVED')" title="อนุมัติและลงตารางอัตโนมัติ">อนุมัติ</button>
             <button type="button" class="btn btn-danger btn-xs btn-float-red" onclick="window.reviewSwap('${esc(swapItem.swap_id)}', 'REJECTED')" title="ปฏิเสธคำขอ">ปฏิเสธ</button>
@@ -459,7 +461,7 @@
         : `<span class="swap-muted-dash">—</span>`;
 
       return `
-        <tr class="swap-data-row${swapItem.status === 'PENDING' ? ' is-pending' : ''}">
+        <tr class="swap-data-row${swapItem.status === SWAP_STATUS.PENDING ? ' is-pending' : ''}">
           <td class="swap-col-seq text-center">${rowNo}</td>
           <td class="swap-col-id">
             <div class="swap-id-code">#${esc(swapItem.swap_id)}</div>
@@ -557,15 +559,15 @@
           : formatDMY(swapItem.requester_date);
         summaryEl.innerHTML = `
           <div><strong>#${esc(swapItem.swap_id)}</strong> • <strong>${esc(swapItem.requester_name)}</strong> (${esc(swapItem.requester_type || '')})</div>
-          <div style="margin-top:3px; color:#475569;">${esc(typeLabel)} • วันที่ ${esc(dateTxt)}</div>
-          ${swapItem.reason ? `<div style="margin-top:3px; color:#64748b; font-size:12px;">เหตุผลที่ยื่น: ${esc(swapItem.reason)}</div>` : ''}
+          <div class="u-margin-top-3px-c00d u-color-hex-475569-0c43">${esc(typeLabel)} • วันที่ ${esc(dateTxt)}</div>
+          ${swapItem.reason ? `<div class="u-margin-top-3px-c00d u-color-hex-64748b-0640 u-font-size-12px-6cb2">เหตุผลที่ยื่น: ${esc(swapItem.reason)}</div>` : ''}
         `;
       } else {
         summaryEl.innerHTML = `<strong>คำขอ #${esc(swapId)}</strong>`;
       }
     }
     modal.style.display = 'flex';
-    setTimeout(() => noteEl.focus(), 40);
+    setTimeout(() => noteEl.focus(), window.SmartNurseUI.UI_TIMINGS.FOCUS_DELAY_MS);
   }
 
   async function reviewSwap(swapId, decision, reviewNote) {

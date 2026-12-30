@@ -29,8 +29,8 @@ const MODE_LABELS = {
 
 function fmtThaiShortDate(iso) {
   if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return '-';
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
-  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y + 543}`;
+  const [yearNum, monthNum, dayItem] = iso.slice(0, 10).split('-').map(Number);
+  return `${String(dayItem).padStart(2, '0')}/${String(monthNum).padStart(2, '0')}/${yearNum + 543}`;
 }
 
 function generateAttendanceReconcileDocx({
@@ -149,7 +149,7 @@ function generateAttendanceReconcileDocx({
   );
 
   const stBodyRows = staffRows.map((st, idx) => {
-    const bg = st.over_forgot_quota ? 'FEF2F2' : (idx % 2 === 1 ? 'F8FAFC' : null);
+    const bgColor = st.over_forgot_quota ? 'FEF2F2' : (idx % 2 === 1 ? 'F8FAFC' : null);
     const lateStr = (st.late_count + st.early_out_count) > 0
       ? `${st.late_count + st.early_out_count} (${st.late_minutes_total + st.early_out_minutes_total} น.)`
       : '-';
@@ -157,17 +157,17 @@ function generateAttendanceReconcileDocx({
       ? `${st.forgot_scan_total} (${st.waived_forgot_count}/${pol.max_waived_forgot_per_month})`
       : '-';
     return wRow(
-      tdCell(st.sap_id || '-', stW[0], { align: 'center', bg })
-      + tdCell(st.full_name || st.staff_id, stW[1], { bold: true, bg })
-      + tdCell(st.staff_type || '-', stW[2], { align: 'center', bg })
-      + tdCell(`${st.evaluated_shifts}/${st.total_work_shifts}`, stW[3], { align: 'center', bg })
-      + tdCell(String(st.on_time_count), stW[4], { align: 'center', color: '15803D', bg })
-      + tdCell(lateStr, stW[5], { align: 'center', color: lateStr === '-' ? '64748B' : 'B45309', bg })
-      + tdCell(forgotStr, stW[6], { align: 'center', bold: st.over_forgot_quota, color: st.over_forgot_quota ? 'B91C1C' : (forgotStr === '-' ? '64748B' : 'B45309'), bg })
-      + tdCell(fmtNum(st.scheduled_pay), stW[7], { align: 'right', bg })
-      + tdCell(st.held_pay > 0 ? fmtNum(st.held_pay) : '-', stW[8], { align: 'right', color: st.held_pay > 0 ? 'B45309' : '64748B', bg })
-      + tdCell(st.deducted_pay > 0 ? `-${fmtNum(st.deducted_pay)}` : '-', stW[9], { align: 'right', color: st.deducted_pay > 0 ? 'B91C1C' : '64748B', bg })
-      + tdCell(fmtNum(st.net_verified_pay), stW[10], { align: 'right', bold: true, color: '1E3A8A', bg })
+      tdCell(st.sap_id || '-', stW[0], { align: 'center', bg: bgColor })
+      + tdCell(st.full_name || st.staff_id, stW[1], { bold: true, bg: bgColor })
+      + tdCell(st.staff_type || '-', stW[2], { align: 'center', bg: bgColor })
+      + tdCell(`${st.evaluated_shifts}/${st.total_work_shifts}`, stW[3], { align: 'center', bg: bgColor })
+      + tdCell(String(st.on_time_count), stW[4], { align: 'center', color: '15803D', bg: bgColor })
+      + tdCell(lateStr, stW[5], { align: 'center', color: lateStr === '-' ? '64748B' : 'B45309', bg: bgColor })
+      + tdCell(forgotStr, stW[6], { align: 'center', bold: st.over_forgot_quota, color: st.over_forgot_quota ? 'B91C1C' : (forgotStr === '-' ? '64748B' : 'B45309'), bg: bgColor })
+      + tdCell(fmtNum(st.scheduled_pay), stW[7], { align: 'right', bg: bgColor })
+      + tdCell(st.held_pay > 0 ? fmtNum(st.held_pay) : '-', stW[8], { align: 'right', color: st.held_pay > 0 ? 'B45309' : '64748B', bg: bgColor })
+      + tdCell(st.deducted_pay > 0 ? `-${fmtNum(st.deducted_pay)}` : '-', stW[9], { align: 'right', color: st.deducted_pay > 0 ? 'B91C1C' : '64748B', bg: bgColor })
+      + tdCell(fmtNum(st.net_verified_pay), stW[10], { align: 'right', bold: true, color: '1E3A8A', bg: bgColor })
     );
   }).join('');
 
@@ -222,7 +222,7 @@ function generateAttendanceReconcileDocx({
     );
 
     const exRows = exceptions.slice(0, 80).map((r, i) => {
-      const bg = i % 2 === 1 ? 'F8FAFC' : null;
+      const bgColor = i % 2 === 1 ? 'F8FAFC' : null;
       const inTxt = r.check_in_at ? r.check_in_at.slice(11, 16) : 'ไม่พบสแกน';
       const outTxt = r.check_out_at ? r.check_out_at.slice(11, 16) : 'ไม่พบสแกน';
       const impact = r.deducted_pay > 0 ? `หัก ${fmtNum(r.deducted_pay)}` : (r.held_pay > 0 ? `ระงับ ${fmtNum(r.held_pay)}` : '0');
@@ -230,14 +230,14 @@ function generateAttendanceReconcileDocx({
         ? `${r.deduction_note} | โดย ${r.verification.verified_by} (${r.verification.reason || '-'})`
         : r.deduction_note;
       return wRow(
-        tdCell(fmtThaiShortDate(r.work_date), exW[0], { align: 'center', bg })
-        + tdCell(`${r.full_name} (${r.sap_id || '-'})`, exW[1], { bg })
-        + tdCell(`${r.shift_code}${r.is_overtime ? ' OT' : ''}`, exW[2], { align: 'center', bold: true, bg })
-        + tdCell(inTxt, exW[3], { align: 'center', color: r.check_in_at ? '0F172A' : 'B91C1C', bg })
-        + tdCell(outTxt, exW[4], { align: 'center', color: r.check_out_at ? '0F172A' : 'B91C1C', bg })
-        + tdCell(r.status_label_th, exW[5], { align: 'center', color: r.effective_status === 'VERIFIED_APPROVED' ? '15803D' : 'B91C1C', bg })
-        + tdCell(impact, exW[6], { align: 'right', bold: true, color: r.deducted_pay > 0 ? 'B91C1C' : (r.held_pay > 0 ? 'B45309' : '15803D'), bg })
-        + tdCell(auditTxt || '-', exW[7], { bg })
+        tdCell(fmtThaiShortDate(r.work_date), exW[0], { align: 'center', bg: bgColor })
+        + tdCell(`${r.full_name} (${r.sap_id || '-'})`, exW[1], { bg: bgColor })
+        + tdCell(`${r.shift_code}${r.is_overtime ? ' OT' : ''}`, exW[2], { align: 'center', bold: true, bg: bgColor })
+        + tdCell(inTxt, exW[3], { align: 'center', color: r.check_in_at ? '0F172A' : 'B91C1C', bg: bgColor })
+        + tdCell(outTxt, exW[4], { align: 'center', color: r.check_out_at ? '0F172A' : 'B91C1C', bg: bgColor })
+        + tdCell(r.status_label_th, exW[5], { align: 'center', color: r.effective_status === 'VERIFIED_APPROVED' ? '15803D' : 'B91C1C', bg: bgColor })
+        + tdCell(impact, exW[6], { align: 'right', bold: true, color: r.deducted_pay > 0 ? 'B91C1C' : (r.held_pay > 0 ? 'B45309' : '15803D'), bg: bgColor })
+        + tdCell(auditTxt || '-', exW[7], { bg: bgColor })
       );
     }).join('');
     parts.push(wTable(exW, exHeader + exRows));

@@ -20,14 +20,13 @@
  */
 
 const {
+  RBAC_ROLES,
   ROLE_GROUPS,
   SWAP_STATUS,
   ROSTER_STATUS,
   REQUEST_TYPES,
   resolveHorizonSettings,
   loadShiftHeadcountPolicy,
-  loadCrossWardPolicy,
-  getPublicPolicySummary,
   resolveStaffOriginMeta
 } = require('../config/rosterPolicy');
 const {
@@ -43,22 +42,8 @@ const {
 const { generateUnitMonthlyRoster } = require('../services/autoRosterGenerator');
 const { loadFairTierPolicy } = require('../services/fairTierPolicyService');
 
-const { handleAuthRoutes } = require('./authRoutes');
-const { handleRosterRoutes } = require('./rosterRoutes');
-const { handleMasterRoutes } = require('./masterRoutes');
-const { handleStaffRoutes } = require('./staffRoutes');
-const { handlePortalRoutes } = require('./portalRoutes');
-const { handleCompensationRoutes } = require('./compensationRoutes');
-const { handlePublishRoutes } = require('./publishRoutes');
-const { createSwapReviewDecisionApplier, handleSwapRoutes } = require('./swapRoutes');
-const { handleReportRoutes } = require('./reportRoutes');
-const { handleWorkforceRoutes } = require('./workforceRoutes');
-const { handleAttendanceRoutes } = require('./attendanceRoutes');
-const { handleDashboardRoutes } = require('./dashboardRoutes');
-const { handleDeficitFillRoutes } = require('./deficitFillRoutes');
-const { handleEnterpriseRoutes } = require('./enterpriseRoutes');
-const { handleCrossWardRoutes } = require('./crossWardRoutes');
-const { handleLoginAlertRoutes } = require('./loginAlertRoutes');
+const { createSwapReviewDecisionApplier } = require('./swapRoutes');
+const { handleCoreRoutes } = require('./coreRoutes');
 const {
   getClientIp,
   buildSessionCookie: buildSecureSessionCookie,
@@ -90,6 +75,7 @@ function sanitizeUserAuth(userAuth) {
     locked_until: userAuth.locked_until || null,
     is_locked: isLocked,
     last_login_at: userAuth.last_login_at || null,
+    avatar_data_url: String(userAuth.avatar_data_url || '').trim(),
     is_active: Boolean(userAuth.is_active)
   };
 }
@@ -209,116 +195,26 @@ function createApiHandler(storage, config = {}) {
     return (reqId ? storage.getUnitById(reqId) : null) || storage.getUnits()[0] || null;
   }
 
-  function buildFullRosterResponse(unitId, monthStr) {
-    const unit = storage.getUnitById(unitId) || storage.getUnits()[0];
-    if (!unit) {
-      throw new Error('ไม่พบข้อมูลแผนก/หอผู้ป่วย');
-    }
-    ensureInitialDemoRoster(unit, monthStr);
-
-    const { days, lookbackStartIso } = getMonthDays(monthStr);
-    const allUnitsMap = {};
-    const allUnitsWithInactive = storage.getUnits ? storage.getUnits({ includeInactive: true }) : [];
-    for (const unitItem of allUnitsWithInactive) allUnitsMap[unitItem.unit_id] = unitItem;
-
-    const assignedStaffList = storage.getStaff({ unitId: unit.unit_id });
-    const monthRosterAllUnits = storage.getRosterRange({
-      startDate: lookbackStartIso,
-      endDate: days[days.length - 1]
+  function mapUnitStaffWithOrigin(list, unitId, assignedStaffMap, allUnitsMap) {
+    return list.map(st => {
+      const isCross = !assignedStaffMap.has(st.staff_id);
+      const origin = resolveStaffOriginMeta(st, unitId, allUnitsMap);
+      return {
+        ...enrichStaffWithAuth(st),
+        is_cross_ward_staff: isCross,
+        home_unit_id: origin.home_unit_id,
+        home_unit_code: origin.home_unit_code,
+        home_unit_name: origin.home_unit_name || (isCross ? 'ไม่ระบุสังกัด' : '')
+      };
     });
-    const rosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
+  }
 
-    const assignedStaffMap = new Map(assignedStaffList.map(s => [s.staff_id, s]));
-    const extraStaffIdsInMonth = new Set(
-      rosterEntries
-        .filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1] && !assignedStaffMap.has(r.staff_id))
-        .map(r => r.staff_id)
-    );
-    const staffList = [...assignedStaffList];
-    if (extraStaffIdsInMonth.size > 0) {
-      for (const staffItem of storage.getStaff()) {
-        if (extraStaffIdsInMonth.has(staffItem.staff_id)) staffList.push(staffItem);
-      }
-    }
-
-    const activeStaff = staffList.filter(s => s.status === 'ACTIVE');
-    const activeStaffIdSet = new Set(activeStaff.map(s => s.staff_id));
-    const crossUnitCellsMap = {};
-    for (const entry of monthRosterAllUnits) {
-      if (entry.unit_id !== unit.unit_id && activeStaffIdSet.has(entry.staff_id) && entry.work_date >= days[0] && entry.work_date <= days[days.length - 1]) {
-        if (!crossUnitCellsMap[entry.staff_id]) crossUnitCellsMap[entry.staff_id] = {};
-        crossUnitCellsMap[entry.staff_id][entry.work_date] = {
-          unit_id: entry.unit_id,
-          unit_name: allUnitsMap[entry.unit_id]?.unit_name || entry.unit_id,
-          shift_code: entry.shift_code,
-          is_overtime: Boolean(entry.is_overtime)
-        };
-      }
-    }
-    const allPoolStaffRaw = storage.getStaff({ activeOnly: true });
-    const allPoolStaff = allPoolStaffRaw.map(enrichStaffWithAuth);
-    const inactivePoolStaff = storage.getStaff({ status: 'INACTIVE' }).map(enrichStaffWithAuth);
-    const shiftMap = storage.getShiftMap();
-    const quotaMap = storage.getMonthlyQuotasMap(monthStr);
-    const dailyShiftQuotaMap = storage.getDailyShiftQuotasMap(unit.unit_id, days[0], days[days.length - 1]);
-    const holidayMap = storage.getHolidaysMap({ startDate: days[0], endDate: days[days.length - 1], activeOnly: true });
-    const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
-    const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
-    const fairTierPolicy = loadFairTierPolicy(storage);
-    const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
-    const horizon = checkHorizon(monthStr);
-
-    const evaluation = evaluateUnitMonthRoster({
-      unit,
-      staffList: activeStaff,
-      rosterEntries,
-      shiftMap,
-      monthStr,
-      quotaMap,
-      dailyShiftQuotaMap,
-      holidayMap,
-      mealGroupMap,
-      compensationPolicy,
-      fairTierPolicy,
-      shiftHeadcountPolicy
-    });
-    const allPoolStats = evaluateUnitMonthRoster({
-      unit,
-      staffList: allPoolStaffRaw,
-      rosterEntries: monthRosterAllUnits,
-      shiftMap,
-      monthStr,
-      quotaMap,
-      dailyShiftQuotaMap,
-      holidayMap,
-      mealGroupMap,
-      compensationPolicy,
-      fairTierPolicy,
-      shiftHeadcountPolicy
-    }).staffStats;
-
-    const monthEntries = rosterEntries.filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1]);
-    const lookbackDays = enumerateDateRange(addDaysIso(days[0], -6), addDaysIso(days[0], -1));
-    const lookbackStart6 = lookbackDays[0];
-    const lookbackEnd6 = lookbackDays[lookbackDays.length - 1];
-    const lookbackCellMap = {};
-    for (const entry of rosterEntries) {
-      if (entry.work_date >= lookbackStart6 && entry.work_date <= lookbackEnd6) {
-        if (!lookbackCellMap[entry.staff_id]) lookbackCellMap[entry.staff_id] = {};
-        lookbackCellMap[entry.staff_id][entry.work_date] = entry;
-      }
-    }
-    const lookbackHolidayMap = storage.getHolidaysMap({ startDate: lookbackStart6, endDate: lookbackEnd6, activeOnly: true });
-    const isPublished = monthEntries.length > 0 && monthEntries.every(r => r.roster_status === ROSTER_STATUS.PUBLISHED);
-
-    // จำลองคำขอรออนุมัติ (PENDING Simulation Overlay) สำหรับหน้าตารางเวรรายเดือน
+  function buildPendingSimulationOverlay({
+    unit, days, activeStaff, allPoolStaffRaw, allUnitsMap, dailyShiftQuotaMap, evaluation
+  }) {
     const allUnitSwaps = storage.getSwaps(unit.unit_id);
     const fifoQueue = computeFifoBookingQueue({
-      storage,
-      unit,
-      activeStaff,
-      dailyOverrideMap: dailyShiftQuotaMap,
-      swaps: allUnitSwaps
+      storage, unit, activeStaff, dailyOverrideMap: dailyShiftQuotaMap, swaps: allUnitSwaps
     });
     const activeStaffTypeById = {};
     for (const staffItem of activeStaff) activeStaffTypeById[staffItem.staff_id] = staffItem.staff_type;
@@ -356,7 +252,7 @@ function createApiHandler(storage, config = {}) {
 
       let targetCode;
       let queueStatus;
-      let qInfo = fifoQueue.bySwapId[swapItem.swap_id] || null;
+      const qInfo = fifoQueue.bySwapId[swapItem.swap_id] || null;
       let isWaitlist;
       let originMeta = null;
 
@@ -365,8 +261,7 @@ function createApiHandler(storage, config = {}) {
         const hmShift = evaluation.dailyHeatmap?.[startD]?.[targetCode] || null;
         const curCnt = staffType === 'RN' ? Number(hmShift?.regularRn || 0) : Number(hmShift?.regularPn || 0);
         const maxCnt = staffType === 'RN' ? Number(hmShift?.maxRn || 0) : Number(hmShift?.maxPn || 0);
-        const hasRoom = maxCnt <= 0 || curCnt < maxCnt;
-        isWaitlist = !hasRoom;
+        isWaitlist = !(maxCnt <= 0 || curCnt < maxCnt);
         queueStatus = isWaitlist ? 'WAITLIST' : 'IN_QUOTA';
         originMeta = resolveStaffOriginMeta(reqStaffObj, unit.unit_id, allUnitsMap);
         simTotalRequests++;
@@ -444,7 +339,7 @@ function createApiHandler(storage, config = {}) {
       }
     }
 
-    const pendingSimulation = {
+    return {
       totalPendingRequests: simTotalRequests,
       inQuotaRequests: simInQuotaRequests,
       waitlistRequests: simWaitlistRequests,
@@ -454,6 +349,82 @@ function createApiHandler(storage, config = {}) {
       dailyDelta: pendingDailyDelta,
       extraCrossWardStaff: Array.from(extraCrossWardStaffMap.values())
     };
+  }
+
+  function buildFullRosterResponse(unitId, monthStr) {
+    const unit = storage.getUnitById(unitId) || storage.getUnits()[0];
+    if (!unit) throw new Error('ไม่พบข้อมูลแผนก/หอผู้ป่วย');
+    ensureInitialDemoRoster(unit, monthStr);
+
+    const { days, lookbackStartIso } = getMonthDays(monthStr);
+    const allUnitsMap = {};
+    const allUnitsWithInactive = storage.getUnits ? storage.getUnits({ includeInactive: true }) : [];
+    for (const unitItem of allUnitsWithInactive) allUnitsMap[unitItem.unit_id] = unitItem;
+
+    const assignedStaffList = storage.getStaff({ unitId: unit.unit_id });
+    const monthRosterAllUnits = storage.getRosterRange({ startDate: lookbackStartIso, endDate: days[days.length - 1] });
+    const rosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
+
+    const assignedStaffMap = new Map(assignedStaffList.map(s => [s.staff_id, s]));
+    const extraStaffIdsInMonth = new Set(
+      rosterEntries
+        .filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1] && !assignedStaffMap.has(r.staff_id))
+        .map(r => r.staff_id)
+    );
+    const staffList = [...assignedStaffList];
+    if (extraStaffIdsInMonth.size > 0) {
+      for (const staffItem of storage.getStaff()) {
+        if (extraStaffIdsInMonth.has(staffItem.staff_id)) staffList.push(staffItem);
+      }
+    }
+
+    const activeStaff = staffList.filter(s => s.status === 'ACTIVE');
+    const activeStaffIdSet = new Set(activeStaff.map(s => s.staff_id));
+    const crossUnitCellsMap = {};
+    for (const entry of monthRosterAllUnits) {
+      if (entry.unit_id !== unit.unit_id && activeStaffIdSet.has(entry.staff_id) && entry.work_date >= days[0] && entry.work_date <= days[days.length - 1]) {
+        if (!crossUnitCellsMap[entry.staff_id]) crossUnitCellsMap[entry.staff_id] = {};
+        crossUnitCellsMap[entry.staff_id][entry.work_date] = {
+          unit_id: entry.unit_id,
+          unit_name: allUnitsMap[entry.unit_id]?.unit_name || entry.unit_id,
+          shift_code: entry.shift_code,
+          is_overtime: Boolean(entry.is_overtime)
+        };
+      }
+    }
+    const allPoolStaffRaw = storage.getStaff({ activeOnly: true });
+    const allPoolStaff = allPoolStaffRaw.map(enrichStaffWithAuth);
+    const inactivePoolStaff = storage.getStaff({ status: 'INACTIVE' }).map(enrichStaffWithAuth);
+    const shiftMap = storage.getShiftMap();
+    const quotaMap = storage.getMonthlyQuotasMap(monthStr);
+    const dailyShiftQuotaMap = storage.getDailyShiftQuotasMap(unit.unit_id, days[0], days[days.length - 1]);
+    const holidayMap = storage.getHolidaysMap({ startDate: days[0], endDate: days[days.length - 1], activeOnly: true });
+    const mealGroupMap = storage.getMealGroupsMap ? storage.getMealGroupsMap() : {};
+    const compensationPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+    const fairTierPolicy = loadFairTierPolicy(storage);
+    const shiftHeadcountPolicy = loadShiftHeadcountPolicy(storage);
+    const horizon = checkHorizon(monthStr);
+
+    const evalCommon = { unit, shiftMap, monthStr, quotaMap, dailyShiftQuotaMap, holidayMap, mealGroupMap, compensationPolicy, fairTierPolicy, shiftHeadcountPolicy };
+    const evaluation = evaluateUnitMonthRoster({ ...evalCommon, staffList: activeStaff, rosterEntries });
+    const allPoolStats = evaluateUnitMonthRoster({ ...evalCommon, staffList: allPoolStaffRaw, rosterEntries: monthRosterAllUnits }).staffStats;
+
+    const monthEntries = rosterEntries.filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1]);
+    const lookbackDays = enumerateDateRange(addDaysIso(days[0], -6), addDaysIso(days[0], -1));
+    const lookbackStart6 = lookbackDays[0];
+    const lookbackEnd6 = lookbackDays[lookbackDays.length - 1];
+    const lookbackCellMap = {};
+    for (const entry of rosterEntries) {
+      if (entry.work_date >= lookbackStart6 && entry.work_date <= lookbackEnd6) {
+        if (!lookbackCellMap[entry.staff_id]) lookbackCellMap[entry.staff_id] = {};
+        lookbackCellMap[entry.staff_id][entry.work_date] = entry;
+      }
+    }
+    const lookbackHolidayMap = storage.getHolidaysMap({ startDate: lookbackStart6, endDate: lookbackEnd6, activeOnly: true });
+    const isPublished = monthEntries.length > 0 && monthEntries.every(r => r.roster_status === ROSTER_STATUS.PUBLISHED);
+    const pendingSimulation = buildPendingSimulationOverlay({
+      unit, days, activeStaff, allPoolStaffRaw, allUnitsMap, dailyShiftQuotaMap, evaluation
+    });
 
     return {
       unit,
@@ -472,28 +443,8 @@ function createApiHandler(storage, config = {}) {
       isPublished,
       shifts: storage.getShifts(),
       allShifts: storage.getShifts({ includeInactive: true }),
-      staff: activeStaff.map(st => {
-        const isCross = !assignedStaffMap.has(st.staff_id);
-        const origin = resolveStaffOriginMeta(st, unit.unit_id, allUnitsMap);
-        return {
-          ...enrichStaffWithAuth(st),
-          is_cross_ward_staff: isCross,
-          home_unit_id: origin.home_unit_id,
-          home_unit_code: origin.home_unit_code,
-          home_unit_name: origin.home_unit_name || (isCross ? 'ไม่ระบุสังกัด' : '')
-        };
-      }),
-      allUnitStaff: staffList.map(st => {
-        const isCross = !assignedStaffMap.has(st.staff_id);
-        const origin = resolveStaffOriginMeta(st, unit.unit_id, allUnitsMap);
-        return {
-          ...enrichStaffWithAuth(st),
-          is_cross_ward_staff: isCross,
-          home_unit_id: origin.home_unit_id,
-          home_unit_code: origin.home_unit_code,
-          home_unit_name: origin.home_unit_name || (isCross ? 'ไม่ระบุสังกัด' : '')
-        };
-      }),
+      staff: mapUnitStaffWithOrigin(activeStaff, unit.unit_id, assignedStaffMap, allUnitsMap),
+      allUnitStaff: mapUnitStaffWithOrigin(staffList, unit.unit_id, assignedStaffMap, allUnitsMap),
       allPoolStaff,
       inactivePoolStaff,
       allPoolStats,
@@ -544,7 +495,8 @@ function createApiHandler(storage, config = {}) {
             displayName: 'หัวหน้าพยาบาล (Head Nurse)',
             rbac_role: 'ADMIN',
             abac_unit_scope: [],
-            primary_unit_id: ''
+            primary_unit_id: '',
+            avatar_data_url: ''
           };
         }
         if (!authRec && !staff) return null;
@@ -558,7 +510,8 @@ function createApiHandler(storage, config = {}) {
           displayName: authRec?.display_name || staff?.full_name || authRec?.username || 'ผู้ใช้งานระบบ',
           rbac_role: authRec?.rbac_role || (staff?.clinical_ladder === 'HEAD' ? 'HEAD_NURSE' : (staff?.staff_type === 'PN' ? 'PN' : 'RN')),
           abac_unit_scope: authRec?.abac_unit_scope || (staff?.primary_unit_id ? [staff.primary_unit_id] : []),
-          primary_unit_id: staff?.primary_unit_id || authRec?.abac_unit_scope?.[0] || ''
+          primary_unit_id: staff?.primary_unit_id || authRec?.abac_unit_scope?.[0] || '',
+          avatar_data_url: String(authRec?.avatar_data_url || '').trim()
         };
       }
 
@@ -608,7 +561,7 @@ function createApiHandler(storage, config = {}) {
           });
           return false;
         }
-        if (unitIdToCheck && currentAuth.rbac_role === 'HEAD_NURSE') {
+        if (unitIdToCheck && currentAuth.rbac_role === RBAC_ROLES.HEAD_NURSE) {
           const scope = currentAuth.abac_unit_scope || [];
           if (scope.length > 0 && !scope.includes(unitIdToCheck)) {
             sendJson(res, 403, {
@@ -623,7 +576,7 @@ function createApiHandler(storage, config = {}) {
       }
 
       function getHeadNurseAllowedUnits() {
-        if (!currentAuth || currentAuth.rbac_role !== 'HEAD_NURSE') return null;
+        if (!currentAuth || currentAuth.rbac_role !== RBAC_ROLES.HEAD_NURSE) return null;
         const scope = Array.isArray(currentAuth.abac_unit_scope) ? currentAuth.abac_unit_scope.filter(Boolean) : [];
         return scope.length > 0 ? new Set(scope) : null;
       }
@@ -690,120 +643,7 @@ function createApiHandler(storage, config = {}) {
         SELF_SERVICE_ROLES
       };
 
-      // 0A-2. GET /api/policy (Public SSOT Policy Metadata)
-      if (req.method === 'GET' && pathname === '/api/policy') {
-        return sendJson(res, 200, {
-          success: true,
-          policy: getPublicPolicySummary(getHorizonPolicy(), loadShiftHeadcountPolicy(storage), loadCrossWardPolicy(storage))
-        });
-      }
-
-      // 0A–0D. Authentication, Sessions & RBAC/ABAC User Management
-      if (pathname.startsWith('/api/auth/')) {
-        if (await handleAuthRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 1–2, 6–8, 10–11. Core Roster Matrix, Health, Bootstrap, Cell Upsert, Clear & Live On-Duty
-      if (await handleRosterRoutes(req, res, sharedRouteCtx)) return;
-
-      // 2A. Master Data & Audit Routes (settings, skills, units, shifts, holidays, audits)
-      if (
-        pathname === '/api/settings' || pathname.startsWith('/api/settings/') ||
-        pathname === '/api/skills' ||
-        pathname === '/api/audits' ||
-        pathname === '/api/units' || pathname.startsWith('/api/units/') ||
-        pathname === '/api/shifts' || pathname.startsWith('/api/shifts/') ||
-        pathname === '/api/holidays' || pathname.startsWith('/api/holidays/')
-      ) {
-        if (await handleMasterRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 2B. Staff Directory & Quota Management Routes
-      if (
-        pathname === '/api/staff' || pathname.startsWith('/api/staff/') ||
-        pathname.startsWith('/api/quotas/')
-      ) {
-        if (await handleStaffRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 2C. Mobile Nurse & Admin Portal Routes
-      if (
-        pathname.startsWith('/api/nurse/') ||
-        pathname === '/api/admin/directory' ||
-        pathname === '/api/admin/login' ||
-        pathname === '/api/admin/dashboard'
-      ) {
-        if (await handlePortalRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 4B/4C. Compensation Master & Meal Allowance Groups Routes
-      if (pathname.startsWith('/api/compensation-master') || pathname.startsWith('/api/meal-groups')) {
-        if (await handleCompensationRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 8.5 & 9. Publish Roster & Preview Routes
-      if (await handlePublishRoutes({
-        req,
-        res,
-        pathname,
-        storage,
-        readJsonBody,
-        sendJson,
-        requireAuth,
-        MANAGER_ROLES,
-        checkHorizon,
-        getCurrentAuth: () => currentAuth,
-        applySwapReviewDecision,
-        buildFullRosterResponse,
-        logAudit
-      })) return;
-
-      // 12. Shift Booking, Pre-Off Leave & Peer Swap Routes
-      if (
-        pathname === '/api/swaps' ||
-        pathname.startsWith('/api/swaps/') ||
-        pathname === '/api/admin/swaps/approve-batch'
-      ) {
-        if (await handleSwapRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13. Payroll Reports, DOCX Export & Monthly Snapshot Routes
-      if (pathname.startsWith('/api/reports/payroll') || pathname.startsWith('/api/payroll/snapshots')) {
-        if (await handleReportRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13A. Strategic Nursing Workforce Planning, What-If Simulator & Executive DOCX Export
-      if (pathname.startsWith('/api/workforce')) {
-        if (await handleWorkforceRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13A-2. Time Attendance, Configurable Master Policy & Net Payroll Reconciliation
-      if (pathname.startsWith('/api/attendance/')) {
-        if (await handleAttendanceRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13A-3. Executive & Operations Command Dashboard Overview
-      if (pathname.startsWith('/api/dashboard/')) {
-        if (await handleDashboardRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13A-4. Smart Hour-Deficit & Equitable D:N Balance Auto-Completer (Preview / Apply / Undo)
-      if (pathname.startsWith('/api/roster/deficit-fill/')) {
-        if (await handleDeficitFillRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13A-5. Cross-Ward Open Shift Policy & Opportunities
-      if (pathname.startsWith('/api/cross-ward/')) {
-        if (await handleCrossWardRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 13A-6. Login Security Email Alert Admin Panel (Strictly SUPER_ADMIN Only)
-      if (pathname.startsWith('/api/admin/login-alerts/')) {
-        if (await handleLoginAlertRoutes(req, res, sharedRouteCtx)) return;
-      }
-
-      // 14. Enterprise Integration APIs (Attendance Check-in/Out Logs, SBAR Handover, Notification Outbox)
-      if (await handleEnterpriseRoutes(req, res, sharedRouteCtx)) return;
+      if (await handleCoreRoutes(req, res, sharedRouteCtx)) return;
 
       return sendJson(res, 404, { success: false, message: `ไม่พบ API Endpoint: ${req.method} ${pathname}` });
     } catch (err) {

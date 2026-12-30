@@ -21,6 +21,7 @@ const {
   OFF_CODES,
   EXPLICIT_LEAVE_CODES,
   WORK_SHIFT_CODES,
+  SWAP_STATUS,
   REQUEST_TYPES,
   DUTY_ROLE_LABELS,
   SYSTEM_DEFAULTS,
@@ -50,14 +51,14 @@ function getPendingBookingsMapForStaff({ storage, staffId, startDate, endDate, e
   const map = {};
   if (!storage || typeof storage.getSwaps !== 'function') return map;
   const pendingList = storage.getSwaps().filter(
-    s => s.status === 'PENDING' && s.requester_staff_id === staffId && s.swap_id !== excludeSwapId
+    s => s.status === SWAP_STATUS.PENDING && s.requester_staff_id === staffId && s.swap_id !== excludeSwapId
   );
   for (const req of pendingList) {
     if ((req.request_type === REQUEST_TYPES.SHIFT_BOOKING || req.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) && req.requester_date >= startDate && req.requester_date <= endDate) {
       map[req.requester_date] = String(req.requester_shift_code || '').toUpperCase();
     } else if (req.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
-      const ds = enumerateDateRange(req.requester_date, req.requester_end_date || req.requester_date);
-      for (const d of ds) {
+      const dateList = enumerateDateRange(req.requester_date, req.requester_end_date || req.requester_date);
+      for (const d of dateList) {
         if (d >= startDate && d <= endDate) {
           map[d] = String(req.requester_shift_code || 'OFF').toUpperCase();
         }
@@ -73,11 +74,11 @@ function getCurrentThaiDateTimeParts(refInput = null) {
       const trimmed = refInput.trim();
       // กรณีส่งเฉพาะวันที่ YYYY-MM-DD (ไม่มีเวลา) ให้ถือเป็นช่วงกลางวันหลัง 08:00 น. (12:00:00)
       if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-        const [y, m, d] = trimmed.split('-').map(Number);
+        const [yearNum, monthNum, dayItem] = trimmed.split('-').map(Number);
         return {
-          year: y,
-          month: m,
-          day: d,
+          year: yearNum,
+          month: monthNum,
+          day: dayItem,
           hour: 12,
           minute: 0,
           second: 0,
@@ -88,15 +89,15 @@ function getCurrentThaiDateTimeParts(refInput = null) {
       // กรณีส่งวันเวลาแบบไม่มี Timezone Offset (เช่น '2027-01-01T07:59:00' หรือ '2027-01-01 08:00:00') ให้ตีความเป็นเวลาไทยโดยตรง
       const localMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?$/);
       if (localMatch) {
-        const y = Number(localMatch[1]);
-        const m = Number(localMatch[2]);
-        const d = Number(localMatch[3]);
-        const hh = Number(localMatch[4]);
-        const mm = Number(localMatch[5]);
-        const ss = Number(localMatch[6] || 0);
-        const thaiDate = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        const thaiTime = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-        return { year: y, month: m, day: d, hour: hh, minute: mm, second: ss, thaiDate, thaiTime };
+        const yearNum = Number(localMatch[1]);
+        const monthNum = Number(localMatch[2]);
+        const dayItem = Number(localMatch[3]);
+        const hoursPad = Number(localMatch[4]);
+        const minutesPad = Number(localMatch[5]);
+        const secondsPad = Number(localMatch[6] || 0);
+        const thaiDate = `${String(yearNum).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}-${String(dayItem).padStart(2, '0')}`;
+        const thaiTime = `${String(hoursPad).padStart(2, '0')}:${String(minutesPad).padStart(2, '0')}:${String(secondsPad).padStart(2, '0')}`;
+        return { year: yearNum, month: monthNum, day: dayItem, hour: hoursPad, minute: minutesPad, second: secondsPad, thaiDate, thaiTime };
       }
     }
     const parsedMs = refInput instanceof Date ? refInput.getTime() : (typeof refInput === 'number' ? refInput : Date.parse(String(refInput)));
@@ -104,9 +105,9 @@ function getCurrentThaiDateTimeParts(refInput = null) {
       const thaiIso = new Date(parsedMs + THAI_UTC_OFFSET_MS).toISOString();
       const thaiDate = thaiIso.slice(0, 10);
       const thaiTime = thaiIso.slice(11, 19);
-      const [y, m, d] = thaiDate.split('-').map(Number);
-      const [hh, mm, ss] = thaiTime.split(':').map(Number);
-      return { year: y, month: m, day: d, hour: hh, minute: mm, second: ss, thaiDate, thaiTime };
+      const [yearNum, monthNum, dayItem] = thaiDate.split('-').map(Number);
+      const [hoursPad, minutesPad, secondsPad] = thaiTime.split(':').map(Number);
+      return { year: yearNum, month: monthNum, day: dayItem, hour: hoursPad, minute: minutesPad, second: secondsPad, thaiDate, thaiTime };
     }
   }
 
@@ -137,17 +138,9 @@ function isUnitMonthPublished(storage, unitId, monthStr) {
   return rows.length > 0 && rows.some(r => String(r.roster_status || '').toUpperCase() === 'PUBLISHED');
 }
 
-function indexStaffStatsById(staffStats = []) {
-  const map = {};
-  for (const s of (staffStats || [])) {
-    if (s && s.staff_id) map[s.staff_id] = s;
-  }
-  return map;
-}
-
 function addDaysIso(isoDate, deltaDays) {
-  const [y, m, d] = String(isoDate).split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+  const [yearNum, monthNum, dayItem] = String(isoDate).split('-').map(Number);
+  return new Date(Date.UTC(yearNum, monthNum - 1, dayItem + deltaDays)).toISOString().slice(0, 10);
 }
 
 function enumerateDateRange(startDate, endDate) {
@@ -168,8 +161,8 @@ function getMonthDays(monthStr) {
   const [year, month] = String(monthStr).split('-').map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
   const days = [];
-  for (let d = 1; d <= daysInMonth; d++) {
-    days.push(`${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+  for (let dayItem = 1; dayItem <= daysInMonth; dayItem++) {
+    days.push(`${year}-${String(month).padStart(2, '0')}-${String(dayItem).padStart(2, '0')}`);
   }
   const prevDayIso = addDaysIso(days[0], -1);
   const prev2DayIso = addDaysIso(days[0], -2);
@@ -293,9 +286,9 @@ function checkAdvanceBookingHorizon(targetDateOrMonth, baseThaiDateOrTime = null
 }
 
 function formatQuotaRangeLabel(minVal, maxVal) {
-  const mn = Number(minVal ?? 0);
-  const mx = Number(maxVal ?? mn);
-  return mn === mx ? `${mn}` : `${mn}-${mx}`;
+  const minCount = Number(minVal ?? 0);
+  const maxCount = Number(maxVal ?? minCount);
+  return minCount === maxCount ? `${minCount}` : `${minCount}-${maxCount}`;
 }
 
 /**
@@ -321,29 +314,29 @@ function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap 
   const baseMinPnN = Math.max(0, Number(unit?.min_pn_night ?? qDef.min_pn_night));
   const baseMaxPnN = Math.max(baseMinPnN, Number(unit?.max_pn_night ?? baseMinPnN));
 
-  const ov = dailyOverrideMap ? dailyOverrideMap[workDate] : null;
+  const overrideMeta = dailyOverrideMap ? dailyOverrideMap[workDate] : null;
   const hasVal = (v) => v !== null && v !== undefined && v !== '';
 
-  const hasRoleOverrideD = Boolean(ov && (hasVal(ov.min_rn_day) || hasVal(ov.max_rn_day) || hasVal(ov.min_pn_day) || hasVal(ov.max_pn_day)));
-  const hasRoleOverrideN = Boolean(ov && (hasVal(ov.min_rn_night) || hasVal(ov.max_rn_night) || hasVal(ov.min_pn_night) || hasVal(ov.max_pn_night)));
-  const hasTotalOverrideD = Boolean(ov && hasVal(ov.quota_total_day));
-  const hasTotalOverrideN = Boolean(ov && hasVal(ov.quota_total_night));
+  const hasRoleOverrideD = Boolean(overrideMeta && (hasVal(overrideMeta.min_rn_day) || hasVal(overrideMeta.max_rn_day) || hasVal(overrideMeta.min_pn_day) || hasVal(overrideMeta.max_pn_day)));
+  const hasRoleOverrideN = Boolean(overrideMeta && (hasVal(overrideMeta.min_rn_night) || hasVal(overrideMeta.max_rn_night) || hasVal(overrideMeta.min_pn_night) || hasVal(overrideMeta.max_pn_night)));
+  const hasTotalOverrideD = Boolean(overrideMeta && hasVal(overrideMeta.quota_total_day));
+  const hasTotalOverrideN = Boolean(overrideMeta && hasVal(overrideMeta.quota_total_night));
   const hasOverrideD = hasRoleOverrideD || hasTotalOverrideD;
   const hasOverrideN = hasRoleOverrideN || hasTotalOverrideN;
 
-  const hasRnOffOverride = Boolean(ov && hasVal(ov.max_rn_off_override));
-  const hasPnOffOverride = Boolean(ov && hasVal(ov.max_pn_off_override));
-  const hasMaxOffOverride = Boolean(ov && hasVal(ov.max_off_override));
+  const hasRnOffOverride = Boolean(overrideMeta && hasVal(overrideMeta.max_rn_off_override));
+  const hasPnOffOverride = Boolean(overrideMeta && hasVal(overrideMeta.max_pn_off_override));
+  const hasMaxOffOverride = Boolean(overrideMeta && hasVal(overrideMeta.max_off_override));
 
-  const minRnD = (ov && hasVal(ov.min_rn_day)) ? Math.max(0, Number(ov.min_rn_day)) : baseMinRnD;
-  const maxRnD = (ov && hasVal(ov.max_rn_day)) ? Math.max(minRnD, Number(ov.max_rn_day)) : Math.max(minRnD, baseMaxRnD);
-  const minPnD = (ov && hasVal(ov.min_pn_day)) ? Math.max(0, Number(ov.min_pn_day)) : baseMinPnD;
-  const maxPnD = (ov && hasVal(ov.max_pn_day)) ? Math.max(minPnD, Number(ov.max_pn_day)) : Math.max(minPnD, baseMaxPnD);
+  const minRnD = (overrideMeta && hasVal(overrideMeta.min_rn_day)) ? Math.max(0, Number(overrideMeta.min_rn_day)) : baseMinRnD;
+  const maxRnD = (overrideMeta && hasVal(overrideMeta.max_rn_day)) ? Math.max(minRnD, Number(overrideMeta.max_rn_day)) : Math.max(minRnD, baseMaxRnD);
+  const minPnD = (overrideMeta && hasVal(overrideMeta.min_pn_day)) ? Math.max(0, Number(overrideMeta.min_pn_day)) : baseMinPnD;
+  const maxPnD = (overrideMeta && hasVal(overrideMeta.max_pn_day)) ? Math.max(minPnD, Number(overrideMeta.max_pn_day)) : Math.max(minPnD, baseMaxPnD);
 
-  const minRnN = (ov && hasVal(ov.min_rn_night)) ? Math.max(0, Number(ov.min_rn_night)) : baseMinRnN;
-  const maxRnN = (ov && hasVal(ov.max_rn_night)) ? Math.max(minRnN, Number(ov.max_rn_night)) : Math.max(minRnN, baseMaxRnN);
-  const minPnN = (ov && hasVal(ov.min_pn_night)) ? Math.max(0, Number(ov.min_pn_night)) : baseMinPnN;
-  const maxPnN = (ov && hasVal(ov.max_pn_night)) ? Math.max(minPnN, Number(ov.max_pn_night)) : Math.max(minPnN, baseMaxPnN);
+  const minRnN = (overrideMeta && hasVal(overrideMeta.min_rn_night)) ? Math.max(0, Number(overrideMeta.min_rn_night)) : baseMinRnN;
+  const maxRnN = (overrideMeta && hasVal(overrideMeta.max_rn_night)) ? Math.max(minRnN, Number(overrideMeta.max_rn_night)) : Math.max(minRnN, baseMaxRnN);
+  const minPnN = (overrideMeta && hasVal(overrideMeta.min_pn_night)) ? Math.max(0, Number(overrideMeta.min_pn_night)) : baseMinPnN;
+  const maxPnN = (overrideMeta && hasVal(overrideMeta.max_pn_night)) ? Math.max(minPnN, Number(overrideMeta.max_pn_night)) : Math.max(minPnN, baseMaxPnN);
 
   const roleMinTotalD = minRnD + minPnD;
   const roleMaxTotalD = maxRnD + maxPnD;
@@ -353,8 +346,8 @@ function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap 
   const unitQuotaD = hasVal(unit?.quota_total_day) ? Math.max(0, Number(unit.quota_total_day)) : (baseMaxRnD + baseMaxPnD);
   const unitQuotaN = hasVal(unit?.quota_total_night) ? Math.max(0, Number(unit.quota_total_night)) : (baseMaxRnN + baseMaxPnN);
 
-  const quotaD = hasTotalOverrideD ? Math.max(0, Number(ov.quota_total_day)) : (hasRoleOverrideD ? roleMaxTotalD : unitQuotaD);
-  const quotaN = hasTotalOverrideN ? Math.max(0, Number(ov.quota_total_night)) : (hasRoleOverrideN ? roleMaxTotalN : unitQuotaN);
+  const quotaD = hasTotalOverrideD ? Math.max(0, Number(overrideMeta.quota_total_day)) : (hasRoleOverrideD ? roleMaxTotalD : unitQuotaD);
+  const quotaN = hasTotalOverrideN ? Math.max(0, Number(overrideMeta.quota_total_night)) : (hasRoleOverrideN ? roleMaxTotalN : unitQuotaN);
 
   // ปรับ effective min/max ของแต่ละสายให้สอดคล้องกับเพดานรวมกะ (กรณีมีการปรับลด/เพิ่ม quota_total_day / quota_total_night โดยตรง)
   const effectiveMinRnD = Math.min(minRnD, quotaD);
@@ -386,19 +379,19 @@ function getEffectiveDailyShiftQuota({ unit, activeStaff = [], dailyOverrideMap 
   const autoMaxRnOffToday = Math.max(0, totalActiveRn - requiredMinRnWork);
   const autoMaxPnOffToday = Math.max(0, totalActivePn - requiredMinPnWork);
 
-  const maxRnOffToday = hasRnOffOverride ? Math.max(0, Number(ov.max_rn_off_override)) : autoMaxRnOffToday;
-  const maxPnOffToday = hasPnOffOverride ? Math.max(0, Number(ov.max_pn_off_override)) : autoMaxPnOffToday;
+  const maxRnOffToday = hasRnOffOverride ? Math.max(0, Number(overrideMeta.max_rn_off_override)) : autoMaxRnOffToday;
+  const maxPnOffToday = hasPnOffOverride ? Math.max(0, Number(overrideMeta.max_pn_off_override)) : autoMaxPnOffToday;
 
   const requiredMinWorkTotal = minTotalD + minTotalN;
   const requiredWorkTotal = maxTotalD + maxTotalN;
   const autoMaxOffToday = (hasTotalOverrideD && !hasRoleOverrideD) || (hasTotalOverrideN && !hasRoleOverrideN)
     ? Math.max(0, totalActiveStaff - requiredMinWorkTotal)
     : (maxRnOffToday + maxPnOffToday);
-  const maxOffToday = hasMaxOffOverride ? Math.max(0, Number(ov.max_off_override)) : autoMaxOffToday;
+  const maxOffToday = hasMaxOffOverride ? Math.max(0, Number(overrideMeta.max_off_override)) : autoMaxOffToday;
 
   const dowCap = getDayOfWeekOffCap(workDate);
-  const rnRequestOffCap = hasRnOffOverride ? Math.max(0, Number(ov.max_rn_off_override)) : dowCap.rnRequestOffCap;
-  const pnRequestOffCap = hasPnOffOverride ? Math.max(0, Number(ov.max_pn_off_override)) : dowCap.pnRequestOffCap;
+  const rnRequestOffCap = hasRnOffOverride ? Math.max(0, Number(overrideMeta.max_rn_off_override)) : dowCap.rnRequestOffCap;
+  const pnRequestOffCap = hasPnOffOverride ? Math.max(0, Number(overrideMeta.max_pn_off_override)) : dowCap.pnRequestOffCap;
 
   return {
     workDate,
@@ -492,13 +485,13 @@ function checkShiftTotalQuotaRule({
   }
 
   const dailyOverrideMap = storage.getDailyShiftQuotasMap(unit.unit_id, workDate, workDate);
-  const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate, shiftHeadcountPolicy: headcountPolicy });
+  const dailyQuota = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate, shiftHeadcountPolicy: headcountPolicy });
 
-  const shiftQuota = upperCode === 'D' ? dq.quotaD : dq.quotaN;
-  const effectiveMinRn = upperCode === 'D' ? dq.effectiveMinRnD : dq.effectiveMinRnN;
-  const effectiveMaxRn = upperCode === 'D' ? dq.effectiveMaxRnD : dq.effectiveMaxRnN;
-  const effectiveMinPn = upperCode === 'D' ? dq.effectiveMinPnD : dq.effectiveMinPnN;
-  const effectiveMaxPn = upperCode === 'D' ? dq.effectiveMaxPnD : dq.effectiveMaxPnN;
+  const shiftQuota = upperCode === 'D' ? dailyQuota.quotaD : dailyQuota.quotaN;
+  const effectiveMinRn = upperCode === 'D' ? dailyQuota.effectiveMinRnD : dailyQuota.effectiveMinRnN;
+  const effectiveMaxRn = upperCode === 'D' ? dailyQuota.effectiveMaxRnD : dailyQuota.effectiveMaxRnN;
+  const effectiveMinPn = upperCode === 'D' ? dailyQuota.effectiveMinPnD : dailyQuota.effectiveMinPnN;
+  const effectiveMaxPn = upperCode === 'D' ? dailyQuota.effectiveMaxPnD : dailyQuota.effectiveMaxPnN;
 
   const dayRows = storage.getRosterRange({ unitId: unit.unit_id, startDate: workDate, endDate: workDate });
   const effectiveShiftByStaff = {};
@@ -509,7 +502,7 @@ function checkShiftTotalQuotaRule({
   }
   if (includePendingBookings && typeof storage.getSwaps === 'function') {
     const pendingShiftBookings = storage.getSwaps().filter(
-      s => s.status === 'PENDING' &&
+      s => s.status === SWAP_STATUS.PENDING &&
         s.unit_id === unit.unit_id &&
         s.request_type === REQUEST_TYPES.SHIFT_BOOKING &&
         s.requester_date === workDate &&
@@ -740,9 +733,9 @@ function checkOffDaysRules({
   if (checkQuota) {
     const datesByMonth = {};
     for (const d of requestedDates) {
-      const m = d.slice(0, 7);
-      if (!datesByMonth[m]) datesByMonth[m] = [];
-      datesByMonth[m].push(d);
+      const monthNum = d.slice(0, 7);
+      if (!datesByMonth[monthNum]) datesByMonth[monthNum] = [];
+      datesByMonth[monthNum].push(d);
     }
 
     for (const [mStr, mReqDates] of Object.entries(datesByMonth)) {
@@ -788,14 +781,14 @@ function checkOffDaysRules({
     const pendingUnitOffByDate = {};
     if (includePendingBookings && typeof storage.getSwaps === 'function') {
       const pendingOffReqs = storage.getSwaps().filter(
-        s => s.status === 'PENDING' &&
+        s => s.status === SWAP_STATUS.PENDING &&
           s.unit_id === unit.unit_id &&
           s.request_type === REQUEST_TYPES.PRE_OFF_REQUEST &&
           s.swap_id !== excludeSwapId
       );
       for (const pr of pendingOffReqs) {
-        const ds = enumerateDateRange(pr.requester_date, pr.requester_end_date || pr.requester_date);
-        for (const d of ds) {
+        const dateList = enumerateDateRange(pr.requester_date, pr.requester_end_date || pr.requester_date);
+        for (const d of dateList) {
           if (d >= reqStart && d <= reqEnd) {
             if (!pendingUnitOffByDate[d]) pendingUnitOffByDate[d] = new Set();
             pendingUnitOffByDate[d].add(pr.requester_staff_id);
@@ -805,7 +798,7 @@ function checkOffDaysRules({
     }
 
     for (const d of requestedDates) {
-      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicyForOff });
+      const dailyQuota = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicyForOff });
       const offStaffIdsToday = new Set();
       for (const r of unitRangeRows) {
         if (r.work_date !== d || r.staff_id === staff.staff_id) continue;
@@ -829,38 +822,38 @@ function checkOffDaysRules({
         else otherOffPn++;
       }
 
-      if (staff.staff_type === 'RN' && !dq.hasMaxOffOverride && (otherOffRn + 1 > dq.maxRnOffToday)) {
+      if (staff.staff_type === 'RN' && !dailyQuota.hasMaxOffOverride && (otherOffRn + 1 > dailyQuota.maxRnOffToday)) {
         return {
           valid: false,
           code: 'DAILY_RN_OFF_QUOTA_FULL',
           workDate: d,
           currentRnOff: otherOffRn,
-          maxRnOffToday: dq.maxRnOffToday,
-          message: `โควตาหยุดของพยาบาลวิชาชีพ (RN) วันที่ ${d} เต็มแล้ว (RN หยุดแล้ว ${otherOffRn}/${dq.maxRnOffToday} คน — ต้องคง RN ขึ้นเวรขั้นต่ำรวม ${dq.requiredRnWorkTotal} คน [Day ${dq.rnDayLabel}, Night ${dq.rnNightLabel}])`
+          maxRnOffToday: dailyQuota.maxRnOffToday,
+          message: `โควตาหยุดของพยาบาลวิชาชีพ (RN) วันที่ ${d} เต็มแล้ว (RN หยุดแล้ว ${otherOffRn}/${dailyQuota.maxRnOffToday} คน — ต้องคง RN ขึ้นเวรขั้นต่ำรวม ${dailyQuota.requiredRnWorkTotal} คน [Day ${dailyQuota.rnDayLabel}, Night ${dailyQuota.rnNightLabel}])`
         };
       }
 
-      if (staff.staff_type === 'PN' && !dq.hasMaxOffOverride && (otherOffPn + 1 > dq.maxPnOffToday)) {
+      if (staff.staff_type === 'PN' && !dailyQuota.hasMaxOffOverride && (otherOffPn + 1 > dailyQuota.maxPnOffToday)) {
         return {
           valid: false,
           code: 'DAILY_PN_OFF_QUOTA_FULL',
           workDate: d,
           currentPnOff: otherOffPn,
-          maxPnOffToday: dq.maxPnOffToday,
-          message: `โควตาหยุดของผู้ช่วยพยาบาล (PN) วันที่ ${d} เต็มแล้ว (PN หยุดแล้ว ${otherOffPn}/${dq.maxPnOffToday} คน — ต้องคง PN ขึ้นเวรขั้นต่ำรวม ${dq.requiredPnWorkTotal} คน [Day ${dq.pnDayLabel}, Night ${dq.pnNightLabel}])`
+          maxPnOffToday: dailyQuota.maxPnOffToday,
+          message: `โควตาหยุดของผู้ช่วยพยาบาล (PN) วันที่ ${d} เต็มแล้ว (PN หยุดแล้ว ${otherOffPn}/${dailyQuota.maxPnOffToday} คน — ต้องคง PN ขึ้นเวรขั้นต่ำรวม ${dailyQuota.requiredPnWorkTotal} คน [Day ${dailyQuota.pnDayLabel}, Night ${dailyQuota.pnNightLabel}])`
         };
       }
 
-      if (otherOffAll + 1 > dq.maxOffToday) {
+      if (otherOffAll + 1 > dailyQuota.maxOffToday) {
         return {
           valid: false,
           code: 'DAILY_OFF_QUOTA_FULL',
           workDate: d,
           currentOff: otherOffAll,
-          maxOffToday: dq.maxOffToday,
-          quotaD: dq.quotaD,
-          quotaN: dq.quotaN,
-          message: `โควตาการหยุดรวมของวันที่ ${d} เต็มแล้ว (หยุดแล้ว ${otherOffAll}/${dq.maxOffToday} คน — ต้องสงวนกำลังคนขึ้นเวรขั้นต่ำรวม ${dq.requiredMinWorkTotal} คน)`
+          maxOffToday: dailyQuota.maxOffToday,
+          quotaD: dailyQuota.quotaD,
+          quotaN: dailyQuota.quotaN,
+          message: `โควตาการหยุดรวมของวันที่ ${d} เต็มแล้ว (หยุดแล้ว ${otherOffAll}/${dailyQuota.maxOffToday} คน — ต้องสงวนกำลังคนขึ้นเวรขั้นต่ำรวม ${dailyQuota.requiredMinWorkTotal} คน)`
         };
       }
     }
@@ -1214,19 +1207,19 @@ function evaluateUnitMonthRoster({
   let requiredMinMonthPn = 0;
 
   for (const dStr of days) {
-    const dq = getEffectiveDailyShiftQuota({
+    const dailyQuota = getEffectiveDailyShiftQuota({
       unit,
       activeStaff: staffList,
       dailyOverrideMap: dailyShiftQuotaMap,
       workDate: dStr,
       shiftHeadcountPolicy
     });
-    requiredMinMonthD += dq.minTotalD;
-    requiredMaxMonthD += dq.maxTotalD;
-    requiredMinMonthN += dq.minTotalN;
-    requiredMaxMonthN += dq.maxTotalN;
-    requiredMinMonthRn += dq.requiredRnWorkTotal;
-    requiredMinMonthPn += dq.requiredPnWorkTotal;
+    requiredMinMonthD += dailyQuota.minTotalD;
+    requiredMaxMonthD += dailyQuota.maxTotalD;
+    requiredMinMonthN += dailyQuota.minTotalN;
+    requiredMaxMonthN += dailyQuota.maxTotalN;
+    requiredMinMonthRn += dailyQuota.requiredRnWorkTotal;
+    requiredMinMonthPn += dailyQuota.requiredPnWorkTotal;
 
     const dayBucket = {
       D: {
@@ -1240,17 +1233,17 @@ function evaluateUnitMonthRoster({
         regularTotal: 0,
         inCharge: 0,
         ot: 0,
-        quota: dq.quotaD,
-        minTotal: dq.minTotalD,
-        maxTotal: dq.maxTotalD,
-        minRn: dq.effectiveMinRnD,
-        maxRn: dq.effectiveMaxRnD,
-        minPn: dq.effectiveMinPnD,
-        maxPn: dq.effectiveMaxPnD,
-        rnLabel: dq.rnDayLabel,
-        pnLabel: dq.pnDayLabel,
-        totalLabel: dq.totalDayLabel,
-        hasOverride: dq.hasOverrideD,
+        quota: dailyQuota.quotaD,
+        minTotal: dailyQuota.minTotalD,
+        maxTotal: dailyQuota.maxTotalD,
+        minRn: dailyQuota.effectiveMinRnD,
+        maxRn: dailyQuota.effectiveMaxRnD,
+        minPn: dailyQuota.effectiveMinPnD,
+        maxPn: dailyQuota.effectiveMaxPnD,
+        rnLabel: dailyQuota.rnDayLabel,
+        pnLabel: dailyQuota.pnDayLabel,
+        totalLabel: dailyQuota.totalDayLabel,
+        hasOverride: dailyQuota.hasOverrideD,
         status: 'OK',
         issues: []
       },
@@ -1265,17 +1258,17 @@ function evaluateUnitMonthRoster({
         regularTotal: 0,
         inCharge: 0,
         ot: 0,
-        quota: dq.quotaN,
-        minTotal: dq.minTotalN,
-        maxTotal: dq.maxTotalN,
-        minRn: dq.effectiveMinRnN,
-        maxRn: dq.effectiveMaxRnN,
-        minPn: dq.effectiveMinPnN,
-        maxPn: dq.effectiveMaxPnN,
-        rnLabel: dq.rnNightLabel,
-        pnLabel: dq.pnNightLabel,
-        totalLabel: dq.totalNightLabel,
-        hasOverride: dq.hasOverrideN,
+        quota: dailyQuota.quotaN,
+        minTotal: dailyQuota.minTotalN,
+        maxTotal: dailyQuota.maxTotalN,
+        minRn: dailyQuota.effectiveMinRnN,
+        maxRn: dailyQuota.effectiveMaxRnN,
+        minPn: dailyQuota.effectiveMinPnN,
+        maxPn: dailyQuota.effectiveMaxPnN,
+        rnLabel: dailyQuota.rnNightLabel,
+        pnLabel: dailyQuota.pnNightLabel,
+        totalLabel: dailyQuota.totalNightLabel,
+        hasOverride: dailyQuota.hasOverrideN,
         status: 'OK',
         issues: []
       },
@@ -1285,19 +1278,19 @@ function evaluateUnitMonthRoster({
         pn: 0,
         nonHeadcountRn: 0,
         nonHeadcountPn: 0,
-        maxOffToday: dq.maxOffToday,
-        autoMaxOffToday: dq.autoMaxOffToday,
-        maxRnOffToday: dq.maxRnOffToday,
-        maxPnOffToday: dq.maxPnOffToday,
-        normalRnOffToday: dq.normalRnOffToday,
-        remainingOffSlots: dq.maxOffToday,
-        remainingRnOffSlots: dq.maxRnOffToday,
-        remainingPnOffSlots: dq.maxPnOffToday,
-        hasOverride: dq.hasMaxOffOverride || dq.hasRnOffOverride || dq.hasPnOffOverride,
+        maxOffToday: dailyQuota.maxOffToday,
+        autoMaxOffToday: dailyQuota.autoMaxOffToday,
+        maxRnOffToday: dailyQuota.maxRnOffToday,
+        maxPnOffToday: dailyQuota.maxPnOffToday,
+        normalRnOffToday: dailyQuota.normalRnOffToday,
+        remainingOffSlots: dailyQuota.maxOffToday,
+        remainingRnOffSlots: dailyQuota.maxRnOffToday,
+        remainingPnOffSlots: dailyQuota.maxPnOffToday,
+        hasOverride: dailyQuota.hasMaxOffOverride || dailyQuota.hasRnOffOverride || dailyQuota.hasPnOffOverride,
         status: 'OK',
         issues: []
       },
-      dailyQuotaMeta: dq
+      dailyQuotaMeta: dailyQuota
     };
 
     for (const st of staffList) {
@@ -1337,16 +1330,16 @@ function evaluateUnitMonthRoster({
       }
     }
 
-    dayBucket.OFF.remainingOffSlots = dq.maxOffToday - dayBucket.OFF.total;
-    dayBucket.OFF.remainingRnOffSlots = dq.maxRnOffToday - dayBucket.OFF.rn;
-    dayBucket.OFF.remainingPnOffSlots = dq.maxPnOffToday - dayBucket.OFF.pn;
+    dayBucket.OFF.remainingOffSlots = dailyQuota.maxOffToday - dayBucket.OFF.total;
+    dayBucket.OFF.remainingRnOffSlots = dailyQuota.maxRnOffToday - dayBucket.OFF.rn;
+    dayBucket.OFF.remainingPnOffSlots = dailyQuota.maxPnOffToday - dayBucket.OFF.pn;
 
-    if (dayBucket.OFF.total > dq.maxOffToday || (!dq.hasMaxOffOverride && (dayBucket.OFF.rn > dq.maxRnOffToday || dayBucket.OFF.pn > dq.maxPnOffToday))) {
+    if (dayBucket.OFF.total > dailyQuota.maxOffToday || (!dailyQuota.hasMaxOffOverride && (dayBucket.OFF.rn > dailyQuota.maxRnOffToday || dayBucket.OFF.pn > dailyQuota.maxPnOffToday))) {
       dayBucket.OFF.status = 'CRITICAL';
-      const msg = `วันที่ ${dStr}: มีผู้หยุดเกินเพดานรายวัน (RN หยุด ${dayBucket.OFF.rn}/${dq.maxRnOffToday}, PN หยุด ${dayBucket.OFF.pn}/${dq.maxPnOffToday}, รวม ${dayBucket.OFF.total}/${dq.maxOffToday} คน)`;
+      const msg = `วันที่ ${dStr}: มีผู้หยุดเกินเพดานรายวัน (RN หยุด ${dayBucket.OFF.rn}/${dailyQuota.maxRnOffToday}, PN หยุด ${dayBucket.OFF.pn}/${dailyQuota.maxPnOffToday}, รวม ${dayBucket.OFF.total}/${dailyQuota.maxOffToday} คน)`;
       dayBucket.OFF.issues.push(msg);
       violations.push({ severity: 'WARNING', code: 'DAILY_OFF_QUOTA_EXCEEDED', staff_id: null, work_date: dStr, message: msg });
-    } else if (dayBucket.OFF.remainingOffSlots === 0 && dq.maxOffToday > 0) {
+    } else if (dayBucket.OFF.remainingOffSlots === 0 && dailyQuota.maxOffToday > 0) {
       dayBucket.OFF.status = 'FULL';
     }
 
@@ -1457,9 +1450,9 @@ function evaluateUnitMonthRoster({
         let shiftHours = stdDefHours;
         const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
         if (hmRe.test(String(cell.custom_start_time || '')) && hmRe.test(String(cell.custom_end_time || ''))) {
-          const [sh, sm] = String(cell.custom_start_time).split(':').map(Number);
-          const [eh, em] = String(cell.custom_end_time).split(':').map(Number);
-          let mins = (eh * 60 + em) - (sh * 60 + sm);
+          const [startHourNum, startMinNum] = String(cell.custom_start_time).split(':').map(Number);
+          const [endHourNum, endMinNum] = String(cell.custom_end_time).split(':').map(Number);
+          let mins = (endHourNum * 60 + endMinNum) - (startHourNum * 60 + startMinNum);
           if (mins <= 0) mins += 24 * 60;
           shiftHours = Math.round((mins / 60) * 100) / 100;
         }
@@ -1927,16 +1920,16 @@ function getOnDutyStaffAt({ storage, unitId = null, timestampIso = null }) {
     const startMs = new Date(row.shift_start_at).getTime();
     const endMs = new Date(row.shift_end_at).getTime();
     if (targetMs >= startMs && targetMs < endMs) {
-      const st = staffMap[row.staff_id];
-      if (!st) continue;
-      const origin = resolveStaffOriginMeta(st, row.unit_id, unitsById);
+      const staffRec = staffMap[row.staff_id];
+      if (!staffRec) continue;
+      const origin = resolveStaffOriginMeta(staffRec, row.unit_id, unitsById);
       activeList.push({
         ...row,
-        staff_type: st.staff_type,
-        full_name: st.full_name,
-        clinical_ladder: st.clinical_ladder,
-        license_no: st.license_no,
-        skills: st.skills,
+        staff_type: staffRec.staff_type,
+        full_name: staffRec.full_name,
+        clinical_ladder: staffRec.clinical_ladder,
+        license_no: staffRec.license_no,
+        skills: staffRec.skills,
         home_unit_id: origin.home_unit_id,
         home_unit_code: origin.home_unit_code,
         home_unit_name: origin.home_unit_name,
@@ -1979,7 +1972,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   const allSwaps = swaps || (unit ? storage.getSwaps(unit.unit_id) : []);
   const relevantSwaps = allSwaps.filter(
     sw => (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST || sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) &&
-      (sw.status === 'PENDING' || sw.status === 'APPROVED')
+      (sw.status === SWAP_STATUS.PENDING || sw.status === SWAP_STATUS.APPROVED)
   );
 
   let minDate = null;
@@ -1998,14 +1991,14 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   if (unit && minDate && maxDate) {
     const rosterRows = storage.getRosterRange({ unitId: unit.unit_id, startDate: minDate, endDate: maxDate });
     for (const r of rosterRows) {
-      const st = staffMap[r.staff_id];
-      if (!st) continue;
-      if (WORK_SHIFT_CODES.has(r.shift_code) && countsTowardDailyQuota(r, st, headcountPolicyQueue)) {
-        const key = `${r.work_date}|${st.staff_type}|${r.shift_code}`;
+      const staffRec = staffMap[r.staff_id];
+      if (!staffRec) continue;
+      if (WORK_SHIFT_CODES.has(r.shift_code) && countsTowardDailyQuota(r, staffRec, headcountPolicyQueue)) {
+        const key = `${r.work_date}|${staffRec.staff_type}|${r.shift_code}`;
         if (!committedShiftByKey[key]) committedShiftByKey[key] = new Set();
         committedShiftByKey[key].add(r.staff_id);
-      } else if (EXPLICIT_LEAVE_CODES.has(r.shift_code) && isStaffCountedInShiftQuota(st, headcountPolicyQueue)) {
-        const key = `${r.work_date}|${st.staff_type}`;
+      } else if (EXPLICIT_LEAVE_CODES.has(r.shift_code) && isStaffCountedInShiftQuota(staffRec, headcountPolicyQueue)) {
+        const key = `${r.work_date}|${staffRec.staff_type}`;
         if (!approvedOffByKey[key]) approvedOffByKey[key] = new Set();
         approvedOffByKey[key].add(r.staff_id);
       }
@@ -2013,23 +2006,23 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
   }
 
   for (const sw of relevantSwaps) {
-    if (sw.status !== 'APPROVED' || sw.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) continue;
-    const st = staffMap[sw.requester_staff_id];
-    if (!st || !isStaffCountedInShiftQuota(st, headcountPolicyQueue)) continue;
+    if (sw.status !== SWAP_STATUS.APPROVED || sw.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) continue;
+    const staffRec = staffMap[sw.requester_staff_id];
+    if (!staffRec || !isStaffCountedInShiftQuota(staffRec, headcountPolicyQueue)) continue;
     const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
     for (const d of dates) {
-      const key = `${d}|${st.staff_type}`;
+      const key = `${d}|${staffRec.staff_type}`;
       if (!approvedOffByKey[key]) approvedOffByKey[key] = new Set();
       approvedOffByKey[key].add(sw.requester_staff_id);
     }
   }
 
   const pendingSwaps = relevantSwaps
-    .filter(sw => sw.status === 'PENDING')
+    .filter(sw => sw.status === SWAP_STATUS.PENDING)
     .sort((a, b) => {
-      const ta = String(a.created_at || '');
-      const tb = String(b.created_at || '');
-      if (ta !== tb) return ta.localeCompare(tb);
+      const createdAtA = String(a.created_at || '');
+      const createdAtB = String(b.created_at || '');
+      if (createdAtA !== createdAtB) return createdAtA.localeCompare(createdAtB);
       return String(a.swap_id || '').localeCompare(String(b.swap_id || ''));
     });
 
@@ -2044,32 +2037,32 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
 
   const ensureDailySummary = (d) => {
     if (!dailySummary[d]) {
-      const dq = getEffectiveDailyShiftQuota({ unit, activeStaff: staffList, dailyOverrideMap: effectiveOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicyQueue });
+      const dailyQuota = getEffectiveDailyShiftQuota({ unit, activeStaff: staffList, dailyOverrideMap: effectiveOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicyQueue });
       const rnApproved = approvedOffByKey[`${d}|RN`]?.size || 0;
       const pnApproved = approvedOffByKey[`${d}|PN`]?.size || 0;
       dailySummary[d] = {
         workDate: d,
-        dayNameThai: dq.dayNameThai,
-        rnOffCap: dq.rnRequestOffCap,
-        pnOffCap: dq.pnRequestOffCap,
+        dayNameThai: dailyQuota.dayNameThai,
+        rnOffCap: dailyQuota.rnRequestOffCap,
+        pnOffCap: dailyQuota.pnRequestOffCap,
         rnOffApproved: rnApproved,
         pnOffApproved: pnApproved,
         rnOffPending: 0,
         pnOffPending: 0,
-        rnDayCap: dq.effectiveMaxRnD,
-        rnNightCap: dq.effectiveMaxRnN,
-        pnDayCap: dq.effectiveMaxPnD,
-        pnNightCap: dq.effectiveMaxPnN
+        rnDayCap: dailyQuota.effectiveMaxRnD,
+        rnNightCap: dailyQuota.effectiveMaxRnN,
+        pnDayCap: dailyQuota.effectiveMaxPnD,
+        pnNightCap: dailyQuota.effectiveMaxPnN
       };
     }
     return dailySummary[d];
   };
 
   for (const sw of pendingSwaps) {
-    const st = staffMap[sw.requester_staff_id];
-    if (!st) continue;
-    const role = st.staff_type === 'PN' ? 'PN' : 'RN';
-    const isCountedStaff = isStaffCountedInShiftQuota(st, headcountPolicyQueue);
+    const staffRec = staffMap[sw.requester_staff_id];
+    if (!staffRec) continue;
+    const role = staffRec.staff_type === 'PN' ? 'PN' : 'RN';
+    const isCountedStaff = isStaffCountedInShiftQuota(staffRec, headcountPolicyQueue);
 
     if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
       const dates = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
@@ -2080,8 +2073,8 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
         const key = `${d}|${role}`;
         if (!pendingOffCounter[key]) pendingOffCounter[key] = new Set();
         const baseCount = approvedOffByKey[key]?.size || 0;
-        if (isCountedStaff && !approvedOffByKey[key]?.has(st.staff_id)) {
-          pendingOffCounter[key].add(st.staff_id);
+        if (isCountedStaff && !approvedOffByKey[key]?.has(staffRec.staff_id)) {
+          pendingOffCounter[key].add(staffRec.staff_id);
         }
         const rank = isCountedStaff ? (baseCount + pendingOffCounter[key].size) : 0;
         if (role === 'RN') sum.rnOffPending = pendingOffCounter[key].size;
@@ -2116,17 +2109,17 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
         dates: dateEntries
       };
     } else if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
-      const d = sw.requester_date;
+      const dayItem = sw.requester_date;
       const shiftCode = String(sw.requester_shift_code || 'D').toUpperCase();
-      const sum = ensureDailySummary(d);
+      const sum = ensureDailySummary(dayItem);
       const cap = role === 'RN'
         ? (shiftCode === 'D' ? sum.rnDayCap : sum.rnNightCap)
         : (shiftCode === 'D' ? sum.pnDayCap : sum.pnNightCap);
-      const key = `${d}|${role}|${shiftCode}`;
+      const key = `${dayItem}|${role}|${shiftCode}`;
       if (!pendingShiftCounter[key]) pendingShiftCounter[key] = new Set();
       const baseCount = committedShiftByKey[key]?.size || 0;
-      if (isCountedStaff && !committedShiftByKey[key]?.has(st.staff_id)) {
-        pendingShiftCounter[key].add(st.staff_id);
+      if (isCountedStaff && !committedShiftByKey[key]?.has(staffRec.staff_id)) {
+        pendingShiftCounter[key].add(staffRec.staff_id);
       }
       const rank = isCountedStaff ? (baseCount + pendingShiftCounter[key].size) : 0;
       const overallStatus = !isCountedStaff || rank <= cap ? 'IN_QUOTA' : 'WAITLIST';
@@ -2140,7 +2133,7 @@ function computeFifoBookingQueue({ storage, unit, activeStaff, dailyOverrideMap,
           : (overallStatus === 'IN_QUOTA'
             ? `คิวที่ ${rank}/${cap} (อยู่ในโควตา ${role} กะ ${shiftCode})`
             : `คิวที่ ${rank}/${cap} (สำรอง Waitlist • เกินโควตา ${role} กะ ${shiftCode})`),
-        dates: [{ work_date: d, dayNameThai: sum.dayNameThai, rank, cap, status: overallStatus }]
+        dates: [{ work_date: dayItem, dayNameThai: sum.dayNameThai, rank, cap, status: overallStatus }]
       };
     }
   }
@@ -2174,15 +2167,15 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
     : [];
 
   for (const d of requestedDates) {
-    const dq = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicy });
-    const cap = role === 'RN' ? dq.rnRequestOffCap : dq.pnRequestOffCap;
+    const dailyQuota = getEffectiveDailyShiftQuota({ unit, activeStaff, dailyOverrideMap, workDate: d, shiftHeadcountPolicy: headcountPolicy });
+    const cap = role === 'RN' ? dailyQuota.rnRequestOffCap : dailyQuota.pnRequestOffCap;
 
     const approvedRoleOffIds = new Set();
     for (const sw of allSwaps) {
-      if (sw.status !== 'APPROVED' || sw.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) continue;
+      if (sw.status !== SWAP_STATUS.APPROVED || sw.request_type !== REQUEST_TYPES.PRE_OFF_REQUEST) continue;
       if (sw.swap_id === excludeSwapId || sw.requester_staff_id === staff.staff_id) continue;
-      const st = staffMap[sw.requester_staff_id];
-      if (!st || st.staff_type !== role || !isStaffCountedInShiftQuota(st, headcountPolicy)) continue;
+      const staffRec = staffMap[sw.requester_staff_id];
+      if (!staffRec || staffRec.staff_type !== role || !isStaffCountedInShiftQuota(staffRec, headcountPolicy)) continue;
       const sDate = sw.requester_date;
       const eDate = sw.requester_end_date || sw.requester_date;
       if (d >= sDate && d <= eDate) approvedRoleOffIds.add(sw.requester_staff_id);
@@ -2190,8 +2183,8 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
     for (const r of rosterRows) {
       if (r.work_date !== d || r.staff_id === staff.staff_id) continue;
       if (!EXPLICIT_LEAVE_CODES.has(r.shift_code)) continue;
-      const st = staffMap[r.staff_id];
-      if (st && st.staff_type === role && isStaffCountedInShiftQuota(st, headcountPolicy)) approvedRoleOffIds.add(r.staff_id);
+      const staffRec = staffMap[r.staff_id];
+      if (staffRec && staffRec.staff_type === role && isStaffCountedInShiftQuota(staffRec, headcountPolicy)) approvedRoleOffIds.add(r.staff_id);
     }
 
     if (approvedRoleOffIds.size + 1 > cap) {
@@ -2204,8 +2197,8 @@ function checkOffPolicyCapOnApprove({ storage, unit, staff, startDate, endDate, 
         workDate: d,
         currentCount: approvedRoleOffIds.size,
         cap,
-        dayNameThai: dq.dayNameThai,
-        message: `โควตาขอหยุด ${role} วัน${dq.dayNameThai} (${d}) เต็มแล้ว (อนุมัติแล้ว ${approvedRoleOffIds.size}/${cap} คน — ${ruleHint})`
+        dayNameThai: dailyQuota.dayNameThai,
+        message: `โควตาขอหยุด ${role} วัน${dailyQuota.dayNameThai} (${d}) เต็มแล้ว (อนุมัติแล้ว ${approvedRoleOffIds.size}/${cap} คน — ${ruleHint})`
       };
     }
   }
@@ -2218,12 +2211,10 @@ module.exports = {
   getDayOfWeekOffCap,
   computeFifoBookingQueue,
   checkOffPolicyCapOnApprove,
-  isOffOrUnassignedCode,
   getPendingBookingsMapForStaff,
   getCurrentThaiDate,
   getCurrentThaiMonth,
   isUnitMonthPublished,
-  indexStaffStatsById,
   addDaysIso,
   enumerateDateRange,
   getMonthDays,

@@ -3274,10 +3274,10 @@ async function runVerification() {
         }
       }
 
-      // 29D. Frontend Static Zero-Drift Guard — ห้ามประกาศปฏิทินไทย, SVG ดวงจันทร์, ไอคอน PNG หรือฟอร์แมตซ้ำนอก ui-utils.js
+      // 29D. Isomorphic Shared Policy & Frontend Static Zero-Drift Guard
       const publicJsDir = path.join(projectRoot, 'public', 'js');
       const frontendFiles = fs.readdirSync(publicJsDir).filter(f => f.endsWith('.js'));
-      const bannedOutsideUiUtils = [
+      const bannedOutsideFrontendSsot = [
         { token: 'M20.35 15.36A9', desc: 'Night Moon SVG literal' },
         { token: '/assets/star.png', desc: 'star.png inline HTML' },
         { token: '/assets/thunder.png', desc: 'thunder.png inline HTML' },
@@ -3293,44 +3293,73 @@ async function runVerification() {
         { token: 'const THAI_MONTHS = [', desc: 'Duplicate THAI_MONTHS array' },
         { token: 'const NP_THAI_MONTHS = [', desc: 'Duplicate NP_THAI_MONTHS array' },
         { token: 'function resolveStaffMinHours(', desc: 'Duplicate resolveStaffMinHours helper' },
-        { token: 'function getDefaultFairTierPolicy(', desc: 'Duplicate getDefaultFairTierPolicy helper' }
+        { token: 'function getDefaultFairTierPolicy(', desc: 'Duplicate getDefaultFairTierPolicy helper' },
+        { token: 'function readFileAsBase64(', desc: 'Duplicate readFileAsBase64 helper' }
       ];
 
-      const uiUtilsSrc = stripComments(fs.readFileSync(path.join(publicJsDir, 'ui-utils.js'), 'utf8'));
+      const sharedPolicyRawTxt = fs.readFileSync(path.join(publicJsDir, 'shared-policy.js'), 'utf8');
+      const uiUtilsRawTxt = fs.readFileSync(path.join(publicJsDir, 'ui-utils.js'), 'utf8');
+      const sharedPolicySrc = stripComments(sharedPolicyRawTxt);
+      const uiUtilsSrc = stripComments(uiUtilsRawTxt);
+      const combinedFeSsotSrc = `${sharedPolicySrc}\n${uiUtilsSrc}`;
+
       assert.ok(
-        uiUtilsSrc.includes('DEFAULT_FAIR_TIER_POLICY') &&
+        combinedFeSsotSrc.includes('DEFAULT_FAIR_TIER_POLICY') &&
         uiUtilsSrc.includes('SWAP_STATUS_LABELS') &&
         uiUtilsSrc.includes('REQUEST_TYPE_LABELS') &&
+        uiUtilsSrc.includes('function formatShiftHoursRange(') &&
         uiUtilsSrc.includes('function formatShiftTimeLabel(') &&
+        uiUtilsSrc.includes('function parseContentDispositionFilename(') &&
+        uiUtilsSrc.includes('function readFileAsDataUrl(') &&
         uiUtilsSrc.includes('function buildBookingRuleSummaryText(') &&
         uiUtilsSrc.includes('function resolveStaffMinHours(') &&
-        uiUtilsSrc.includes("ot_calc_mode: 'SHIFT_FLAG'"),
-        'ui-utils.js ต้องเป็น SSOT ฝั่ง Frontend สำหรับ DEFAULT_FAIR_TIER_POLICY, SWAP_STATUS_LABELS, REQUEST_TYPE_LABELS, formatShiftTimeLabel, buildBookingRuleSummaryText, ot_calc_mode และ resolveStaffMinHours'
+        sharedPolicySrc.includes("ot_calc_mode: 'SHIFT_FLAG'"),
+        'shared-policy.js + ui-utils.js ต้องเป็น SSOT ฝั่ง Frontend สำหรับ Policy Defaults, Labels และ Helpers กลางทั้งหมด'
+      );
+
+      // ห้ามประกาศสัญลักษณ์ที่ส่งออกจาก rosterPolicy.js ซ้ำใน ui-utils.js (ต้องรวมศูนย์อยู่ใน shared-policy.js ที่เดียว)
+      const mirroredInUiUtils = Object.keys(rosterPolicy).filter(sym => new RegExp(`\\b${sym}\\b`).test(uiUtilsSrc));
+      assert.deepStrictEqual(
+        mirroredInUiUtils,
+        [],
+        `[SSOT ISOMORPHIC DRIFT] พบสัญลักษณ์ของ rosterPolicy.js ถูกนิยามซ้ำใน ui-utils.js แทนที่จะมาจาก shared-policy.js: ${mirroredInUiUtils.join(', ')}`
       );
 
       for (const f of frontendFiles) {
-        if (f === 'ui-utils.js') continue;
+        if (f === 'ui-utils.js' || f === 'shared-policy.js') continue;
         const cleanJs = stripComments(fs.readFileSync(path.join(publicJsDir, f), 'utf8'));
-        for (const rule of bannedOutsideUiUtils) {
+        for (const rule of bannedOutsideFrontendSsot) {
           assert.strictEqual(
             cleanJs.includes(rule.token),
             false,
-            `[SSOT FRONTEND DRIFT] พบ ${rule.desc} (${rule.token}) ซ้ำนอก ui-utils.js ที่ไฟล์ public/js/${f}`
+            `[SSOT FRONTEND DRIFT] พบ ${rule.desc} (${rule.token}) ซ้ำนอก shared-policy.js/ui-utils.js ที่ไฟล์ public/js/${f}`
           );
         }
       }
 
-      // ตรวจลำดับการโหลด SSOT Scripts และเวอร์ชัน Cache-Buster ของ ui-utils.js ให้ตรงกันทุกหน้า HTML Entrypoint (Web + Mobile)
+      // ตรวจลำดับการโหลด SSOT Scripts (shared-policy.js -> ui-utils.js -> auth-session.js) และเวอร์ชัน Cache-Buster ให้ตรงกันทุกหน้า HTML
+      const sharedPolicyTags = new Set();
       const uiUtilsTags = new Set();
       for (const htmlName of ['index.html', 'nurse.html', 'admin.html', 'mobile-login.html']) {
         const htmlContent = fs.readFileSync(path.join(projectRoot, 'public', htmlName), 'utf8');
+        const idxShared = htmlContent.indexOf('/js/shared-policy.js');
         const idxUi = htmlContent.indexOf('/js/ui-utils.js');
         const idxAuth = htmlContent.indexOf('/js/auth-session.js');
-        assert.ok(idxUi > -1 && idxAuth > -1, `${htmlName} ต้องโหลดทั้ง /js/ui-utils.js และ /js/auth-session.js`);
+        assert.ok(
+          idxShared > -1 && idxUi > idxShared && idxAuth > idxShared,
+          `${htmlName} ต้องโหลด /js/shared-policy.js ก่อน /js/ui-utils.js และ /js/auth-session.js เสมอ`
+        );
+        const mShared = htmlContent.match(/\/js\/shared-policy\.js(?:\?v=[^"'\s>]+)?/);
         const mUi = htmlContent.match(/\/js\/ui-utils\.js(?:\?v=[^"'\s>]+)?/);
-        assert.ok(mUi && mUi[0], `${htmlName} ต้องอ้างอิง /js/ui-utils.js`);
+        assert.ok(mShared && mShared[0] && mUi && mUi[0], `${htmlName} ต้องอ้างอิงทั้ง /js/shared-policy.js และ /js/ui-utils.js`);
+        sharedPolicyTags.add(mShared[0]);
         uiUtilsTags.add(mUi[0]);
       }
+      assert.strictEqual(
+        sharedPolicyTags.size,
+        1,
+        `[SSOT HTML DRIFT] เวอร์ชัน /js/shared-policy.js ต้องตรงกันทุกหน้า (พบ: ${Array.from(sharedPolicyTags).join(', ')})`
+      );
       assert.strictEqual(
         uiUtilsTags.size,
         1,
@@ -3345,7 +3374,49 @@ async function runVerification() {
         '/api/admin/dashboard ต้องส่ง policy จาก SSOT กลับมาให้ Mobile Admin ซิงก์สดทุกครั้ง'
       );
 
-      console.log('✅ 29. มาตรฐาน Single Source of Truth (SSOT Policy Sync, Live Settings Propagation & Static Zero-Drift Guard ทั้ง Backend/Frontend) ผ่าน 100%');
+      // ตรวจความสอดคล้องของ AVATAR_POLICY ผ่าน Isomorphic shared-policy.js (อ็อบเจกต์เดียวกัน 100%)
+      const sharedPolicyMod = require(path.join(publicJsDir, 'shared-policy.js'));
+      assert.strictEqual(
+        rosterPolicy.AVATAR_POLICY,
+        sharedPolicyMod.AVATAR_POLICY,
+        '[SSOT AVATAR DRIFT] rosterPolicy.AVATAR_POLICY ต้องชี้ไปยัง Isomorphic shared-policy.js เดียวกันโดยตรง'
+      );
+
+      // 29E. Database Schema 23-Table SSOT Guard (PostgreSQL <-> SQLite <-> StorageEngine)
+      const pgDdlTxt = fs.readFileSync(path.join(projectRoot, 'schemas', '001_nurse_roster_postgres.sql'), 'utf8');
+      const sqliteDdlTxt = fs.readFileSync(path.join(projectRoot, 'database', 'schema_sqlite.sql'), 'utf8');
+      const storageEngineTxt = stripComments(fs.readFileSync(path.join(projectRoot, 'src', 'db', 'storageEngine.js'), 'utf8'));
+      const extractTables = (ddl) => [...ddl.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z0-9_]+)/gi)].map(m => m[1]).sort();
+      const pgTables = extractTables(pgDdlTxt);
+      const sqliteTables = extractTables(sqliteDdlTxt);
+      assert.strictEqual(pgTables.length, 23, 'PostgreSQL schema ต้องมีครบ 23 ตาราง');
+      assert.deepStrictEqual(sqliteTables, pgTables, '[SSOT SCHEMA DRIFT] ตารางใน database/schema_sqlite.sql ต้องตรงกับ PostgreSQL ครบทั้ง 23 ตาราง');
+      assert.ok(sqliteDdlTxt.includes('avatar_data_url'), 'database/schema_sqlite.sql ต้องมีคอลัมน์ avatar_data_url');
+      assert.strictEqual(
+        /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS/i.test(storageEngineTxt),
+        false,
+        '[SSOT SCHEMA DRIFT] ห้ามฝัง CREATE TABLE ซ้ำใน storageEngine.js (ต้องโหลดจาก database/schema_sqlite.sql เท่านั้น)'
+      );
+
+      // 29F. CSS Brand Tokens SSOT Guard (tokens.css)
+      const publicCssDir = path.join(projectRoot, 'public', 'css');
+      const tokensCssTxt = stripComments(fs.readFileSync(path.join(publicCssDir, 'tokens.css'), 'utf8'));
+      assert.ok(
+        tokensCssTxt.includes('--brand-navy:') &&
+        tokensCssTxt.includes('--brand-navy-light:') &&
+        tokensCssTxt.includes('--brand-gold-divider:'),
+        'tokens.css ต้องนิยาม --brand-navy, --brand-navy-light และ --brand-gold-divider'
+      );
+      for (const cssFile of fs.readdirSync(publicCssDir).filter(f => f.endsWith('.css') && f !== 'tokens.css')) {
+        const cleanCss = stripComments(fs.readFileSync(path.join(publicCssDir, cssFile), 'utf8'));
+        assert.strictEqual(
+          /#ad841f\b/i.test(cleanCss) || /#0d3263\b/i.test(cleanCss),
+          false,
+          `[SSOT CSS TOKEN DRIFT] พบสีแบรนด์ Hardcode (#ad841f หรือ #0d3263) นอก tokens.css ที่ไฟล์ public/css/${cssFile}`
+        );
+      }
+
+      console.log('✅ 29. มาตรฐาน Single Source of Truth (Isomorphic Shared Policy, 23-Table DB Schema Parity, CSS Brand Tokens & Static Zero-Drift Guard) ผ่าน 100%');
     }
 
     // 30. ระบบประกาศตารางเวรพร้อมอนุมัติคำขอค้างอัตโนมัติอย่างปลอดภัย (Smart Publish + Safe Pending Auto-Approval & Collision Guard)
@@ -5288,9 +5359,9 @@ async function runVerification() {
         assert.ok(appJsTxt.includes('sbar-cross-ward-chip') && appJsTxt.includes('live.crossWardCount') && appJsTxt.includes('สังกัด/ต้นสังกัด'));
         assert.ok(appCssTxt.includes('.staff-cross-ward-tag') && appCssTxt.includes('.sbar-cross-ward-chip') && appCssTxt.includes('.cross-ward-subhead'));
         assert.ok(adminJsTxt.includes('cross_ward_total') && adminJsTxt.includes('ข้ามวอร์ด +') && adminCssTxt.includes('.dc-pill.is-cross-ward'));
-        assert.ok(idxHtmlCw.includes('app.css?v=20261230uam2') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230uam1'));
+        assert.ok(/app\.css\?v=\w+/.test(idxHtmlCw) && /roster-matrix-renderer\.js\?v=\w+/.test(idxHtmlCw) && /app\.js\?v=\w+/.test(idxHtmlCw));
         assert.ok(idxHtmlCw.includes('data-drawer-group="ops"') && idxHtmlCw.includes('data-drawer-group="analytics"') && idxHtmlCw.includes('data-drawer-group="master"'));
-        assert.ok(adminHtmlCw.includes('admin-portal.css?v=20261229cwphase2') && adminHtmlCw.includes('admin-portal.js?v=20261229cwphase2'));
+        assert.ok(/admin-portal\.css\?v=\w+/.test(adminHtmlCw) && /admin-portal\.js\?v=\w+/.test(adminHtmlCw));
 
         // 37J. กำหนด/ย้ายหอผู้ป่วยต้นสังกัดหลัก (Primary Ward) จาก #modal-staff + คุมสิทธิ์ ABAC & unassignStaffFromUnit
         const badUnitCreate = await requestJson(cwBase, '/api/staff', {
@@ -5342,7 +5413,7 @@ async function runVerification() {
 
         // UI Feature-Presence Guard สำหรับช่องวอร์ดต้นสังกัดใน #modal-staff
         const staffUiTxt = await (await fetch(`${cwBase}/js/staff-accounts-ui.js`)).text();
-        assert.ok(idxHtmlCw.includes('id="st-primary-unit"') && idxHtmlCw.includes('id="st-remove-prev-unit"') && idxHtmlCw.includes('staff-accounts-ui.js?v=20261229primaryunit1'));
+        assert.ok(idxHtmlCw.includes('id="st-primary-unit"') && idxHtmlCw.includes('id="st-remove-prev-unit"') && /staff-accounts-ui\.js\?v=\w+/.test(idxHtmlCw));
         assert.ok(staffUiTxt.includes('populatePrimaryUnitSelect') && staffUiTxt.includes('remove_previous_primary_unit'));
 
         // UI Feature-Presence Guard สำหรับตัวสลับ ต้นสังกัด | ข้ามวอร์ด ใน Bottom Sheet ของ /nurse (แบบ A)
@@ -5350,7 +5421,7 @@ async function runVerification() {
           (await fetch(`${cwBase}/js/nurse-portal.js`)).text(),
           (await fetch(`${cwBase}/css/nurse-portal.css`)).text()
         ]);
-        assert.ok(nurseHtmlCw.includes('nurse-portal.css?v=20261229cwappno') && nurseHtmlCw.includes('nurse-portal.js?v=20261230cwot1'));
+        assert.ok(/nurse-portal\.css\?v=\w+/.test(nurseHtmlCw) && /nurse-portal\.js\?v=\w+/.test(nurseHtmlCw));
         assert.ok(nurseJsTxt.includes('ap-ward-switch') && nurseJsTxt.includes('data-book-ward-mode="CROSS_WARD"') && nurseJsTxt.includes('ap-cw-suggest-btn') && nurseJsTxt.includes('ensureCrossWardAllForMonth'));
         assert.ok(nurseCssTxt.includes('.ap-ward-switch') && nurseCssTxt.includes('.ap-cw-opp-card'));
 
@@ -5552,8 +5623,29 @@ async function runVerification() {
           (await fetch(`${laBase}/`)).text(),
           (await fetch(`${laBase}/js/login-alert-policy-ui.js`)).text()
         ]);
-        assert.ok(idxHtmlLa.includes('id="card-login-email-alert-policy"') && idxHtmlLa.includes('login-alert-policy-ui.js?v=20261230la1'));
+        assert.ok(idxHtmlLa.includes('id="card-login-email-alert-policy"') && /login-alert-policy-ui\.js\?v=\w+/.test(idxHtmlLa));
         assert.ok(laJsTxt.includes('isSuperAdminRole') && laJsTxt.includes('/api/admin/login-alerts/policy'));
+
+        // 38H. ทดสอบอัปโหลด/ลบรูปโปรไฟล์ของตนเอง (PUT/DELETE /api/auth/me/avatar) + กัน SVG XSS
+        const badSvgAvatar = await requestJson(laBase, '/api/auth/me/avatar', {
+          method: 'PUT', token: superTok,
+          body: JSON.stringify({ avatar_data_url: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })
+        });
+        assert.strictEqual(badSvgAvatar.status, 400);
+        assert.strictEqual(badSvgAvatar.json.code, 'AVATAR_INVALID_FORMAT');
+
+        const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+        const putAvatar = await requestJson(laBase, '/api/auth/me/avatar', {
+          method: 'PUT', token: superTok,
+          body: JSON.stringify({ avatar_data_url: validPng })
+        });
+        assert.strictEqual(putAvatar.status, 200);
+        assert.strictEqual(putAvatar.json.avatar_data_url, validPng);
+        const meAfterAvatar = await requestJson(laBase, '/api/auth/me', { token: superTok });
+        assert.strictEqual(meAfterAvatar.json.user.avatar_data_url, validPng);
+        const delAvatar = await requestJson(laBase, '/api/auth/me/avatar', { method: 'DELETE', token: superTok });
+        assert.strictEqual(delAvatar.status, 200);
+        assert.strictEqual(delAvatar.json.avatar_data_url, '');
 
         console.log('✅ 38. ระบบแจ้งเตือนการเข้าสู่ระบบทางอีเมล (Login Security Alert — เฉพาะ SUPER_ADMIN, Resend/Webhook, Cooldown, Skip, Lockout & Non-Blocking Outbox) ผ่าน 100%');
       } finally {

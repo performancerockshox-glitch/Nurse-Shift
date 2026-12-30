@@ -12,9 +12,9 @@ function round2(val) {
 }
 
 function clampNum(val, min, max, fallback) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
+  const numVal = Number(val);
+  if (!Number.isFinite(numVal)) return fallback;
+  return Math.min(max, Math.max(min, numVal));
 }
 
 module.exports = {

@@ -8,14 +8,16 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=20261230mu1" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261230mu1" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261230mu1" />
-  <link rel="stylesheet" href="/css/tokens.css?v=20261229ssot2" />
-  <link rel="stylesheet" href="/css/app.css?v=20261230uam2" />
-  <link rel="stylesheet" href="/css/web-popovers.css?v=20261229ssot1" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261230golddiv3" />
-  <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
+  <link rel="stylesheet" href="/css/tokens.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/user-avatar-menu.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/web-popovers.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/roster-modals.css?v=20261230ssot1" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
-  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/utilities.css?v=20261230ssot1" />
 </head>
 
 <body>
@@ -129,11 +131,11 @@
       </div>
 
       <div class="drawer-scroll-body" id="drawer-scroll-body">
-        <!-- หมวด 1: ปฏิบัติการประจำวัน -->
+        <!-- หมวด 1: ภาพรวมและข้อมูลพื้นฐาน -->
         <div class="drawer-nav-group" data-drawer-group="ops">
           <button type="button" class="drawer-cat-toggle" data-drawer-group-toggle="ops" aria-expanded="true"
-            title="พับ/กางหมวดปฏิบัติการประจำวัน">
-            <span class="drawer-cat-label">ปฏิบัติการประจำวัน</span>
+            title="พับ/กางหมวดภาพรวมและข้อมูลพื้นฐาน">
+            <span class="drawer-cat-label">ภาพรวมและข้อมูลพื้นฐาน</span>
             <span class="drawer-cat-chevron" aria-hidden="true">▾</span>
           </button>
           <div class="drawer-command-section drawer-nav-group-body" id="drawer-command-section">
@@ -385,15 +387,32 @@
             </button>
             <div class="user-avatar-dropdown" id="user-avatar-dropdown" role="menu" aria-label="เมนูบัญชีผู้ใช้งาน">
               <div class="uam-header">
-                <div class="user-avatar-circle is-lg" id="user-avatar-initial-lg" aria-hidden="true">U</div>
+                <div class="uam-avatar-picker">
+                  <button type="button" class="user-avatar-circle is-lg is-uploadable" id="btn-uam-upload-avatar"
+                    title="คลิกเพื่ออัปโหลดรูปโปรไฟล์ (PNG/JPG/WebP)" aria-label="อัปโหลดรูปโปรไฟล์">
+                    <span class="user-avatar-inner" id="user-avatar-initial-lg" aria-hidden="true">U</span>
+                    <span class="uam-avatar-cam" aria-hidden="true">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                        <circle cx="12" cy="13" r="4"></circle>
+                      </svg>
+                    </span>
+                  </button>
+                  <input type="file" id="uam-avatar-file-input" accept="image/png,image/jpeg,image/webp" hidden />
+                </div>
                 <div class="uam-header-info">
                   <strong class="uam-display-name" id="drawer-user-name">-</strong>
                   <div class="uam-meta-row">
                     <span class="uam-username" id="user-menu-username">-</span>
                     <span class="auth-user-role uam-role-pill" id="drawer-user-role">-</span>
                   </div>
-                  <button type="button" class="uam-edit-profile-btn" id="btn-open-accounts-modal" style="display:none;"
-                    title="ดูและแก้ไขข้อมูลโปรไฟล์ของตนเอง">แก้ไขโปรไฟล์</button>
+                  <div class="uam-profile-btns">
+                    <button type="button" class="uam-edit-profile-btn" id="btn-open-accounts-modal" style="display:none;"
+                      title="ดูและแก้ไขข้อมูลโปรไฟล์ของตนเอง">แก้ไขโปรไฟล์</button>
+                    <button type="button" class="uam-remove-avatar-btn" id="btn-uam-remove-avatar" style="display:none;"
+                      title="ลบรูปโปรไฟล์และกลับเป็นอักษรย่อ">ลบรูป</button>
+                  </div>
                 </div>
               </div>
               <div class="uam-menu-list">
@@ -496,7 +515,7 @@
                 title="กฎเหล็ก: ห้ามจองเวรเกิน 2 เดือนล่วงหน้า (เริ่มเปิดให้จองรอบเดือนใหม่ตั้งแต่วันที่ 1 เวลา 08:00 น. เป็นต้นไป)">จองล่วงหน้าไม่เกิน
                 2 เดือน (เปิดรอบใหม่ 08:00 น.)</span>
             </div>
-            <p id="stage-unit-subnote" style="color:#15803d; font-size:12.5px; margin:2px 0 0; display:none;"></p>
+            <p id="stage-unit-subnote" class="u-color-hex-15803d-4a12 u-font-size-12-5px-6750 u-margin-2px-0-0-5955" style="display:none;"></p>
           </div>
         </div>
       </header>
@@ -516,7 +535,7 @@
                   <rect x="7.5" y="6.5" width="11" height="15" rx="5.5" stroke="#0f172a" stroke-width="1.7"></rect>
                   <path d="M13 6.5V12M7.5 12h11" stroke="#0f172a" stroke-width="1.5" stroke-linecap="round"></path>
                 </svg><strong>ดับเบิลคลิก</strong> ที่ช่องตารางเพื่อเลือกกะ / ล้างช่อง / ตั้งหัวหน้าเวร</span>
-              <div class="brush-head-right" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div class="brush-head-right u-align-items-center-7c61 u-gap-8px-33fc u-flex-wrap-wrap-62da" style="display:flex;">
                 <div class="segmented-tabs-track ward-view-switch">
                   <button type="button" class="tab-btn active" data-tab="matrix">ตารางเวรรายเดือน (D/N)</button>
                   <button type="button" class="tab-btn" data-tab="daily">กระดานเวรประจำวัน SBAR</button>
@@ -795,15 +814,15 @@
         <!-- ==================== TAB 3: SHIFT SWAP & PRE-ROSTER LEAVE ==================== -->
         <section id="tab-swaps" class="tab-panel">
           <div class="card swap-queue-card">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+            <div class="card-header u-flex-wrap-wrap-62da u-gap-10px-f3d7">
               <div>
                 <h3>รายการคำขอรออนุมัติ &amp; ประวัติการแลกเวร</h3>
-                <p style="color:#15803d;">รวมคำขอจากทุกแผนก (ยื่นผ่านมือถือ /nurse หรือบันทึกแทนโดยหัวหน้า) — เมื่อหัวหน้าพยาบาลกดอนุมัติ
+                <p class="u-color-hex-15803d-4a12">รวมคำขอจากทุกแผนก (ยื่นผ่านมือถือ /nurse หรือบันทึกแทนโดยหัวหน้า) — เมื่อหัวหน้าพยาบาลกดอนุมัติ
                   ระบบจะอัปเดตตารางเวรให้อัตโนมัติทันที</p>
               </div>
               <div class="swap-queue-head-actions">
                 <select id="swap-filter-unit" title="กรองคำขอตามแผนก"
-                  style="height:36px; border-radius:8px; border:1px solid var(--border); padding:0 10px; font-size:12.5px; font-weight:600; background:#ffffff; color:#0f172a;">
+                  class="u-height-36px-903d u-border-radius-8px-28a5 u-border-1px-solid-var---border-810550 u-padding-0-10px-5bcb u-font-size-12-5px-6750 u-font-weight-600-eed0 u-background-hex-ffffff-60b3 u-color-hex-0f172a-46ba">
                   <option value="">ทุกแผนก (รวมทั้งหมด)</option>
                 </select>
                 <button type="button" class="btn btn-success btn-float-green" id="btn-open-swap-create-modal"
@@ -823,7 +842,7 @@
                 <h3>ทะเบียนบุคลากรพยาบาล (RN &amp; PN) และสรุปชั่วโมง/ค่าตอบแทนประจำเดือน</h3>
                 <p>คำนวณจากตารางเวรเดือนที่เลือก (กะละ 12.0 ชั่วโมง) แยกสายวิชาชีพ RN และ PN</p>
               </div>
-              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <div class="u-align-items-center-7c61 u-gap-10px-f3d7 u-flex-wrap-wrap-62da" style="display:flex;">
                 <div class="staff-search-box no-print">
                   <svg class="staff-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
@@ -886,7 +905,7 @@
             <div class="card-body p-0">
               <div class="staff-quota-action-bar no-print" id="staff-quota-action-bar">
                 <div class="staff-quota-action-left">
-                  <span style="font-size:12px; font-weight:700; color:#334155;">ปรับโควตาวันหยุดประจำเดือนทั้งแผนก
+                  <span class="u-font-size-12px-6cb2 u-font-weight-700-e3ec u-color-hex-334155-6944">ปรับโควตาวันหยุดประจำเดือนทั้งแผนก
                     (<span id="rule-unit-name">-</span>):</span>
                   <button type="button" class="btn btn-danger btn-xs btn-float-red"
                     id="btn-unit-quota-minus">ลดโควตาหยุดทุกคน (-1)</button>
@@ -911,7 +930,7 @@
                         title="จำนวนกะที่ขึ้นปฏิบัติงานตรงกับวันหยุดราชการ/นักขัตฤกษ์ไทย (ดึงไปคิดเรตค่าเวรพิเศษ/OT อัตโนมัติ)">
                         เวรวันหยุด</th>
                       <th class="text-center">เวร OT</th>
-                      <th class="text-center">หยุดใช้ไป / โควตา<br><small style="font-weight:500; color:#64748b;">(ปรับ
+                      <th class="text-center">หยุดใช้ไป / โควตา<br><small class="u-font-weight-500-02a2 u-color-hex-64748b-0640">(ปรับ
                           -/+)</small></th>
                       <th class="text-right">ชั่วโมงรวม</th>
                       <th class="text-center">จัดการ</th>
@@ -931,7 +950,7 @@
             <div class="card-header">
               <div>
                 <h3>Master หอผู้ป่วย / แผนก (Units &amp; Wards Master)</h3>
-                <p style="color:#15803d;">จัดการข้อมูลหอผู้ป่วย/แผนก ประเภทหน่วยงาน จำนวนเตียง โซนพื้นที่
+                <p class="u-color-hex-15803d-4a12">จัดการข้อมูลหอผู้ป่วย/แผนก ประเภทหน่วยงาน จำนวนเตียง โซนพื้นที่
                   เกณฑ์อัตรากำลังเริ่มต้น และสถานะการใช้งาน (SSOT)</p>
               </div>
               <div>
@@ -968,7 +987,7 @@
             <div class="card-header">
               <div>
                 <h3>Master รหัสเวร &amp; ประเภทการลา (Shift &amp; Leave Master)</h3>
-                <p style="color:#15803d;">จัดการรหัสเวรและประเภทวันหยุด/วันลาที่เป็นมาตรฐานกลาง (SSOT) —
+                <p class="u-color-hex-15803d-4a12">จัดการรหัสเวรและประเภทวันหยุด/วันลาที่เป็นมาตรฐานกลาง (SSOT) —
                   ซิงก์แถบกำหนดเวรและหน้าจอจองเวรอัตโนมัติ (รหัส D, N, OFF ถูกล็อกตามกฎความปลอดภัย)</p>
               </div>
               <div>
@@ -981,7 +1000,7 @@
                 <table class="data-table" id="shift-master-table">
                   <thead>
                     <tr>
-                      <th class="text-center" style="width:64px;">ลำดับ</th>
+                      <th class="text-center u-width-64px-38ac">ลำดับ</th>
                       <th>รหัส (Code)</th>
                       <th>ชื่อภาษาไทย</th>
                       <th>ป้ายบนแถบเครื่องมือ</th>
@@ -998,14 +1017,14 @@
           </div>
 
           <!-- Compensation Rate & Policy Master Card -->
-          <div class="card shift-rates-card" id="card-compensation-master" style="margin-top: 16px;">
+          <div class="card shift-rates-card u-margin-top-16px-1b0f" id="card-compensation-master">
             <div class="card-header">
               <div>
                 <h3>Master อัตราค่าตอบแทนเวร ค่าหัวหน้าเวร &amp; นโยบายคำนวณ (Compensation Master)</h3>
-                <p style="color:#15803d;">ศูนย์กำหนดอัตราค่าผลัดปกติ ค่าล่วงเวลา OT ค่าหัวหน้าเวร
+                <p class="u-color-hex-15803d-4a12">ศูนย์กำหนดอัตราค่าผลัดปกติ ค่าล่วงเวลา OT ค่าหัวหน้าเวร
                   และนโยบายคำนวณค่าตอบแทนรายเดือนแยกสายวิชาชีพ RN / PN</p>
-                <small class="rate-foot-note" id="rate-policy-foot-note"
-                  style="display:block; margin-top:2px;">วันหยุดไทยและเวรเสริม OT
+                <small class="rate-foot-note u-margin-top-2px-7a21" id="rate-policy-foot-note"
+                  style="display:block;">วันหยุดไทยและเวรเสริม OT
                   จะคำนวณตามนโยบายที่ตั้งค่าไว้ด้านล่างโดยอัตโนมัติ</small>
               </div>
             </div>
@@ -1159,7 +1178,7 @@
                 <!-- Compensation Policy & In-Charge Master Section -->
                 <div class="rate-section-box comp-policy-box">
                   <div class="rate-section-head">
-                    <span class="rate-shift-title" style="color:#0f172a;">⭐ ค่าหัวหน้าเวร &amp;
+                    <span class="rate-shift-title u-color-hex-0f172a-46ba">⭐ ค่าหัวหน้าเวร &amp;
                       นโยบายคำนวณค่าตอบแทนกลาง</span>
                     <span class="rate-unit-hint">มีผลทันทีทั้งระบบ</span>
                   </div>
@@ -1186,7 +1205,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="form-grid-2" style="margin-top:10px;">
+                  <div class="form-grid-2 u-margin-top-10px-d2c1">
                     <div class="form-row">
                       <label>กฎการบวกค่าผลัดเมื่อขึ้นเวร OT (OT Shift Stacking)</label>
                       <select id="comp-ot-stack-mode">
@@ -1204,7 +1223,7 @@
                       </select>
                     </div>
                   </div>
-                  <div class="form-row" style="margin-top:10px;">
+                  <div class="form-row u-margin-top-10px-d2c1">
                     <label>วิธีคำนวณเกณฑ์ขั้นต่ำ &amp; ค่าล่วงเวลา OT รายเดือน (OT Calculation Mode)</label>
                     <select id="comp-ot-calc-mode">
                       <option value="SHIFT_FLAG">คิดตามป้ายเวร OT รายกะ 12 ชม. (รวมทั้ง OT ในกรอบวอร์ดจากระบบเกลี่ย Tier และเวรเสริมพิเศษ)</option>
@@ -1222,33 +1241,33 @@
           </div>
 
           <!-- Meal Allowance Groups Card -->
-          <div class="card" style="margin-top: 16px;" id="meal-groups-card">
+          <div class="card u-margin-top-16px-1b0f" id="meal-groups-card">
             <div class="card-header">
               <div>
                 <h3>Master กลุ่มอัตราค่าอาหารรายเวร (Meal Allowance Groups)</h3>
-                <p style="color:#15803d;">กำหนดอัตราค่าอาหาร <strong>ต่อ 1 กะ</strong> (เช่น ผู้ปฏิบัติงานทั่วไป RN/PN:
+                <p class="u-color-hex-15803d-4a12">กำหนดอัตราค่าอาหาร <strong>ต่อ 1 กะ</strong> (เช่น ผู้ปฏิบัติงานทั่วไป RN/PN:
                   กะ D = 40 บาท, กะ N = 0 บาท | หัวหน้าหน่วย = 0 บาท) และกด “กำหนดกลุ่มให้หลายคน”
                   เพื่อผูกกลุ่มให้บุคลากรพร้อมกัน</p>
               </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <div class="u-gap-8px-33fc u-flex-wrap-wrap-62da" style="display:flex;">
                 <button type="button" class="btn btn-outline btn-sm"
                   id="btn-open-bulk-meal-group">กำหนดกลุ่มให้หลายคน</button>
               </div>
             </div>
-            <div class="card-body form-stack" style="gap:14px;">
+            <div class="card-body form-stack u-gap-14px-34d1">
               <div
-                style="background:transparent; border:none; border-radius:0; padding:4px 0; font-size:13px; color:#047857; font-weight:600; line-height:1.5;">
+                class="u-background-transparent-a886 u-border-none-2eda u-border-radius-0-8852 u-padding-4px-0-b7c2 u-font-size-13px-5e0f u-color-hex-047857-9740 u-font-weight-600-eed0 u-line-height-1-5-77e2">
                 <strong>เงื่อนไขการคำนวณค่าอาหาร:</strong> ระบบคูณ <strong>จำนวนกะที่ขึ้นปฏิบัติงานจริง
                   (ทั้งเวรปกติและเวร OT)</strong> × <strong>เรตต่อกะของกลุ่มที่ผูกกับบุคลากร</strong>
                 (กะ D/กลางวัน ใช้เรตกะ D • กะ N/กลางคืน ใช้เรตกะ N • วันหยุด/วันลา ไม่คิดค่าอาหาร)
               </div>
               <form id="form-meal-group"
-                style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
+                class="u-background-hex-f8fafc-238a u-border-1px-solid-e2e8f0-83bb u-border-radius-10px-e609 u-padding-12px-14px-60bd">
                 <input type="hidden" id="mg-edit-id" value="" />
                 <div
-                  style="font-weight:700; font-size:13px; color:#0f172a; margin-bottom:10px; padding-bottom:6px; border-bottom:1.5px solid #3385ff;"
+                  class="u-font-weight-700-e3ec u-font-size-13px-5e0f u-color-hex-0f172a-46ba u-margin-bottom-10px-761d u-padding-bottom-6px-44c2 u-border-bottom-1-5px-solid-3385ff-62ed"
                   id="mg-form-title">+ เพิ่มกลุ่มค่าอาหารใหม่</div>
-                <div class="form-grid-4" style="align-items:end;">
+                <div class="form-grid-4 u-align-items-end-9bc0">
                   <div class="form-row">
                     <label>ชื่อกลุ่มค่าอาหาร <span class="req-star">*</span></label>
                     <input type="text" id="mg-name" placeholder="เช่น กลุ่มผู้ปฏิบัติงานทั่วไป (RN / PN)" required />
@@ -1266,7 +1285,7 @@
                     <input type="text" id="mg-desc" placeholder="เช่น กะ D 40 บาท ทั้งปกติ/OT • กะ N 0 บาท" />
                   </div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+                <div class="u-justify-content-flex-end-455f u-gap-8px-33fc u-margin-top-10px-d2c1" style="display:flex;">
                   <button type="button" class="btn btn-xs q-step-minus" id="btn-cancel-meal-group"
                     style="display:none;">ยกเลิกแก้ไข</button>
                   <button type="submit" class="btn btn-success btn-float-green"
@@ -1283,12 +1302,12 @@
                       <th class="text-right">กะ N (บาท/กะ)</th>
                       <th class="text-center">จำนวนบุคลากร</th>
                       <th class="text-left">หมายเหตุ</th>
-                      <th class="text-center" style="width:140px;">จัดการ</th>
+                      <th class="text-center u-width-140px-830e">จัดการ</th>
                     </tr>
                   </thead>
                   <tbody id="meal-groups-tbody">
                     <tr>
-                      <td colspan="6" class="text-center" style="color:#64748b; padding:16px;">ยังไม่มีกลุ่มค่าอาหาร
+                      <td colspan="6" class="text-center u-color-hex-64748b-0640 u-padding-16px-287f">ยังไม่มีกลุ่มค่าอาหาร
                       </td>
                     </tr>
                   </tbody>
@@ -1300,22 +1319,22 @@
 
         <!-- ==================== TAB 7: MASTER — THAI PUBLIC HOLIDAYS ==================== -->
         <section id="tab-holidays" class="tab-panel">
-          <div class="form-stack holidays-tab-stack" style="gap:14px;">
+          <div class="form-stack holidays-tab-stack u-gap-14px-34d1">
             <form id="form-add-holiday"
-              style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:14px;">
+              class="u-background-hex-ffffff-60b3 u-border-1px-solid-e2e8f0-83bb u-border-radius-10px-e609 u-padding-14px-8ebc">
               <div
-                style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1.5px solid #3385ff;">
-                <div style="font-weight:700; font-size:13px; color:#0f172a;">+ เพิ่ม / แก้ไขวันหยุดพิเศษเพิ่มเติม (เช่น
+                class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-margin-bottom-10px-761d u-padding-bottom-8px-a5ca u-border-bottom-1-5px-solid-3385ff-62ed" style="display:flex;">
+                <div class="u-font-weight-700-e3ec u-font-size-13px-5e0f u-color-hex-0f172a-46ba">+ เพิ่ม / แก้ไขวันหยุดพิเศษเพิ่มเติม (เช่น
                   มติ ครม. หรือวันหยุดโรงพยาบาล)</div>
                 <button type="button" class="btn btn-primary btn-sm btn-float-blue"
                   id="btn-sync-thai-holidays">ซิงก์วันหยุดไทยล่าสุด</button>
               </div>
-              <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
-                <div class="form-row" style="flex:0 0 175px;">
+              <div class="u-gap-10px-f3d7 u-align-items-flex-end-7fed u-flex-wrap-wrap-62da" style="display:flex;">
+                <div class="form-row u-flex-0-0-175px-5b72">
                   <label>วันที่วันหยุด <span class="req-star">*</span></label>
                   <input type="date" id="hol-input-date" data-clearable="false" required />
                 </div>
-                <div class="form-row" style="flex:0 0 215px;">
+                <div class="form-row u-flex-0-0-215px-992c">
                   <label>ประเภทวันหยุด</label>
                   <select id="hol-input-type">
                     <option value="SPECIAL">วันหยุดพิเศษ (มติ ครม./รพ.)</option>
@@ -1323,19 +1342,19 @@
                     <option value="SUBSTITUTE">วันหยุดชดเชย</option>
                   </select>
                 </div>
-                <div class="form-row" style="flex:1 1 220px;">
+                <div class="form-row u-flex-1-1-220px-908f">
                   <label>ชื่อวันหยุด <span class="req-star">*</span></label>
                   <input type="text" id="hol-input-name" placeholder="เช่น วันหยุดพิเศษประจำปี" required />
                 </div>
-                <div class="form-row" style="flex:0 0 auto;">
-                  <button type="submit" class="btn btn-success btn-sm btn-float-green"
-                    style="height:36px;">บันทึกวันหยุด</button>
+                <div class="form-row u-flex-0-0-auto-ac6e">
+                  <button type="submit" class="btn btn-success btn-sm btn-float-green u-height-36px-903d"
+                   >บันทึกวันหยุด</button>
                 </div>
               </div>
             </form>
 
-            <div class="table-responsive holidays-table-wrap"
-              style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px;">
+            <div class="table-responsive holidays-table-wrap u-background-hex-ffffff-60b3 u-border-1px-solid-e2e8f0-83bb u-border-radius-10px-e609"
+             >
               <table class="data-table">
                 <thead>
                   <tr>
@@ -1380,10 +1399,10 @@
           </div>
 
           <!-- Row 1: 4 Floating Executive KPI Cards -->
-          <div class="wf-kpi-grid" id="dash-kpi-grid" style="margin-top:12px;"></div>
+          <div class="wf-kpi-grid u-margin-top-12px-56f4" id="dash-kpi-grid"></div>
 
           <!-- Row 2: Graph 1 — Daily Shift Staffing Trend (Area/Line Chart) -->
-          <div class="card dash-chart-card" style="margin-top:14px;">
+          <div class="card dash-chart-card u-margin-top-14px-d6f2">
             <div class="card-header">
               <div>
                 <h3>แนวโน้มกำลังพลขึ้นเวรรายวันตลอดทั้งเดือน (Daily Shift Staffing Trend)</h3>
@@ -1391,8 +1410,8 @@
                   รายวันเทียบกับเกณฑ์ขั้นต่ำ พร้อมไฮไลต์วันหยุดราชการไทย</p>
               </div>
               <div class="dash-chart-legend-inline" aria-label="คำอธิบายกราฟแนวโน้ม">
-                <span><i class="dash-dot" style="background:#23B3AE;"></i>กะเช้า (D)</span>
-                <span><i class="dash-dot" style="background:#6366f1;"></i>กะดึก (N)</span>
+                <span><i class="dash-dot u-background-hex-23b3ae-6fca"></i>กะเช้า (D)</span>
+                <span><i class="dash-dot u-background-hex-6366f1-6b56"></i>กะดึก (N)</span>
                 <span><i class="dash-line-swatch"></i>เกณฑ์ขั้นต่ำกะ D</span>
                 <span><i class="dash-hol-swatch"></i>วันหยุดไทย</span>
               </div>
@@ -1401,7 +1420,7 @@
           </div>
 
           <!-- Row 3: Graph 2 & Graph 3 — Ward Staffing vs Min Quota & Ward Budget/OT Mix -->
-          <div class="dash-charts-2col" style="margin-top:14px;">
+          <div class="dash-charts-2col u-margin-top-14px-d6f2">
             <div class="card dash-chart-card">
               <div class="card-header">
                 <div>
@@ -1409,9 +1428,9 @@
                   <p id="dash-ward-staffing-sub">เปรียบเทียบจำนวนขึ้นเวรกะ D / N จริงกับเกณฑ์ขั้นต่ำรายหอผู้ป่วย</p>
                 </div>
                 <div class="dash-chart-legend-inline">
-                  <span><i class="dash-dot" style="background:#23B3AE;"></i>กะ D จริง</span>
-                  <span><i class="dash-dot" style="background:#6366f1;"></i>กะ N จริง</span>
-                  <span><i class="dash-dot" style="background:#cbd5e1;"></i>เกณฑ์ขั้นต่ำ</span>
+                  <span><i class="dash-dot u-background-hex-23b3ae-6fca"></i>กะ D จริง</span>
+                  <span><i class="dash-dot u-background-hex-6366f1-6b56"></i>กะ N จริง</span>
+                  <span><i class="dash-dot u-background-hex-cbd5e1-469c"></i>เกณฑ์ขั้นต่ำ</span>
                 </div>
               </div>
               <div class="card-body dash-chart-body" id="dash-chart-ward-staffing"></div>
@@ -1424,8 +1443,8 @@
                   <p>แยกงบค่าผลัดปกติ/สวัสดิการ เทียบกับงบค่าล่วงเวลา (OT) เรียงจากงบสูงสุด</p>
                 </div>
                 <div class="dash-chart-legend-inline">
-                  <span><i class="dash-dot" style="background:#23B3AE;"></i>ค่าผลัดปกติ/อื่นๆ</span>
-                  <span><i class="dash-dot" style="background:#f59e0b;"></i>ค่า OT</span>
+                  <span><i class="dash-dot u-background-hex-23b3ae-6fca"></i>ค่าผลัดปกติ/อื่นๆ</span>
+                  <span><i class="dash-dot u-background-hex-f59e0b-070d"></i>ค่า OT</span>
                 </div>
               </div>
               <div class="card-body dash-chart-body" id="dash-chart-ward-budget"></div>
@@ -1433,7 +1452,7 @@
           </div>
 
           <!-- Row 4: Graph 4 (Dual Donut Charts) + Action Center -->
-          <div class="dash-mid-grid" style="margin-top:14px;">
+          <div class="dash-mid-grid u-margin-top-14px-d6f2">
             <div class="card">
               <div class="card-header">
                 <div>
@@ -1452,7 +1471,7 @@
                   <h3>ศูนย์งานค้าง &amp; จุดต้องดำเนินการ (Action Center)</h3>
                   <p>เรียงลำดับตามความเร่งด่วน — คลิกเพื่อข้ามไปยังจุดที่ต้องแก้ไขได้ทันที</p>
                 </div>
-                <span id="dash-action-count-badge" style="font-size:12.5px; font-weight:700; color:#475569;">0
+                <span id="dash-action-count-badge" class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-475569-0c43">0
                   รายการ</span>
               </div>
               <div class="card-body" id="dash-action-list"></div>
@@ -1460,7 +1479,7 @@
           </div>
 
           <!-- Row 3: Ward Readiness & Budget Matrix -->
-          <div class="card" style="margin-top:14px;">
+          <div class="card u-margin-top-14px-d6f2">
             <div class="card-header">
               <div>
                 <h3>ตารางความพร้อมรายหอผู้ป่วย / แผนก (Ward Readiness &amp; Budget Matrix)</h3>
@@ -1468,7 +1487,7 @@
                   และงบค่าตอบแทนรายแผนก</p>
               </div>
             </div>
-            <div class="card-body" style="padding:0; overflow-x:auto;">
+            <div class="card-body u-padding-0-41d7 u-overflow-x-auto-0ddf">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -1491,21 +1510,21 @@
         <!-- ==================== TAB 5: AUDIT TRAIL ==================== -->
         <section id="tab-audits" class="tab-panel">
           <div class="card">
-            <div class="card-header" style="gap:10px; flex-wrap:wrap;">
+            <div class="card-header u-gap-10px-f3d7 u-flex-wrap-wrap-62da">
               <div>
                 <h3>บันทึกประวัติการจัดการตารางเวร (Audit Trail)</h3>
-                <p style="color:#15803d;">ตรวจสอบย้อนหลังทุกการเปลี่ยนแปลงตารางเวร การอนุมัติคำขอ บุคลากร
+                <p class="u-color-hex-15803d-4a12">ตรวจสอบย้อนหลังทุกการเปลี่ยนแปลงตารางเวร การอนุมัติคำขอ บุคลากร
                   และความปลอดภัยของระบบ</p>
               </div>
-              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <div class="u-gap-8px-33fc u-align-items-center-7c61 u-flex-wrap-wrap-62da" style="display:flex;">
                 <input type="text" id="audit-search-input" placeholder="ค้นหากิจกรรม, ผู้ดำเนินการ, รายละเอียด..."
-                  style="min-width:220px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; font-size:12.5px;" />
+                  class="u-min-width-220px-5af5 u-padding-6px-10px-7aab u-border-1px-solid-var---border-810550 u-border-radius-8px-28a5 u-font-size-12-5px-6750" />
                 <select id="audit-filter-unit"
-                  style="padding:6px 10px; border:1px solid var(--border); border-radius:8px; font-size:12.5px; background:#fff;">
+                  class="u-padding-6px-10px-7aab u-border-1px-solid-var---border-810550 u-border-radius-8px-28a5 u-font-size-12-5px-6750 u-background-hex-fff-2a77">
                   <option value="">ทุกแผนก (รวมทั้งหมด)</option>
                 </select>
                 <select id="audit-limit-select"
-                  style="padding:6px 10px; border:1px solid var(--border); border-radius:8px; font-size:12.5px; background:#fff;">
+                  class="u-padding-6px-10px-7aab u-border-1px-solid-var---border-810550 u-border-radius-8px-28a5 u-font-size-12-5px-6750 u-background-hex-fff-2a77">
                   <option value="50" selected>ล่าสุด 50 รายการ</option>
                   <option value="100">ล่าสุด 100 รายการ</option>
                   <option value="200">ล่าสุด 200 รายการ</option>
@@ -1582,7 +1601,7 @@
           </div>
 
           <!-- Collapsible Public Hospital Strategy Profile Settings -->
-          <div class="card no-print" id="wf-profile-card" style="display:none; margin-top:12px;">
+          <div class="card no-print u-margin-top-12px-56f4" id="wf-profile-card" style="display:none;">
             <div class="card-header">
               <div>
                 <h3>เกณฑ์มาตรฐานอัตรากำลังพลโรงพยาบาลรัฐ (ก.พ. / สธ. / สภาการพยาบาล)</h3>
@@ -1637,7 +1656,7 @@
                   <tbody id="wf-unit-std-tbody"></tbody>
                 </table>
               </div>
-              <div style="display:flex; justify-content:flex-end; gap:8px;">
+              <div class="u-justify-content-flex-end-455f u-gap-8px-33fc" style="display:flex;">
                 <button type="submit" class="btn btn-success btn-sm btn-float-green"
                   id="btn-wf-save-profile">บันทึกเกณฑ์มาตรฐานโรงพยาบาลรัฐ</button>
               </div>
@@ -1645,9 +1664,9 @@
           </div>
 
           <!-- SECTION A: ORGANIZATION SCORECARD & UNIT MANPOWER TABLE -->
-          <div class="wf-kpi-grid" id="wf-kpi-grid" style="margin-top:12px;"></div>
+          <div class="wf-kpi-grid u-margin-top-12px-56f4" id="wf-kpi-grid"></div>
 
-          <div class="card" style="margin-top:12px;">
+          <div class="card u-margin-top-12px-56f4">
             <div class="card-header">
               <div>
                 <h3>A. ตารางวิเคราะห์อัตรากำลังจริง เทียบเกณฑ์ (Actual vs Required FTE) และ OT Break-Even</h3>
@@ -1681,7 +1700,7 @@
           </div>
 
           <!-- Skill-Mix & Clinical Ladder Health Strip -->
-          <div class="card" style="margin-top:12px;">
+          <div class="card u-margin-top-12px-56f4">
             <div class="card-header">
               <div>
                 <h3>โครงสร้างสมรรถนะ (Clinical Ladder) &amp; ทักษะเฉพาะทางระดับองค์กร</h3>
@@ -1693,8 +1712,8 @@
           </div>
 
           <!-- SECTION B: STRATEGIC WHAT-IF SIMULATOR (1-3 YEARS & BUDGET) -->
-          <div class="card" style="margin-top:14px;">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+          <div class="card u-margin-top-14px-d6f2">
+            <div class="card-header u-flex-wrap-wrap-62da u-gap-10px-f3d7">
               <div>
                 <h3>B. Strategic What-If Simulator — จำลองแผนขยายเตียงและยุทธศาสตร์ 1–3 ปี พร้อมงบประมาณ</h3>
                 <p>ทดลองปรับจำนวนเตียง, เปิด ICU ใหม่, อัตราครองเตียง (BOR), เป้าลด OT และอัตราลาออก
@@ -1758,13 +1777,13 @@
                     <input type="number" id="wf-sim-pn-sal" min="8000" max="120000" step="500" value="18000" />
                   </div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="u-justify-content-flex-end-455f u-gap-8px-33fc u-margin-top-4px-96ad" style="display:flex;">
                   <button type="submit" class="btn btn-float-blue btn-sm" id="btn-wf-run-sim">🧮
                     คำนวณผลจำลองยุทธศาสตร์</button>
                 </div>
               </form>
 
-              <div id="wf-sim-results" class="wf-sim-results" style="margin-top:16px;"></div>
+              <div id="wf-sim-results" class="wf-sim-results u-margin-top-16px-1b0f"></div>
             </div>
           </div>
         </section>
@@ -1784,10 +1803,10 @@
               </div>
               <div class="wf-field-inline">
                 <label for="att-start-date">ช่วงวันที่</label>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <input type="date" id="att-start-date" style="width:136px;" />
-                  <span style="color:#64748b; font-size:12px;">ถึง</span>
-                  <input type="date" id="att-end-date" style="width:136px;" />
+                <div class="u-align-items-center-7c61 u-gap-6px-f0ab" style="display:flex;">
+                  <input type="date" id="att-start-date" class="u-width-136px-4325" />
+                  <span class="u-color-hex-64748b-0640 u-font-size-12px-6cb2">ถึง</span>
+                  <input type="date" id="att-end-date" class="u-width-136px-4325" />
                   <button type="button" class="btn btn-outline btn-xs" id="btn-att-range-1-15"
                     title="ตั้งช่วงวันที่ 1–15">1–15</button>
                   <button type="button" class="btn btn-outline btn-xs" id="btn-att-range-16-end"
@@ -1855,8 +1874,8 @@
           </div>
 
           <!-- Biometric Excel/CSV Upload & Active Master Policy Strip -->
-          <div class="card att-import-card no-print" id="att-import-card" style="margin-top:12px;">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+          <div class="card att-import-card no-print u-margin-top-12px-56f4" id="att-import-card">
+            <div class="card-header u-flex-wrap-wrap-62da u-gap-10px-f3d7">
               <div>
                 <h3>นำเข้าข้อมูลสแกนนิ้วจากเครื่อง Biometric (.xlsx / .csv)</h3>
                 <p>รองรับไฟล์มาตรฐานเครื่องสแกนโรงพยาบาล (DMY / STATUS / SAP ID / NAME / DEP) • แปลงปี พ.ศ. อัตโนมัติ •
@@ -1875,12 +1894,12 @@
                 <button type="button" class="btn btn-float-blue btn-sm" id="btn-att-upload">📥
                   นำเข้าและคำนวณเปรียบเทียบทันที</button>
               </div>
-              <div id="att-imported-files-bar" class="att-imported-files-bar" style="margin-top:10px;"></div>
+              <div id="att-imported-files-bar" class="att-imported-files-bar u-margin-top-10px-d2c1"></div>
             </div>
           </div>
 
           <!-- Unmatched SAP ID Auto-Link Helper -->
-          <div class="card att-sap-card no-print" id="att-sap-suggest-card" style="display:none; margin-top:12px;">
+          <div class="card att-sap-card no-print u-margin-top-12px-56f4" id="att-sap-suggest-card" style="display:none;">
             <div class="card-header">
               <div>
                 <h3>🔗 ตัวช่วยจับคู่รหัส SAP ID ให้บุคลากรที่ยังไม่มีข้อมูลสแกน</h3>
@@ -1907,11 +1926,11 @@
           </div>
 
           <!-- KPI Summary Cards -->
-          <div class="wf-kpi-grid" id="att-kpi-grid" style="margin-top:12px;"></div>
+          <div class="wf-kpi-grid u-margin-top-12px-56f4" id="att-kpi-grid"></div>
 
           <!-- Card 1: Per-Staff Attendance & Net Payroll Reconciliation Table -->
-          <div class="card" style="margin-top:12px;">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+          <div class="card u-margin-top-12px-56f4">
+            <div class="card-header u-flex-wrap-wrap-62da u-gap-10px-f3d7">
               <div>
                 <h3>1. ตารางสรุปเวลาปฏิบัติงานและคำนวณรายได้สุทธิรายบุคคล (เชื่อม Master ค่าตอบแทน + Master เกณฑ์ลงเวลา)
                 </h3>
@@ -1919,7 +1938,7 @@
                   และยอดหักมาสาย/ออกก่อนตามเกณฑ์ Master</p>
               </div>
               <div class="att-filter-bar no-print">
-                <input type="text" id="att-staff-search" placeholder="ค้นหาชื่อ / SAP ID..." style="width:190px;" />
+                <input type="text" id="att-staff-search" placeholder="ค้นหาชื่อ / SAP ID..." class="u-width-190px-fc2c" />
                 <select id="att-staff-filter">
                   <option value="ALL">บุคลากรทั้งหมด</option>
                   <option value="ISSUE">เฉพาะผู้มีรายการสาย/ลืมสแกน/ถูกหัก</option>
@@ -1935,7 +1954,7 @@
                   <span class="formula-badge-tag">สูตรคำนวณค่าตอบแทน</span>
                   <span id="staff-formula-summary-line">กำลังโหลดเกณฑ์จาก Master ค่าตอบแทน...</span>
                 </div>
-                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <div class="u-align-items-center-7c61 u-gap-6px-f0ab u-flex-wrap-wrap-62da" style="display:flex;">
                   <button type="button" class="btn btn-xs btn-float-blue" id="btn-goto-comp-master"
                     title="เปิดหน้าตั้งค่า Master อัตราค่าตอบแทน">ตั้งค่าเรต Master</button>
                   <button type="button" class="btn btn-xs btn-outline" id="btn-toggle-staff-formula"
@@ -1971,8 +1990,8 @@
           </div>
 
           <!-- Card 2: Shift-by-Shift Exception Verification Workbench -->
-          <div class="card" style="margin-top:14px;">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+          <div class="card u-margin-top-14px-d6f2">
+            <div class="card-header u-flex-wrap-wrap-62da u-gap-10px-f3d7">
               <div>
                 <h3>2. รายละเอียดการสแกนนิ้วรายกะ &amp; การรับรองเวลาโดยหัวหน้าหอผู้ป่วย (Audit Trail)</h3>
                 <p>หัวหน้าหอผู้ป่วยสามารถกดรับรองเวลา (ปลดระงับค่าเวรพร้อมระบุเหตุผล) หรือยืนยันหักตามเกณฑ์ Master
@@ -2080,7 +2099,7 @@
                     <input type="checkbox" id="set-horizon-enabled" checked />
                     <span>เปิดใช้กติกาจำกัดการจอง/จัดตารางเวรล่วงหน้า</span>
                   </label>
-                  <div class="form-grid-3-equal horizon-settings-fields" id="horizon-settings-fields" style="align-items:end;">
+                  <div class="form-grid-3-equal horizon-settings-fields u-align-items-end-9bc0" id="horizon-settings-fields">
                     <div class="form-row">
                       <label for="set-max-months">จองล่วงหน้าสูงสุด (เดือน)</label>
                       <input type="number" id="set-max-months" min="1" max="12" value="2" />
@@ -2148,7 +2167,7 @@
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="PN" checked /><span><strong>PN</strong> — ผู้ช่วยพยาบาลปฏิบัติการ</span></label>
                   <label class="headcount-ladder-item"><input type="checkbox" data-hc-ladder="NEW_PN" checked /><span><strong>New PN</strong> — ผู้ช่วยพยาบาลใหม่</span></label>
                 </div>
-                <div id="headcount-policy-warn" style="display:none; font-size:12px; color:#b45309; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:8px 12px; font-weight:600;"></div>
+                <div id="headcount-policy-warn" class="u-font-size-12px-6cb2 u-color-hex-b45309-6ddf u-background-hex-fffbeb-4ba4 u-border-1px-solid-fcd34d-e344 u-border-radius-8px-28a5 u-padding-8px-12px-8308 u-font-weight-600-eed0" style="display:none;"></div>
                 <div class="att-sec-save-row" data-sec-admin-only="1">
                   <button type="button" class="btn btn-sm btn-float-blue" id="btn-save-headcount-policy-sec">บันทึกกติกาอัตรากำลัง</button>
                 </div>
@@ -2236,38 +2255,38 @@
                 </button>
               </div>
               <div class="att-master-sec-body form-stack" hidden>
-                <div class="form-grid-3" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-                  <label class="headcount-ladder-item" style="min-height:42px;">
+                <div class="form-grid-3 u-grid-template-columns-repeat-auto-fit-minmax-2-95dc16 u-gap-12px-ed7b" style="display:grid;">
+                  <label class="headcount-ladder-item u-min-height-42px-4c26">
                     <input type="checkbox" id="set-cw-enabled" checked />
                     <span><strong>เปิดระบบขอขึ้นเวรข้ามวอร์ด</strong></span>
                   </label>
-                  <label class="headcount-ladder-item" style="min-height:42px;">
+                  <label class="headcount-ladder-item u-min-height-42px-4c26">
                     <input type="checkbox" id="set-cw-replace-off" checked />
                     <span>อนุญาตรับเวรทับวัน <strong>OFF</strong> ต้นสังกัด</span>
                   </label>
-                  <div class="form-row" style="margin:0;">
+                  <div class="form-row u-margin-0-1169">
                     <label for="set-cw-min-rest">วันหยุดจริงขั้นต่ำคงเหลือต่อเดือน (วัน)</label>
                     <input type="number" id="set-cw-min-rest" min="0" max="20" value="4" />
                   </div>
                 </div>
                 <div>
-                  <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:6px;">
+                  <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-334155-6944 u-margin-bottom-6px-4e42">
                     ระดับสมรรถนะที่ยกเว้น (ห้ามขอขึ้นเวรข้ามวอร์ดเพื่อความปลอดภัยผู้ป่วย)
                   </div>
                   <div class="headcount-ladder-grid" id="cw-blocked-ladders-box"></div>
                 </div>
                 <div>
-                  <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:6px;">
+                  <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-334155-6944 u-margin-bottom-6px-4e42">
                     เกณฑ์เฉพาะวอร์ดปลายทาง (เช่น ICU / NICU กำหนดระดับขั้นต่ำ หรือทักษะเฉพาะทางคั่นด้วยเครื่องหมายจุลภาค)
                   </div>
                   <div class="table-responsive">
-                    <table class="data-table" style="font-size:12px;">
+                    <table class="data-table u-font-size-12px-6cb2">
                       <thead>
                         <tr>
                           <th>หอผู้ป่วย / แผนก</th>
-                          <th style="text-align:center; width:90px;">เปิดรับ</th>
-                          <th style="width:190px;">ระดับ RN ขั้นต่ำ</th>
-                          <th style="width:190px;">ระดับ PN ขั้นต่ำ</th>
+                          <th class="u-text-align-center-91a8 u-width-90px-581b">เปิดรับ</th>
+                          <th class="u-width-190px-fc2c">ระดับ RN ขั้นต่ำ</th>
+                          <th class="u-width-190px-fc2c">ระดับ PN ขั้นต่ำ</th>
                           <th>ทักษะบังคับ (คั่นด้วย ,)</th>
                         </tr>
                       </thead>
@@ -2298,54 +2317,54 @@
                 </button>
               </div>
               <div class="att-master-sec-body form-stack" hidden>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-                  <label class="headcount-ladder-item" style="min-height:42px;">
+                <div class="u-grid-template-columns-repeat-auto-fit-minmax-2-95dc16 u-gap-12px-ed7b" style="display:grid;">
+                  <label class="headcount-ladder-item u-min-height-42px-4c26">
                     <input type="checkbox" id="set-la-enabled" />
                     <span><strong>เปิดแจ้งเตือนการเข้าสู่ระบบทางอีเมล</strong></span>
                   </label>
-                  <label class="headcount-ladder-item" style="min-height:42px;">
+                  <label class="headcount-ladder-item u-min-height-42px-4c26">
                     <input type="checkbox" id="set-la-notify-success" checked />
                     <span>แจ้งเมื่อ Login สำเร็จ</span>
                   </label>
-                  <label class="headcount-ladder-item" style="min-height:42px;">
+                  <label class="headcount-ladder-item u-min-height-42px-4c26">
                     <input type="checkbox" id="set-la-notify-lockout" checked />
                     <span>แจ้งเมื่อบัญชีถูกล็อก (ผิดครบ 5 ครั้ง)</span>
                   </label>
                 </div>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-                  <div class="form-row" style="margin:0;">
+                <div class="u-grid-template-columns-repeat-auto-fit-minmax-2-95dc16 u-gap-12px-ed7b" style="display:grid;">
+                  <div class="form-row u-margin-0-1169">
                     <label for="set-la-recipients">อีเมลผู้รับ (คั่นหลายอีเมลด้วยเครื่องหมาย ,)</label>
                     <input type="text" id="set-la-recipients" placeholder="เช่น admin@hospital.org, sec@hospital.org" autocomplete="off" />
                   </div>
-                  <div class="form-row" style="margin:0;">
+                  <div class="form-row u-margin-0-1169">
                     <label for="set-la-skip-usernames">Username ที่ยกเว้น (ไม่ส่งเมื่อ Login สำเร็จ)</label>
                     <input type="text" id="set-la-skip-usernames" placeholder="เช่น myusername1, myusername2" autocomplete="off" />
                   </div>
-                  <div class="form-row" style="margin:0; max-width:220px;">
+                  <div class="form-row u-margin-0-1169 u-max-width-220px-27af">
                     <label for="set-la-cooldown">Cooldown กันสแปม (วินาที)</label>
                     <input type="number" id="set-la-cooldown" min="0" max="3600" value="60" />
                   </div>
                 </div>
                 <div>
-                  <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:6px;">
+                  <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-334155-6944 u-margin-bottom-6px-4e42">
                     กรองบทบาทที่ต้องการให้แจ้งเตือนเมื่อ Login สำเร็จ (ไม่ติ๊กเลย = แจ้งทุกบทบาท)
                   </div>
                   <div class="headcount-ladder-grid" id="la-notify-roles-box"></div>
                 </div>
-                <div id="la-provider-hint" style="font-size:12px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px;">
+                <div id="la-provider-hint" class="u-font-size-12px-6cb2 u-color-hex-475569-0c43 u-background-hex-f8fafc-238a u-border-1px-solid-e2e8f0-83bb u-border-radius-8px-28a5 u-padding-8px-12px-8308">
                   ตั้งค่า Env Var บน Railway: RESEND_API_KEY + ALERT_EMAIL_FROM (แนะนำ) หรือ EMAIL_WEBHOOK_URL (+ EMAIL_WEBHOOK_SECRET)
                 </div>
-                <div class="att-sec-save-row" style="gap:8px; flex-wrap:wrap;">
+                <div class="att-sec-save-row u-gap-8px-33fc u-flex-wrap-wrap-62da">
                   <button type="button" class="btn btn-outline btn-sm" id="btn-test-login-alert-email">ส่งอีเมลทดสอบ</button>
                   <button type="button" class="btn btn-sm btn-float-blue" id="btn-save-login-alert-policy">บันทึกการตั้งค่าแจ้งเตือน</button>
                 </div>
-                <div style="margin-top:4px;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-                    <strong style="font-size:12.5px; color:#334155;">ประวัติการแจ้งเตือนล่าสุด (20 รายการ)</strong>
+                <div class="u-margin-top-4px-96ad">
+                  <div class="u-justify-content-space-between-a562 u-align-items-center-7c61 u-gap-8px-33fc u-margin-bottom-6px-4e42" style="display:flex;">
+                    <strong class="u-font-size-12-5px-6750 u-color-hex-334155-6944">ประวัติการแจ้งเตือนล่าสุด (20 รายการ)</strong>
                     <button type="button" class="btn btn-outline btn-xs" id="btn-refresh-login-alert-logs">รีเฟรชประวัติ</button>
                   </div>
                   <div class="table-responsive">
-                    <table class="data-table" style="font-size:12px;">
+                    <table class="data-table u-font-size-12px-6cb2">
                       <thead>
                         <tr>
                           <th>เวลา (ไทย)</th>
@@ -2353,7 +2372,7 @@
                           <th>ผู้ใช้</th>
                           <th>ช่องทาง</th>
                           <th>IP</th>
-                          <th style="text-align:center;">สถานะ</th>
+                          <th class="u-text-align-center-91a8">สถานะ</th>
                         </tr>
                       </thead>
                       <tbody id="la-recent-logs-tbody"></tbody>
@@ -2450,7 +2469,7 @@
                         <input type="number" id="att-pol-t2-pct" min="0" max="100" step="5" />
                       </div>
                     </div>
-                    <label class="att-check-item" style="margin-top:8px;">
+                    <label class="att-check-item u-margin-top-8px-8a77">
                       <input type="checkbox" id="att-pol-t1-meal" />
                       <span>ตัดค่าอาหารของกะนั้น (100% ของค่าอาหาร) เมื่อสาย/ออกก่อนถึงเกณฑ์ขั้นที่ 1</span>
                     </label>
@@ -2459,7 +2478,7 @@
                   <!-- Conditional Box: Flat per Minute -->
                   <div id="att-pol-flat-box" class="att-subbox" style="display:none;">
                     <div class="att-subbox-title">เกณฑ์หักเหมาต่อนาที (Flat Rate)</div>
-                    <div class="form-row" style="max-width:280px;">
+                    <div class="form-row u-max-width-280px-2f3f">
                       <label for="att-pol-flat-baht">อัตราหักต่อนาที (บาท/นาที)</label>
                       <input type="number" id="att-pol-flat-baht" min="0" max="500" step="1" />
                       <small class="field-hint">หักสูงสุดไม่เกินยอดค่าตอบแทนของกะนั้น</small>
@@ -2622,7 +2641,7 @@
                 <div class="att-master-sec-body" id="att-policy-live-preview" hidden></div>
                 <div class="att-master-footer">
                   <span id="att-policy-readonly-note"
-                    style="font-size:12px; color:#64748b; display:none;">เฉพาะผู้ดูแลระบบ (ADMIN / SUPER_ADMIN)
+                    class="u-font-size-12px-6cb2 u-color-hex-64748b-0640" style="display:none;">เฉพาะผู้ดูแลระบบ (ADMIN / SUPER_ADMIN)
                     เท่านั้นที่แก้ไขเกณฑ์ Master ได้</span>
                   <button type="submit" class="btn btn-success btn-float-green" id="btn-att-save-policy">บันทึกเกณฑ์ทั้งหมดในหน้านี้ &amp; ใช้คำนวณทันที</button>
                 </div>
@@ -2647,8 +2666,8 @@
 
         <!-- ส่วนที่ 1: ข้อมูลบัญชีผู้ใช้งานและสิทธิ์ (RBAC / ABAC) -->
         <div
-          style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1px solid #ad841f; padding-bottom:5px;">
-          <div style="font-size:13px; font-weight:700; color:#0f172a;">
+          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1px-solid-ad841f-aba8 u-padding-bottom-5px-a94a" style="display:flex;">
+          <div class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba">
             บัญชีผู้ใช้งานและสิทธิ์การเข้าถึง (RBAC / ABAC)
           </div>
           <div class="st-status-toggle-wrap">
@@ -2662,9 +2681,9 @@
         </div>
         <div class="form-grid-4 staff-modal-grid-4">
           <div class="form-row">
-            <label for="st-rbac-role" style="color:#000000;">บทบาทสิทธิ์ในระบบ (Role) <span
+            <label for="st-rbac-role" class="u-color-hex-000000-f6b9">บทบาทสิทธิ์ในระบบ (Role) <span
                 class="req-star">*</span></label>
-            <select id="st-rbac-role" style="color:#000000;" required>
+            <select id="st-rbac-role" class="u-color-hex-000000-f6b9" required>
               <option value="RN">RN — พยาบาลวิชาชีพ (จองกะ / ดูตารางตนเอง)</option>
               <option value="PN">PN — ผู้ช่วยพยาบาล (จองกะ / ดูตารางตนเอง)</option>
               <option value="HEAD_NURSE">HEAD_NURSE — หัวหน้าหอผู้ป่วย/แผนก (จัดเวร &amp; อนุมัติ)</option>
@@ -2691,13 +2710,13 @@
         <div class="form-row" id="st-abac-scope-wrap" style="display:none;">
           <label>ขอบเขตหอผู้ป่วยที่ดูแล (ABAC Unit Scope — เว้นว่างหากดูแลทุกแผนก)</label>
           <div id="st-abac-scope-list"
-            style="display:flex; flex-wrap:wrap; gap:8px; padding:6px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; max-height:96px; overflow-y:auto;">
+            class="u-flex-wrap-wrap-62da u-gap-8px-33fc u-padding-6px-8px-8c20 u-background-hex-ffffff-60b3 u-border-1px-solid-cbd5e1-c017 u-border-radius-8px-28a5 u-max-height-96px-73eb u-overflow-y-auto-03df" style="display:flex;">
           </div>
         </div>
 
         <!-- ส่วนที่ 2: ข้อมูลบุคลากร -->
         <div
-          style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #ad841f; padding-bottom:5px; margin-top:2px;">
+          class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-border-bottom-1px-solid-ad841f-aba8 u-padding-bottom-5px-a94a u-margin-top-2px-7a21">
           ข้อมูลบุคลากร
         </div>
         <div class="form-grid-4 staff-modal-grid-4">
@@ -2757,10 +2776,10 @@
               <select id="st-primary-unit">
                 <option value="">-- ยังไม่สังกัดแผนก / ส่วนกลาง --</option>
               </select>
-              <div id="st-other-units-hint" style="display:none; font-size:11.5px; color:#475569; margin-top:3px;"></div>
+              <div id="st-other-units-hint" class="u-font-size-11-5px-1ca9 u-color-hex-475569-0c43 u-margin-top-3px-c00d" style="display:none;"></div>
               <label id="st-remove-prev-unit-wrap"
-                style="display:none; align-items:center; gap:7px; margin-top:5px; padding:5px 9px; background:#fffbeb; border:1px solid #fde68a; border-radius:7px; font-size:12px; font-weight:600; color:#92400e; cursor:pointer;">
-                <input type="checkbox" id="st-remove-prev-unit" style="margin:0;" />
+                class="u-align-items-center-7c61 u-gap-7px-32eb u-margin-top-5px-55ce u-padding-5px-9px-8fa9 u-background-hex-fffbeb-4ba4 u-border-1px-solid-fde68a-a122 u-border-radius-7px-95a5 u-font-size-12px-6cb2 u-font-weight-600-eed0 u-color-hex-92400e-91ee u-cursor-pointer-3b6a" style="display:none;">
+                <input type="checkbox" id="st-remove-prev-unit" class="u-margin-0-1169" />
                 <span id="st-remove-prev-unit-label">นำออกจากสังกัดวอร์ดเดิมด้วย</span>
               </label>
             </div>
@@ -2779,14 +2798,14 @@
           </div>
 
           <div
-            style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #ad841f; padding-bottom:5px; margin-top:2px;">
+            class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-border-bottom-1px-solid-ad841f-aba8 u-padding-bottom-5px-a94a u-margin-top-2px-7a21">
             การหมุนเวียนและทักษะเฉพาะทาง
           </div>
           <div class="staff-modal-rotation-row">
-            <div class="form-row checkbox-inline"
-              style="min-height:38px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; padding:6px 10px;">
+            <div class="form-row checkbox-inline u-min-height-38px-b3a5 u-background-hex-f8fafc-238a u-border-1px-solid-var---border-810550 u-border-radius-7px-95a5 u-padding-6px-10px-7aab"
+             >
               <input type="checkbox" id="st-float" />
-              <label for="st-float" style="margin:0; cursor:pointer;">หมุนเวียนช่วยงานข้ามแผนกได้ (Float Pool)</label>
+              <label for="st-float" class="u-margin-0-1169 u-cursor-pointer-3b6a">หมุนเวียนช่วยงานข้ามแผนกได้ (Float Pool)</label>
             </div>
             <div class="form-row">
               <label for="st-count-in-quota">การนับอัตรากำลังลงกะ (Shift Headcount)</label>
@@ -2818,8 +2837,8 @@
                   <div class="skills-ms-options" id="st-skills-options"></div>
                   <div class="skills-ms-footer">
                     <span>💡 ติ๊ก Checkbox เลือกได้หลายทักษะ หรือพิมพ์ทักษะใหม่เพื่อเพิ่มเข้าระบบ</span>
-                    <button type="button" class="btn btn-primary btn-sm" id="st-skills-done-btn"
-                      style="padding:3px 12px; font-size:11.5px;">เสร็จสิ้น</button>
+                    <button type="button" class="btn btn-primary btn-sm u-padding-3px-12px-5265 u-font-size-11-5px-1ca9" id="st-skills-done-btn"
+                     >เสร็จสิ้น</button>
                   </div>
                 </div>
               </div>
@@ -2857,22 +2876,22 @@
         </div>
         <div class="form-row">
           <label>ช่วงเวลา (Ad-Hoc) <small id="cell-duration-preview"
-              style="color:#0369a1; font-weight:700;"></small></label>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <input type="time" id="cell-start-time" style="flex:1; min-width:105px;" />
-            <span style="color:#64748b; font-weight:700;">–</span>
-            <input type="time" id="cell-end-time" style="flex:1; min-width:105px;" />
+              class="u-color-hex-0369a1-15cd u-font-weight-700-e3ec"></small></label>
+          <div class="u-align-items-center-7c61 u-gap-6px-f0ab u-flex-wrap-wrap-62da" style="display:flex;">
+            <input type="time" id="cell-start-time" class="u-flex-1-9744 u-min-width-105px-e809" />
+            <span class="u-color-hex-64748b-0640 u-font-weight-700-e3ec">–</span>
+            <input type="time" id="cell-end-time" class="u-flex-1-9744 u-min-width-105px-e809" />
             <button type="button" class="btn btn-outline btn-xs" id="btn-clear-cell-time"
               title="ล้างช่วงเวลากำหนดเอง (ใช้เวลาตามฐานกะ)">ล้างเวลา</button>
           </div>
         </div>
         <div class="form-row">
           <label for="cell-badge-color">สีประจำรหัส (Badge Color)</label>
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div class="u-align-items-center-7c61 u-gap-8px-33fc" style="display:flex;">
             <input type="color" id="cell-badge-color" value="#0d9488"
-              style="width:44px; height:34px; padding:2px; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer;" />
+              class="u-width-44px-8fb3 u-height-34px-1ebb u-padding-2px-efc4 u-border-1px-solid-cbd5e1-c017 u-border-radius-6px-0dc8 u-cursor-pointer-3b6a" />
             <span id="cell-badge-color-hex"
-              style="font-size:12px; font-weight:700; color:#475569; font-family:monospace;">#0d9488</span>
+              class="u-font-size-12px-6cb2 u-font-weight-700-e3ec u-color-hex-475569-0c43 u-font-family-monospace-7212">#0d9488</span>
             <button type="button" class="btn btn-outline btn-xs" id="btn-reset-cell-color"
               title="รีเซ็ตกลับไปใช้สีมาตรฐานของรหัสกะ">ใช้สีมาตรฐาน</button>
           </div>
@@ -2895,8 +2914,8 @@
         <input type="hidden" id="sm-orig-code" />
 
         <div
-          style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1.5px solid #3385ff; padding-bottom:6px;">
-          <div style="font-size:13px; font-weight:700; color:#0f172a;">ข้อมูลรหัสเวร / ประเภทการลา</div>
+          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1-5px-solid-3385ff-62ed u-padding-bottom-6px-44c2" style="display:flex;">
+          <div class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba">ข้อมูลรหัสเวร / ประเภทการลา</div>
           <div class="st-status-toggle-wrap">
             <span class="st-status-label">สถานะ:</span>
             <input type="hidden" id="sm-is-active" value="true" />
@@ -2911,7 +2930,7 @@
           <div class="form-row">
             <label for="sm-code">รหัส (Code) <span class="req-star">*</span></label>
             <input type="text" id="sm-code" maxlength="12" placeholder="เช่น BIZ, MAT, EDU" autocomplete="off"
-              style="text-transform:uppercase;" required />
+              class="u-text-transform-uppercase-a484" required />
           </div>
           <div class="form-row">
             <label for="sm-category">หมวดหมู่ <span class="req-star">*</span></label>
@@ -2942,11 +2961,11 @@
         <div class="form-grid-2">
           <div class="form-row">
             <label for="sm-color">สีประจำรหัส (Badge Color)</label>
-            <div style="display:flex; align-items:center; gap:8px;">
+            <div class="u-align-items-center-7c61 u-gap-8px-33fc" style="display:flex;">
               <input type="color" id="sm-color" value="#0d9488"
-                style="width:44px; height:34px; padding:2px; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer;" />
+                class="u-width-44px-8fb3 u-height-34px-1ebb u-padding-2px-efc4 u-border-1px-solid-cbd5e1-c017 u-border-radius-6px-0dc8 u-cursor-pointer-3b6a" />
               <span id="sm-color-hex"
-                style="font-size:12px; font-weight:700; color:#475569; font-family:monospace;">#0d9488</span>
+                class="u-font-size-12px-6cb2 u-font-weight-700-e3ec u-color-hex-475569-0c43 u-font-family-monospace-7212">#0d9488</span>
             </div>
           </div>
           <div class="form-row">
@@ -2955,8 +2974,8 @@
           </div>
         </div>
 
-        <div id="sm-work-fields" style="display:none; padding-top:8px; border-top:1.5px solid #3385ff;">
-          <div style="font-size:12.5px; font-weight:700; color:#0f172a; margin-bottom:8px;">กำหนดเวลาปฏิบัติงาน
+        <div id="sm-work-fields" class="u-padding-top-8px-54dc u-border-top-1-5px-solid-3385ff-aede" style="display:none;">
+          <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-margin-bottom-8px-fdf3">กำหนดเวลาปฏิบัติงาน
             (เฉพาะหมวด WORK)</div>
           <div class="form-grid-3-equal">
             <div class="form-row">
@@ -2972,7 +2991,7 @@
               <input type="number" id="sm-hours" min="0" max="24" step="0.5" value="12" />
             </div>
           </div>
-          <div class="form-row checkbox-inline" style="margin-top:6px;">
+          <div class="form-row checkbox-inline u-margin-top-6px-fe7b">
             <input type="checkbox" id="sm-overnight" />
             <label for="sm-overnight">เป็นกะข้ามเที่ยงคืน (Overnight)</label>
           </div>
@@ -2996,8 +3015,8 @@
         <input type="hidden" id="unit-orig-id" />
 
         <div
-          style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1.5px solid #3385ff; padding-bottom:6px;">
-          <div style="font-size:13px; font-weight:700; color:#0f172a;">ข้อมูลหอผู้ป่วย / แผนก</div>
+          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1-5px-solid-3385ff-62ed u-padding-bottom-6px-44c2" style="display:flex;">
+          <div class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba">ข้อมูลหอผู้ป่วย / แผนก</div>
           <div class="st-status-toggle-wrap">
             <span class="st-status-label">สถานะ:</span>
             <input type="hidden" id="unit-is-active" value="true" />
@@ -3011,7 +3030,7 @@
         <div class="form-grid-2">
           <div class="form-row">
             <label for="new-unit-code">รหัสแผนก <span class="req-star">*</span></label>
-            <input type="text" id="new-unit-code" placeholder="เช่น WARD-SURG" style="text-transform:uppercase;"
+            <input type="text" id="new-unit-code" placeholder="เช่น WARD-SURG" class="u-text-transform-uppercase-a484"
               required />
           </div>
           <div class="form-row">
@@ -3046,7 +3065,7 @@
           <input type="text" id="new-unit-zones" placeholder="เช่น Team A (เตียง 01-10), Team B (เตียง 11-20)" />
         </div>
 
-        <div style="font-size:12.5px; font-weight:700; color:#0f172a; padding-top:6px; border-top:1.5px solid #3385ff;">
+        <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-padding-top-6px-af98 u-border-top-1-5px-solid-3385ff-aede">
           เกณฑ์อัตรากำลังมาตรฐาน (ขั้นต่ำ – สูงสุด คน / กะ)</div>
         <div class="form-grid-2">
           <div class="form-row">
@@ -3064,7 +3083,7 @@
                   <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
                 </g>
               </svg>เวร D — RN (Min–Max)</label>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div class="u-gap-6px-f0ab u-align-items-center-7c61" style="display:flex;">
               <input type="number" min="1" max="40" id="new-min-rn-d" value="7" title="RN Day ขั้นต่ำ (Min)" required />
               <span>–</span>
               <input type="number" min="1" max="40" id="new-max-rn-d" value="8" title="RN Day สูงสุด (Max)" required />
@@ -3072,7 +3091,7 @@
           </div>
           <div class="form-row">
             <label>เวร D — PN (Min–Max)</label>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div class="u-gap-6px-f0ab u-align-items-center-7c61" style="display:flex;">
               <input type="number" min="0" max="40" id="new-min-pn-d" value="4" title="PN Day ขั้นต่ำ (Min)" required />
               <span>–</span>
               <input type="number" min="0" max="40" id="new-max-pn-d" value="4" title="PN Day สูงสุด (Max)" required />
@@ -3086,7 +3105,7 @@
                   fill="#f59e0b" />
                 <circle cx="20.5" cy="9.5" r="1" fill="#6366f1" />
               </svg>เวร N — RN (Min–Max)</label>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div class="u-gap-6px-f0ab u-align-items-center-7c61" style="display:flex;">
               <input type="number" min="0" max="40" id="new-min-rn-n" value="6" title="RN Night ขั้นต่ำ (Min)"
                 required />
               <span>–</span>
@@ -3096,7 +3115,7 @@
           </div>
           <div class="form-row">
             <label>เวร N — PN (Min–Max)</label>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div class="u-gap-6px-f0ab u-align-items-center-7c61" style="display:flex;">
               <input type="number" min="0" max="40" id="new-min-pn-n" value="4" title="PN Night ขั้นต่ำ (Min)"
                 required />
               <span>–</span>
@@ -3126,12 +3145,12 @@
 
   <!-- ==================== MODAL: BULK ASSIGN MEAL ALLOWANCE GROUP ==================== -->
   <div class="modal-backdrop" id="modal-bulk-meal-group" style="display:none; z-index:var(--z-modal-nested, 1150);">
-    <div class="modal-box" style="max-width:620px; width:95%;">
+    <div class="modal-box u-max-width-620px-7fc1 u-width-95pct-4157">
       <div class="modal-header">
         <h3>กำหนดกลุ่มค่าอาหารให้บุคลากรหลายคน</h3>
         <button type="button" class="modal-close" data-close="modal-bulk-meal-group">&times;</button>
       </div>
-      <form id="form-bulk-meal-group" class="modal-body form-stack" style="gap:12px;">
+      <form id="form-bulk-meal-group" class="modal-body form-stack u-gap-12px-ed7b">
         <div class="form-grid-2">
           <div class="form-row">
             <label>เลือกกลุ่มค่าอาหารปลายทาง</label>
@@ -3144,18 +3163,18 @@
             <input type="text" id="bulk-mg-search" placeholder="พิมพ์ชื่อ หรือรหัสพนักงาน..." />
           </div>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <small style="color:#475569;" id="bulk-mg-selected-count">เลือกแล้ว 0 คน</small>
-          <div style="display:flex; gap:6px;">
+        <div class="u-justify-content-space-between-a562 u-align-items-center-7c61 u-gap-8px-33fc" style="display:flex;">
+          <small class="u-color-hex-475569-0c43" id="bulk-mg-selected-count">เลือกแล้ว 0 คน</small>
+          <div class="u-gap-6px-f0ab" style="display:flex;">
             <button type="button" class="btn btn-outline btn-xs"
               id="btn-bulk-mg-select-all">เลือกที่แสดงทั้งหมด</button>
             <button type="button" class="btn btn-outline btn-xs" id="btn-bulk-mg-clear-all">ล้างการเลือก</button>
           </div>
         </div>
         <div id="bulk-mg-staff-list"
-          style="max-height:320px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:6px; background:#f8fafc;">
+          class="u-max-height-320px-0ace u-overflow-y-auto-03df u-border-1px-solid-e2e8f0-83bb u-border-radius-8px-28a5 u-padding-8px-e2c9 u-flex-direction-column-06c8 u-gap-6px-f0ab u-background-hex-f8fafc-238a" style="display:flex;">
         </div>
-        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <div class="u-justify-content-flex-end-455f u-gap-8px-33fc u-margin-top-4px-96ad" style="display:flex;">
           <button type="submit" class="btn btn-success btn-float-green">บันทึกกลุ่มให้คนที่เลือก</button>
         </div>
       </form>
@@ -3164,7 +3183,7 @@
 
   <!-- ==================== MODAL 4: DAILY SHIFT & OFF QUOTA OVERRIDE ==================== -->
   <div class="modal-backdrop" id="modal-daily-quota" style="display:none;">
-    <div class="modal-box" style="max-width:560px;">
+    <div class="modal-box u-max-width-560px-765d">
       <div class="modal-header">
         <h3 id="modal-daily-quota-title">⚙️ ปรับโควตารวมต่อกะ &amp; โควตาหยุดเฉพาะวัน</h3>
         <button type="button" class="modal-close" data-close="modal-daily-quota">&times;</button>
@@ -3184,7 +3203,7 @@
         <div class="clear-warn-box">
           <strong>คำเตือน:</strong> <span id="clear-roster-warn-text">ระบบจะลบข้อมูลการจัดเวร D / N /
             วันหยุดทั้งหมดในตารางของ</span>
-          <div id="clear-roster-target-info" style="margin-top:4px; font-weight:700; color:#991b1b;">-</div>
+          <div id="clear-roster-target-info" class="u-margin-top-4px-96ad u-font-weight-700-e3ec u-color-hex-991b1b-cc58">-</div>
         </div>
 
         <div class="form-row">
@@ -3196,7 +3215,7 @@
             <button type="button" class="pwd-toggle-btn" id="btn-toggle-clear-pwd"
               title="แสดง / ซ่อนรหัสผ่าน">👁️</button>
           </div>
-          <small style="font-size:11.5px; color:#64748b;">ใช้รหัสผ่าน/PIN ของบัญชีที่ล็อกอินอยู่, รหัสผ่านยืนยันกลาง
+          <small class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">ใช้รหัสผ่าน/PIN ของบัญชีที่ล็อกอินอยู่, รหัสผ่านยืนยันกลาง
             หรือ PIN หัวหน้าแผนก</small>
         </div>
 
@@ -3223,7 +3242,7 @@
           </div>
           <div class="admin-section-body">
             <form id="form-system-settings" class="form-stack">
-              <div class="form-grid-2" style="align-items:end;">
+              <div class="form-grid-2 u-align-items-end-9bc0">
                 <div class="form-row">
                   <label for="set-hospital-name">ชื่อหน่วยงาน / โรงพยาบาล</label>
                   <input type="text" id="set-hospital-name" required />
@@ -3234,7 +3253,7 @@
                     autocomplete="new-password" />
                 </div>
               </div>
-              <div style="display:flex; justify-content:flex-end;">
+              <div class="u-justify-content-flex-end-455f" style="display:flex;">
                 <button type="submit" class="btn btn-success btn-sm btn-float-green">บันทึกตั้งค่าระบบกลาง</button>
               </div>
             </form>
@@ -3242,15 +3261,15 @@
         </section>
 
         <section class="admin-section-flat">
-          <div class="section-header-underline"
-            style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div class="section-header-underline u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da"
+            style="display:flex;">
             <h3>รายชื่อบัญชีผู้ใช้งานทั้งหมดในระบบ</h3>
             <button type="button" class="btn btn-success btn-sm btn-float-green" id="btn-admin-open-unified-create">
               + เพิ่มบัญชีผู้ใช้ / บุคลากรใหม่
             </button>
           </div>
           <div class="admin-section-body p-0">
-            <div class="table-responsive" style="max-height:360px; overflow-y:auto;">
+            <div class="table-responsive u-max-height-360px-017b u-overflow-y-auto-03df">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -3273,24 +3292,24 @@
 
   <!-- ==================== MODAL 8: ASSIGN NURSES FROM CENTRAL POOL TO WARD ==================== -->
   <div class="modal-backdrop" id="modal-assign-unit-staff" style="display:none;">
-    <div class="modal-box modal-lg" style="max-width:720px;">
+    <div class="modal-box modal-lg u-max-width-720px-b129">
       <div class="modal-header">
         <h3 id="assign-unit-modal-title">เลือกพยาบาล RN / PN เข้า Ward</h3>
         <button type="button" class="modal-close" data-close="modal-assign-unit-staff">&times;</button>
       </div>
       <form id="form-assign-unit-staff" class="modal-body form-stack">
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+        <div class="u-gap-8px-33fc u-flex-wrap-wrap-62da u-align-items-center-7c61 u-justify-content-space-between-a562" style="display:flex;">
           <input type="search" id="assign-staff-search" placeholder="ค้นหาชื่อ-นามสกุล, รหัส, RN หรือ PN..."
-            style="flex:1; min-width:220px; height:36px; padding:0 12px; border:1px solid var(--border); border-radius:8px; font-size:13px;" />
-          <div style="display:flex; gap:6px; align-items:center;">
+            class="u-flex-1-9744 u-min-width-220px-5af5 u-height-36px-903d u-padding-0-12px-5947 u-border-1px-solid-var---border-810550 u-border-radius-8px-28a5 u-font-size-13px-5e0f" />
+          <div class="u-gap-6px-f0ab u-align-items-center-7c61" style="display:flex;">
             <span id="assign-selected-count"
-              style="font-size:12.5px; font-weight:700; color:#0369a1; margin-right:4px;">เลือกแล้ว 0 คน</span>
+              class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-0369a1-15cd u-margin-right-4px-c6b7">เลือกแล้ว 0 คน</span>
             <button type="button" class="btn btn-outline btn-sm" id="btn-assign-select-all">เลือกทั้งหมด</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-assign-clear-all">ล้างที่เลือก</button>
           </div>
         </div>
         <div id="assign-staff-list" class="assign-staff-checklist"></div>
-        <div class="modal-footer" style="justify-content:flex-end;">
+        <div class="modal-footer u-justify-content-flex-end-455f">
           <button type="submit" class="btn btn-success btn-float-green">บันทึกรายชื่อเข้า Ward นี้</button>
         </div>
       </form>
@@ -3299,7 +3318,7 @@
 
   <!-- ==================== MODAL: HEAD NURSE ATTENDANCE VERIFICATION (AUDIT TRAIL) ==================== -->
   <div class="modal-backdrop" id="modal-att-verify" style="display:none; z-index:var(--z-modal-nested, 1150);">
-    <div class="modal-box" style="max-width:560px;">
+    <div class="modal-box u-max-width-560px-765d">
       <div class="modal-header">
         <h3 id="modal-att-verify-title">ตรวจสอบและรับรองเวลาปฏิบัติงาน</h3>
         <button type="button" class="modal-close" data-close="modal-att-verify">&times;</button>
@@ -3342,7 +3361,7 @@
           <textarea id="att-v-reason" rows="3" placeholder="ระบุหลักฐานหรือเหตุผลประกอบการรับรอง/สั่งหัก..."></textarea>
         </div>
 
-        <div class="modal-footer" style="justify-content:flex-end; gap:8px;">
+        <div class="modal-footer u-justify-content-flex-end-455f u-gap-8px-33fc">
           <button type="button" class="btn btn-outline btn-sm" data-close="modal-att-verify">ยกเลิก</button>
           <button type="submit" class="btn btn-success btn-sm btn-float-green"
             id="btn-att-verify-submit">บันทึกผลการพิจารณา</button>
@@ -3353,7 +3372,7 @@
 
   <!-- ==================== MODAL: REJECT SWAP / BOOKING WITH REPLY REASON ==================== -->
   <div class="modal-backdrop" id="modal-swap-reject" style="display:none; z-index:var(--z-modal-nested, 1150);">
-    <div class="modal-box" style="max-width:520px;">
+    <div class="modal-box u-max-width-520px-0439">
       <div class="modal-header">
         <h3>ปฏิเสธคำขอและตอบกลับผู้สร้างคำขอ</h3>
         <button type="button" class="modal-close" data-close="modal-swap-reject">&times;</button>
@@ -3382,7 +3401,7 @@
             placeholder="ระบุเหตุผลที่ปฏิเสธเพื่อแจ้งตอบกลับผู้สร้างคำขอ..."></textarea>
         </div>
 
-        <div class="modal-footer" style="justify-content:flex-end; gap:8px;">
+        <div class="modal-footer u-justify-content-flex-end-455f u-gap-8px-33fc">
           <button type="submit" class="btn btn-danger btn-sm btn-float-red"
             id="btn-swap-reject-submit">ยืนยันปฏิเสธและส่งคำตอบ</button>
         </div>
@@ -3392,7 +3411,7 @@
 
   <!-- ==================== MODAL: CREATE SWAP / BOOKING REQUEST ON BEHALF OF STAFF ==================== -->
   <div class="modal-backdrop" id="modal-swap-create" style="display:none; z-index:var(--z-modal-nested, 1150);">
-    <div class="modal-box modal-lg" style="max-width:680px; max-height:92vh; overflow-y:auto;">
+    <div class="modal-box modal-lg u-max-width-680px-48a0 u-max-height-92vh-565e u-overflow-y-auto-03df">
       <div class="modal-header">
         <h3>บันทึกคำขอแทนบุคลากร (จองเวร / ขอหยุด / ขอแลกเวร)</h3>
         <button type="button" class="modal-close" data-close="modal-swap-create">&times;</button>
@@ -3423,12 +3442,12 @@
           <div class="form-row" id="swap-end-date-wrap">
             <label>ถึงวันที่ (สูงสุดไม่เกิน 9 วันติด) <span class="req-star">*</span></label>
             <input type="date" id="swap-requester-end-date" />
-            <small id="swap-off-range-hint" style="font-size:11.5px; font-weight:600; color:#0369a1;"></small>
+            <small id="swap-off-range-hint" class="u-font-size-11-5px-1ca9 u-font-weight-600-eed0 u-color-hex-0369a1-15cd"></small>
           </div>
         </div>
 
-        <div id="swap-date-shift-quota-bar" class="quota-inline-banner"
-          style="background:#f8fafc; border-color:#cbd5e1;"></div>
+        <div id="swap-date-shift-quota-bar" class="quota-inline-banner u-background-hex-f8fafc-238a u-border-color-hex-cbd5e1-b804"
+         ></div>
 
         <div id="swap-leave-fields">
           <div class="form-row">
@@ -3471,7 +3490,7 @@
             placeholder="เช่น ขอหยุดพักผ่อนประจำเดือน / จองเวรล่วงหน้า / ติดภารกิจครอบครัว" required />
         </div>
 
-        <div class="modal-footer" style="justify-content:flex-end; gap:8px;">
+        <div class="modal-footer u-justify-content-flex-end-455f u-gap-8px-33fc">
           <button type="submit" class="btn btn-success btn-float-green" id="btn-swap-create-submit">บันทึก</button>
         </div>
       </form>
@@ -3707,24 +3726,24 @@
         <table class="deficit-preview-table">
           <thead>
             <tr>
-              <th style="width:36px; text-align:center;">
+              <th class="u-width-36px-3872 u-text-align-center-91a8">
                 <input type="checkbox" id="deficit-select-all" checked title="เลือก/ไม่เลือกทุกคน" />
               </th>
-              <th style="min-width:260px;">รายชื่อ / สายวิชาชีพ</th>
-              <th style="width:92px; text-align:center;"
+              <th class="u-min-width-260px-bec7">รายชื่อ / สายวิชาชีพ</th>
+              <th class="u-width-92px-f679 u-text-align-center-91a8"
                 title="ยกเว้นบุคลากรที่ขึ้นเฉพาะเวรเช้า (เช่น ตั้งครรภ์/ปัญหาสุขภาพ/งานบริหาร) ระบบจะไม่ลงเวรดึก N ให้">
                 เฉพาะเวรเช้า</th>
-              <th style="width:118px; text-align:center;"
+              <th class="u-width-118px-8ee8 u-text-align-center-91a8"
                 title="ประวัติสัดส่วนเวร D:N ย้อนหลัง 60 วัน และแต้มชดเชยเวร N ข้ามเดือน">ประวัติย้อนหลัง</th>
-              <th style="width:136px; text-align:center;">ชั่วโมงทำงาน (ชม.)</th>
-              <th style="width:170px; text-align:center;">สมดุล D : N (ผลต่าง Δ)</th>
-              <th style="min-width:290px;">กะที่ระบบเสนอเติม <small
-                  style="font-weight:500; color:#64748b;">(คลิกเลือก/ไม่เลือก • กด ⇄ สลับ D/N)</small></th>
+              <th class="u-width-136px-4325 u-text-align-center-91a8">ชั่วโมงทำงาน (ชม.)</th>
+              <th class="u-width-170px-d52d u-text-align-center-91a8">สมดุล D : N (ผลต่าง Δ)</th>
+              <th class="u-min-width-290px-eac3">กะที่ระบบเสนอเติม <small
+                  class="u-font-weight-500-02a2 u-color-hex-64748b-0640">(คลิกเลือก/ไม่เลือก • กด ⇄ สลับ D/N)</small></th>
             </tr>
           </thead>
           <tbody id="deficit-preview-tbody">
             <tr>
-              <td colspan="7" style="text-align:center; padding:28px; color:#64748b;">กำลังประมวลผล...</td>
+              <td colspan="7" class="u-text-align-center-91a8 u-padding-28px-6091 u-color-hex-64748b-0640">กำลังประมวลผล...</td>
             </tr>
           </tbody>
         </table>
@@ -3792,14 +3811,14 @@
           <table class="publish-list-table">
             <thead>
               <tr>
-                <th style="width:34px; text-align:center;">
+                <th class="u-width-34px-fb6a u-text-align-center-91a8">
                   <input type="checkbox" id="pub-select-all-eligible" checked
                     title="เลือก/ไม่เลือกคำขอที่ผ่านเกณฑ์ทั้งหมด" />
                 </th>
-                <th style="min-width:165px;">ผู้ยื่นคำขอ</th>
-                <th style="width:120px;">วันที่ขอ</th>
-                <th style="width:92px; text-align:center;">ประเภท / กะ</th>
-                <th style="min-width:210px;">สถานะการตรวจสอบ</th>
+                <th class="u-min-width-165px-5b42">ผู้ยื่นคำขอ</th>
+                <th class="u-width-120px-465b">วันที่ขอ</th>
+                <th class="u-width-92px-f679 u-text-align-center-91a8">ประเภท / กะ</th>
+                <th class="u-min-width-210px-c98d">สถานะการตรวจสอบ</th>
               </tr>
             </thead>
             <tbody id="publish-preview-tbody"></tbody>
@@ -3859,7 +3878,7 @@
         <button type="button" class="publish-modal-close" id="btn-close-deficit-undo-modal" aria-label="ปิดหน้าต่าง">&times;</button>
       </div>
       <div class="sim-approve-modal-body">
-        <div class="sim-approve-info-box" id="deficit-undo-modal-desc" style="background:#fef2f2; border-color:#fecaca; color:#991b1b;">-</div>
+        <div class="sim-approve-info-box u-background-hex-fef2f2-60cd u-border-color-hex-fecaca-1009 u-color-hex-991b1b-cc58" id="deficit-undo-modal-desc">-</div>
       </div>
       <div class="publish-modal-footer">
         <div class="publish-footer-note">เวรที่หัวหน้าจัดเองและคำขอที่อนุมัติแล้วจะไม่ถูกลบ</div>
@@ -3924,8 +3943,8 @@
             <table class="data-table staff-import-preview-table">
               <thead>
                 <tr>
-                  <th style="width:54px;" class="text-center">แถว</th>
-                  <th style="width:94px;" class="text-center">สถานะ</th>
+                  <th class="text-center u-width-54px-7cf0">แถว</th>
+                  <th class="text-center u-width-94px-6b14">สถานะ</th>
                   <th>รหัสพนักงาน</th>
                   <th>ชื่อ-นามสกุล</th>
                   <th class="text-center">สาย</th>
@@ -3952,23 +3971,24 @@
   <!-- Toast Notification -->
   <div id="toast-container" class="toast-container no-print"></div>
 
-  <script src="/js/ui-utils.js?v=20261230cwot1"></script>
-  <script src="/js/auth-session.js?v=20261222ssot"></script>
-  <script src="/js/ShadcnDatePicker.js?v=20261222ssot"></script>
-  <script src="/js/workforce-planner.js?v=20261229clean1"></script>
-  <script src="/js/attendance-reconcile.js?v=20261229sec1"></script>
-  <script src="/js/dashboard-overview.js?v=20261226otgold"></script>
-  <script src="/js/compensation-ui.js?v=20261229clean1"></script>
-  <script src="/js/holidays-audits.js?v=20261230auditsuper1"></script>
-  <script src="/js/deficit-autofill.js?v=20261228ssotfull"></script>
-  <script src="/js/roster-popovers.js?v=20261229clean1"></script>
-  <script src="/js/roster-matrix-renderer.js?v=20261229cwphase2"></script>
-  <script src="/js/swap-queue-ui.js?v=20261230cwot1"></script>
-  <script src="/js/cross-ward-policy-ui.js?v=20261229cw1"></script>
-  <script src="/js/login-alert-policy-ui.js?v=20261230la1"></script>
-  <script src="/js/units-shifts-master-ui.js?v=20261230unitcode1"></script>
-  <script src="/js/staff-accounts-ui.js?v=20261229primaryunit1"></script>
-  <script src="/js/app.js?v=20261230uam1"></script>
+  <script src="/js/shared-policy.js?v=20261230ssot1"></script>
+  <script src="/js/ui-utils.js?v=20261230ssot1"></script>
+  <script src="/js/auth-session.js?v=20261230ssot1"></script>
+  <script src="/js/ShadcnDatePicker.js?v=20261230ssot1"></script>
+  <script src="/js/workforce-planner.js?v=20261230ssot1"></script>
+  <script src="/js/attendance-reconcile.js?v=20261230ssot1"></script>
+  <script src="/js/dashboard-overview.js?v=20261230ssot1"></script>
+  <script src="/js/compensation-ui.js?v=20261230ssot1"></script>
+  <script src="/js/holidays-audits.js?v=20261230ssot1"></script>
+  <script src="/js/deficit-autofill.js?v=20261230ssot1"></script>
+  <script src="/js/roster-popovers.js?v=20261230ssot1"></script>
+  <script src="/js/roster-matrix-renderer.js?v=20261230ssot1"></script>
+  <script src="/js/swap-queue-ui.js?v=20261230ssot1"></script>
+  <script src="/js/cross-ward-policy-ui.js?v=20261230ssot1"></script>
+  <script src="/js/login-alert-policy-ui.js?v=20261230ssot1"></script>
+  <script src="/js/units-shifts-master-ui.js?v=20261230ssot1"></script>
+  <script src="/js/staff-accounts-ui.js?v=20261230ssot1"></script>
+  <script src="/js/app.js?v=20261230ssot1"></script>
 </body>
 
 </html>

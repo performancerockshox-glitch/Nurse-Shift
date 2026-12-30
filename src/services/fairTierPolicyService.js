@@ -22,8 +22,6 @@ const {
 } = require('../config/rosterPolicy');
 const { enumerateDateRange } = require('./rosterValidator');
 
-const FAIR_TIER_SETTING_KEY = SETTING_KEYS.FAIR_TIER_POLICY;
-
 function sanitizeFairTierPolicy(raw = {}) {
   const def = SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY;
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -55,9 +53,9 @@ function sanitizeFairTierPolicy(raw = {}) {
   const t3Min = t2Max + 1;
 
   const clampTarget = (val, fallback) => {
-    const n = Number(val);
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(26, Math.max(1, Math.round(n)));
+    const numVal = Number(val);
+    if (!Number.isFinite(numVal)) return fallback;
+    return Math.min(26, Math.max(1, Math.round(numVal)));
   };
 
   const t1Target = clampTarget(inTiers[0]?.target_shifts, def.tiers[0].target_shifts);
@@ -107,7 +105,7 @@ function loadFairTierPolicy(storage) {
       return sanitizeFairTierPolicy({});
     }
     const map = storage.getSettingsMap();
-    const raw = map?.[FAIR_TIER_SETTING_KEY];
+    const raw = map?.[SETTING_KEYS.FAIR_TIER_POLICY];
     if (!raw) return sanitizeFairTierPolicy({});
     return sanitizeFairTierPolicy(JSON.parse(raw));
   } catch {
@@ -120,7 +118,7 @@ function saveFairTierPolicy(storage, patch = {}) {
   const merged = sanitizeFairTierPolicy({ ...current, ...(patch || {}) });
   if (storage && typeof storage.setSetting === 'function') {
     storage.setSetting(
-      FAIR_TIER_SETTING_KEY,
+      SETTING_KEYS.FAIR_TIER_POLICY,
       JSON.stringify(merged),
       'นโยบายเกลี่ยเวรและ OT ตามขั้นบันไดการขอเวร (Fair-Request Tier Policy)'
     );
@@ -163,10 +161,10 @@ function analyzeStaffRequestsAndTierTargets({
   const nonHeadcountPnCount = staffList.filter(s => s.staff_type === 'PN' && !isStaffCountedInShiftQuota(s, shiftHeadcountPolicy)).length;
 
   const isLeaveCode = (code) => {
-    const up = String(code || '').trim().toUpperCase();
-    if (!up) return false;
-    if (EXPLICIT_LEAVE_CODES.has(up)) return true;
-    return String(shiftMap?.[up]?.shift_category || '').toUpperCase() === 'LEAVE';
+    const upperCode = String(code || '').trim().toUpperCase();
+    if (!upperCode) return false;
+    if (EXPLICIT_LEAVE_CODES.has(upperCode)) return true;
+    return String(shiftMap?.[upperCode]?.shift_category || '').toUpperCase() === 'LEAVE';
   };
 
   // 1. รวบรวมวันที่ขอ (D, N, OFF) และวันลาตามสิทธิ์ (LEAVE) รายบุคคล (ไม่นับช่อง [Auto-Fill])
@@ -183,57 +181,57 @@ function analyzeStaffRequestsAndTierTargets({
   }
 
   for (const r of (unitRosterEntries || [])) {
-    const tr = rawTrackByStaff[r.staff_id];
-    if (!tr || !validDaySet.has(r.work_date)) continue;
+    const trackRec = rawTrackByStaff[r.staff_id];
+    if (!trackRec || !validDaySet.has(r.work_date)) continue;
     if (isAutoFillNote(r.note)) continue;
 
     const code = String(r.shift_code || '').trim().toUpperCase();
     if (!code) continue;
 
     if (isLeaveCode(code)) {
-      tr.leaveDates.add(r.work_date);
-      tr.lockedOffLikeDates.add(r.work_date);
+      trackRec.leaveDates.add(r.work_date);
+      trackRec.lockedOffLikeDates.add(r.work_date);
     } else if (code === 'D') {
-      tr.reqD.add(r.work_date);
-      tr.lockedWorkCount++;
+      trackRec.reqD.add(r.work_date);
+      trackRec.lockedWorkCount++;
     } else if (code === 'N') {
-      tr.reqN.add(r.work_date);
-      tr.lockedWorkCount++;
+      trackRec.reqN.add(r.work_date);
+      trackRec.lockedWorkCount++;
     } else if (code === 'OFF') {
-      tr.reqOff.add(r.work_date);
-      tr.lockedOffLikeDates.add(r.work_date);
+      trackRec.reqOff.add(r.work_date);
+      trackRec.lockedOffLikeDates.add(r.work_date);
     }
   }
 
   // รวมคำขอจากตาราง nurse_shift_swap_requests (APPROVED + PENDING เมื่อเปิด respectPendingRequests)
   for (const sw of (allUnitSwaps || [])) {
-    const tr = rawTrackByStaff[sw.requester_staff_id];
-    if (!tr) continue;
+    const trackRec = rawTrackByStaff[sw.requester_staff_id];
+    if (!trackRec) continue;
     const stStatus = String(sw.status || '').toUpperCase();
     const shouldInclude = stStatus === 'APPROVED' || (respectPendingRequests && stStatus === 'PENDING');
     if (!shouldInclude) continue;
 
     if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
-      const d = String(sw.requester_date || '').slice(0, 10);
-      const sc = String(sw.requester_shift_code || '').trim().toUpperCase();
-      if (!validDaySet.has(d) || tr.leaveDates.has(d)) continue;
-      if (sc === 'D') tr.reqD.add(d);
-      else if (sc === 'N') tr.reqN.add(d);
+      const dayItem = String(sw.requester_date || '').slice(0, 10);
+      const shiftCodeVal = String(sw.requester_shift_code || '').trim().toUpperCase();
+      if (!validDaySet.has(dayItem) || trackRec.leaveDates.has(dayItem)) continue;
+      if (shiftCodeVal === 'D') trackRec.reqD.add(dayItem);
+      else if (shiftCodeVal === 'N') trackRec.reqN.add(dayItem);
     } else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
-      const sc = String(sw.requester_shift_code || 'OFF').trim().toUpperCase();
+      const shiftCodeVal = String(sw.requester_shift_code || 'OFF').trim().toUpperCase();
       const range = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date);
       for (const d of range) {
         if (!validDaySet.has(d)) continue;
-        if (isLeaveCode(sc)) {
-          tr.leaveDates.add(d);
-          tr.lockedOffLikeDates.add(d);
-          tr.reqD.delete(d);
-          tr.reqN.delete(d);
-          tr.reqOff.delete(d);
-        } else if (sc === 'OFF' && !tr.leaveDates.has(d)) {
-          tr.reqOff.add(d);
+        if (isLeaveCode(shiftCodeVal)) {
+          trackRec.leaveDates.add(d);
+          trackRec.lockedOffLikeDates.add(d);
+          trackRec.reqD.delete(d);
+          trackRec.reqN.delete(d);
+          trackRec.reqOff.delete(d);
+        } else if (shiftCodeVal === 'OFF' && !trackRec.leaveDates.has(d)) {
+          trackRec.reqOff.add(d);
           if (stStatus === 'PENDING' && respectPendingRequests) {
-            tr.lockedOffLikeDates.add(d);
+            trackRec.lockedOffLikeDates.add(d);
           }
         }
       }
@@ -245,14 +243,14 @@ function analyzeStaffRequestsAndTierTargets({
   // เตรียมข้อมูลพื้นฐานรายคนก่อนคำนวณเป้าหมายจาก Tier
   const basePerStaff = {};
   for (const st of staffList) {
-    const tr = rawTrackByStaff[st.staff_id];
-    for (const ld of tr.leaveDates) {
-      tr.reqD.delete(ld);
-      tr.reqN.delete(ld);
-      tr.reqOff.delete(ld);
+    const trackRec = rawTrackByStaff[st.staff_id];
+    for (const ld of trackRec.leaveDates) {
+      trackRec.reqD.delete(ld);
+      trackRec.reqN.delete(ld);
+      trackRec.reqOff.delete(ld);
     }
-    const uniqueReqSet = new Set([...tr.reqD, ...tr.reqN, ...tr.reqOff]);
-    const leaveDays = tr.leaveDates.size;
+    const uniqueReqSet = new Set([...trackRec.reqD, ...trackRec.reqN, ...trackRec.reqOff]);
+    const leaveDays = trackRec.leaveDates.size;
     const minMetrics = computePersonalMinimumMetrics({
       standardMonthlyHours,
       stdHoursPerDay,
@@ -260,15 +258,15 @@ function analyzeStaffRequestsAndTierTargets({
       deductLeave: pol.deduct_leave_from_min_hours,
       minThresholdMode: pol.min_threshold_mode
     });
-    const maxPossibleWorkShifts = Math.max(0, days.length - tr.lockedOffLikeDates.size);
+    const maxPossibleWorkShifts = Math.max(0, days.length - trackRec.lockedOffLikeDates.size);
     const personalMinShifts = Math.min(maxPossibleWorkShifts, minMetrics.personalMinShifts);
 
     basePerStaff[st.staff_id] = {
       staff: st,
       request_count_total: uniqueReqSet.size,
-      request_count_d: tr.reqD.size,
-      request_count_n: tr.reqN.size,
-      request_count_off: tr.reqOff.size,
+      request_count_d: trackRec.reqD.size,
+      request_count_n: trackRec.reqN.size,
+      request_count_off: trackRec.reqOff.size,
       leave_days: leaveDays,
       leave_deduction_hours: minMetrics.leaveDeductionHours,
       personal_min_hours: minMetrics.personalMinHours,
@@ -283,12 +281,12 @@ function analyzeStaffRequestsAndTierTargets({
   let wardMinPnSlots = 0;
   let wardMaxPnSlots = 0;
   for (const dStr of days) {
-    const dq = dailyQuotaByDate[dStr];
-    if (!dq) continue;
-    wardMinRnSlots += Number(dq.effectiveMinRnD || 0) + Number(dq.effectiveMinRnN || 0);
-    wardMaxRnSlots += Number(dq.effectiveMaxRnD || 0) + Number(dq.effectiveMaxRnN || 0);
-    wardMinPnSlots += Number(dq.effectiveMinPnD || 0) + Number(dq.effectiveMinPnN || 0);
-    wardMaxPnSlots += Number(dq.effectiveMaxPnD || 0) + Number(dq.effectiveMaxPnN || 0);
+    const dailyQuota = dailyQuotaByDate[dStr];
+    if (!dailyQuota) continue;
+    wardMinRnSlots += Number(dailyQuota.effectiveMinRnD || 0) + Number(dailyQuota.effectiveMinRnN || 0);
+    wardMaxRnSlots += Number(dailyQuota.effectiveMaxRnD || 0) + Number(dailyQuota.effectiveMaxRnN || 0);
+    wardMinPnSlots += Number(dailyQuota.effectiveMinPnD || 0) + Number(dailyQuota.effectiveMinPnN || 0);
+    wardMaxPnSlots += Number(dailyQuota.effectiveMaxPnD || 0) + Number(dailyQuota.effectiveMaxPnN || 0);
   }
   const wardMinTotalSlots = wardMinRnSlots + wardMinPnSlots;
   const wardMaxTotalSlots = wardMaxRnSlots + wardMaxPnSlots;
@@ -425,11 +423,8 @@ function analyzeStaffRequestsAndTierTargets({
 }
 
 module.exports = {
-  FAIR_TIER_SETTING_KEY,
-  sanitizeFairTierPolicy,
   loadFairTierPolicy,
   saveFairTierPolicy,
   computeMinShiftsFromHours,
-  matchRequestTier,
   analyzeStaffRequestsAndTierTargets
 };

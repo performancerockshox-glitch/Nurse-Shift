@@ -121,8 +121,8 @@ function checkCrossWardEligibility({
     };
   }
 
-  const sc = String(shiftCode || '').trim().toUpperCase();
-  if (sc !== 'D' && sc !== 'N') {
+  const shiftCodeVal = String(shiftCode || '').trim().toUpperCase();
+  if (shiftCodeVal !== 'D' && shiftCodeVal !== 'N') {
     return {
       valid: false,
       code: 'INVALID_SHIFT_CODE',
@@ -236,8 +236,8 @@ function checkCrossWardEligibility({
       if (s.status !== SWAP_STATUS.PENDING || s.requester_staff_id !== staff.staff_id) return false;
       if (excludeSwapId && s.swap_id === excludeSwapId) return false;
       if (s.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
-        const ds = enumerateDateRange(s.requester_date, s.requester_end_date || s.requester_date);
-        return ds.includes(workDate);
+        const dateList = enumerateDateRange(s.requester_date, s.requester_end_date || s.requester_date);
+        return dateList.includes(workDate);
       }
       if (s.request_type === REQUEST_TYPES.SHIFT_BOOKING || s.request_type === REQUEST_TYPES.CROSS_WARD_SHIFT) {
         return s.requester_date === workDate;
@@ -258,7 +258,7 @@ function checkCrossWardEligibility({
     storage,
     staff,
     workDate,
-    targetShiftCode: sc,
+    targetShiftCode: shiftCodeVal,
     includePendingBookings: true,
     excludeSwapId
   });
@@ -295,7 +295,7 @@ function checkCrossWardEligibility({
       unit: targetUnit,
       staff,
       workDate,
-      targetShiftCode: sc,
+      targetShiftCode: shiftCodeVal,
       isOvertime: false,
       includePendingBookings: false,
       excludeSwapId
@@ -423,10 +423,10 @@ function listOpenCrossWardOpportunities({
       myCellByDate[r.work_date] = r;
     }
     const rStaff = staffMap[r.staff_id];
-    const sc = String(r.shift_code || '').toUpperCase();
-    if (!WORK_SHIFT_CODES.has(sc) || !countsTowardDailyQuota(r, rStaff, headcountPolicy)) continue;
+    const shiftCodeVal = String(r.shift_code || '').toUpperCase();
+    if (!WORK_SHIFT_CODES.has(shiftCodeVal) || !countsTowardDailyQuota(r, rStaff, headcountPolicy)) continue;
     const role = rStaff?.staff_type === 'PN' ? 'PN' : 'RN';
-    const k = `${r.unit_id}|${r.work_date}|${sc}|${role}`;
+    const k = `${r.unit_id}|${r.work_date}|${shiftCodeVal}|${role}`;
     unitDayRoleCount[k] = (unitDayRoleCount[k] || 0) + 1;
   }
 
@@ -464,7 +464,7 @@ function listOpenCrossWardOpportunities({
       if (myCode && EXPLICIT_LEAVE_CODES.has(myCode)) continue;
       if (myCode && OFF_CODES.has(myCode) && !pol.allow_replace_home_off) continue;
 
-      const dq = getEffectiveDailyShiftQuota({
+      const dailyQuota = getEffectiveDailyShiftQuota({
         unit: targetUnit,
         activeStaff: activeUnitStaff,
         dailyOverrideMap,
@@ -474,8 +474,8 @@ function listOpenCrossWardOpportunities({
 
       for (const sc of shiftsToCheck) {
         const isRn = staff.staff_type === 'RN';
-        const minQ = sc === 'D' ? (isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD) : (isRn ? dq.effectiveMinRnN : dq.effectiveMinPnN);
-        const maxQ = sc === 'D' ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD) : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
+        const minQ = sc === 'D' ? (isRn ? dailyQuota.effectiveMinRnD : dailyQuota.effectiveMinPnD) : (isRn ? dailyQuota.effectiveMinRnN : dailyQuota.effectiveMinPnN);
+        const maxQ = sc === 'D' ? (isRn ? dailyQuota.effectiveMaxRnD : dailyQuota.effectiveMaxPnD) : (isRn ? dailyQuota.effectiveMaxRnN : dailyQuota.effectiveMaxPnN);
         const curCount = unitDayRoleCount[`${targetUnit.unit_id}|${iso}|${sc}|${staff.staff_type}`] || 0;
         const remaining = maxQ - curCount;
         if (remaining <= 0) continue;
@@ -574,7 +574,6 @@ module.exports = {
   loadCrossWardPolicy,
   saveCrossWardPolicy,
   getStaffHomeUnitIds,
-  getEffectiveUnitCrossWardRule,
   countMonthlyRestDaysAcrossUnits,
   checkCrossWardEligibility,
   listOpenCrossWardOpportunities,

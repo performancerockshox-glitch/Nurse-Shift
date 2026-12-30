@@ -1366,16 +1366,16 @@ const UNIT_TOPUP_SPECS = [
 let nameSeedIdx = 0;
 for (const spec of UNIT_TOPUP_SPECS) {
   const existingRns = INITIAL_STAFF.filter(s => s.primary_unit_id === spec.unitId && s.staff_type === 'RN').length;
-  for (let n = existingRns + 1; n <= 21; n++) {
-    const numId = spec.rnBase + n;
+  for (let numVal = existingRns + 1; numVal <= 21; numVal++) {
+    const numId = spec.rnBase + numVal;
     const staffId = `RN-${String(numId).padStart(3, '0')}`;
     const fname = EXTRA_THAI_FIRST_NAMES[nameSeedIdx % EXTRA_THAI_FIRST_NAMES.length];
-    const lname = EXTRA_THAI_LAST_NAMES[(nameSeedIdx * 3 + n) % EXTRA_THAI_LAST_NAMES.length];
+    const lname = EXTRA_THAI_LAST_NAMES[(nameSeedIdx * 3 + numVal) % EXTRA_THAI_LAST_NAMES.length];
     nameSeedIdx++;
-    const ladder = n <= Math.max(6, existingRns + 4) ? 'SR_RN' : (n <= 15 ? 'SR_RN' : 'NEW_RN');
+    const ladder = numVal <= Math.max(6, existingRns + 4) ? 'SR_RN' : (numVal <= 15 ? 'SR_RN' : 'NEW_RN');
     INITIAL_STAFF.push({
       staff_id: staffId,
-      employee_code: `EMP-${spec.empBase + n}`,
+      employee_code: `EMP-${spec.empBase + numVal}`,
       prefix: 'พว.',
       first_name: fname,
       last_name: lname,
@@ -1384,34 +1384,34 @@ for (const spec of UNIT_TOPUP_SPECS) {
       license_no: `พย.${1250000 + numId * 17}`,
       license_expiry_date: '2029-12-31',
       primary_unit_id: spec.unitId,
-      phone: `081-${spec.phoneMid}-${String(4100 + n).slice(-4)}`,
+      phone: `081-${spec.phoneMid}-${String(4100 + numVal).slice(-4)}`,
       skills: ladder === 'SR_RN' ? ['In-Charge', ...spec.rnSkills] : spec.rnSkills,
-      is_float_pool: n % 6 === 0,
+      is_float_pool: numVal % 6 === 0,
       status: 'ACTIVE'
     });
   }
 
   const existingPns = INITIAL_STAFF.filter(s => s.primary_unit_id === spec.unitId && s.staff_type === 'PN').length;
-  for (let n = existingPns + 1; n <= 12; n++) {
-    const numId = spec.pnBase + n;
+  for (let numVal = existingPns + 1; numVal <= 12; numVal++) {
+    const numId = spec.pnBase + numVal;
     const staffId = `PN-${String(numId).padStart(3, '0')}`;
     const fname = EXTRA_THAI_FIRST_NAMES[(nameSeedIdx + 5) % EXTRA_THAI_FIRST_NAMES.length];
-    const lname = EXTRA_THAI_LAST_NAMES[(nameSeedIdx * 5 + n) % EXTRA_THAI_LAST_NAMES.length];
+    const lname = EXTRA_THAI_LAST_NAMES[(nameSeedIdx * 5 + numVal) % EXTRA_THAI_LAST_NAMES.length];
     nameSeedIdx++;
     INITIAL_STAFF.push({
       staff_id: staffId,
-      employee_code: `EMP-${spec.empBase + 50 + n}`,
+      employee_code: `EMP-${spec.empBase + 50 + numVal}`,
       prefix: 'ผช.',
       first_name: fname,
       last_name: lname,
       staff_type: 'PN',
-      clinical_ladder: n <= 9 ? 'SR_PN' : 'NEW_PN',
+      clinical_ladder: numVal <= 9 ? 'SR_PN' : 'NEW_PN',
       license_no: '',
       license_expiry_date: null,
       primary_unit_id: spec.unitId,
-      phone: `089-${spec.phoneMid}-${String(4200 + n).slice(-4)}`,
+      phone: `089-${spec.phoneMid}-${String(4200 + numVal).slice(-4)}`,
       skills: spec.pnSkills,
-      is_float_pool: n % 5 === 0,
+      is_float_pool: numVal % 5 === 0,
       status: 'ACTIVE'
     });
   }

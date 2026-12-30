@@ -8,13 +8,13 @@
  *  - ตารางประวัติการส่งอีเมลล่าสุด 20 รายการ (notification_outbox channel='EMAIL')
  */
 (function () {
-  const { esc, isSuperAdminRole } = window.SmartNurseUI;
+  const { esc, isSuperAdminRole, RBAC_ROLES } = window.SmartNurseUI;
   const ROLE_OPTIONS = [
-    { code: 'SUPER_ADMIN', label: 'SUPER_ADMIN' },
-    { code: 'ADMIN', label: 'ADMIN' },
-    { code: 'HEAD_NURSE', label: 'HEAD_NURSE' },
-    { code: 'RN', label: 'RN' },
-    { code: 'PN', label: 'PN' }
+    { code: RBAC_ROLES.SUPER_ADMIN, label: RBAC_ROLES.SUPER_ADMIN },
+    { code: RBAC_ROLES.ADMIN, label: RBAC_ROLES.ADMIN },
+    { code: RBAC_ROLES.HEAD_NURSE, label: RBAC_ROLES.HEAD_NURSE },
+    { code: RBAC_ROLES.RN, label: RBAC_ROLES.RN },
+    { code: RBAC_ROLES.PN, label: RBAC_ROLES.PN }
   ];
 
   let deps = null;
@@ -118,7 +118,7 @@
     if (rolesBox) {
       const selected = new Set(Array.isArray(pol.notify_roles) ? pol.notify_roles : []);
       rolesBox.innerHTML = ROLE_OPTIONS.map(r => `
-        <label class="headcount-ladder-item" style="min-height:36px;">
+        <label class="headcount-ladder-item u-min-height-36px-9efc">
           <input type="checkbox" data-la-role="${esc(r.code)}" ${selected.has(r.code) ? 'checked' : ''} />
           <span><strong>${esc(r.label)}</strong></span>
         </label>
@@ -139,11 +139,11 @@
     const tbody = document.getElementById('la-recent-logs-tbody');
     if (!tbody) return;
     if (!Array.isArray(lastAlerts) || lastAlerts.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">ยังไม่มีประวัติการส่งอีเมลแจ้งเตือน</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="u-text-align-center-91a8 u-color-hex-64748b-0640 u-padding-14px-8ebc">ยังไม่มีประวัติการส่งอีเมลแจ้งเตือน</td></tr>`;
       return;
     }
     tbody.innerHTML = lastAlerts.map(row => {
-      const p = row.payload || {};
+      const payloadObj = row.payload || {};
       const statusBadge = row.status === 'SENT'
         ? '<span class="kpi-pill ok">ส่งแล้ว</span>'
         : (row.status === 'FAILED'
@@ -154,12 +154,12 @@
         : (row.event_type === 'USER_LOGIN_ALERT_TEST' ? 'ทดสอบ' : 'Login สำเร็จ');
       return `
         <tr>
-          <td style="white-space:nowrap;">${esc(p.occurred_at_thai || row.created_at || '-')}</td>
+          <td class="u-white-space-nowrap-86ab">${esc(payloadObj.occurred_at_thai || row.created_at || '-')}</td>
           <td>${esc(evtLabel)}</td>
-          <td><strong>${esc(p.display_name || p.username || '-')}</strong>${p.rbac_role ? ` <small style="color:#64748b;">(${esc(p.rbac_role)})</small>` : ''}</td>
-          <td>${esc(p.source_channel || '-')}</td>
-          <td style="white-space:nowrap;">${esc(p.ip_address || '-')}</td>
-          <td style="text-align:center;">${statusBadge}${row.status === 'FAILED' && row.last_error ? `<div style="font-size:10.5px; color:#dc2626; margin-top:2px; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(row.last_error)}">${esc(row.last_error)}</div>` : ''}</td>
+          <td><strong>${esc(payloadObj.display_name || payloadObj.username || '-')}</strong>${payloadObj.rbac_role ? ` <small class="u-color-hex-64748b-0640">(${esc(payloadObj.rbac_role)})</small>` : ''}</td>
+          <td>${esc(payloadObj.source_channel || '-')}</td>
+          <td class="u-white-space-nowrap-86ab">${esc(payloadObj.ip_address || '-')}</td>
+          <td class="u-text-align-center-91a8">${statusBadge}${row.status === 'FAILED' && row.last_error ? `<div class="u-font-size-10-5px-4ade u-color-hex-dc2626-2056 u-margin-top-2px-7a21 u-max-width-180px-532b u-overflow-hidden-6982 u-text-overflow-ellipsis-2bf1 u-white-space-nowrap-86ab" title="${esc(row.last_error)}">${esc(row.last_error)}</div>` : ''}</td>
         </tr>
       `;
     }).join('');

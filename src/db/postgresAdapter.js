@@ -18,15 +18,15 @@ const RETRYABLE_PG_CODES = new Set(['40001', '40P01']);
 function toIsoTs(val, fallbackIso = null) {
   if (!val) return fallbackIso;
   if (val instanceof Date) return val.toISOString();
-  const s = String(val).trim();
-  return s || fallbackIso;
+  const strVal = String(val).trim();
+  return strVal || fallbackIso;
 }
 
 function toDateStr(val, fallback = null) {
   if (!val) return fallback;
   if (val instanceof Date) return val.toISOString().slice(0, 10);
-  const s = String(val).trim();
-  return s ? s.slice(0, 10) : fallback;
+  const strVal = String(val).trim();
+  return strVal ? strVal.slice(0, 10) : fallback;
 }
 
 function toJsonString(val, emptyFallback = '{}') {
@@ -55,9 +55,9 @@ function numOrNull(v) {
 
 function safeBigIntOrNull(v) {
   if (v === null || v === undefined || v === '') return null;
-  const n = Number(v);
-  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) return null;
-  return n;
+  const numVal = Number(v);
+  if (!Number.isFinite(numVal) || !Number.isInteger(numVal) || numVal <= 0) return null;
+  return numVal;
 }
 
 function buildPgPoolConfig(options = {}) {
@@ -461,7 +461,7 @@ const TABLE_SPECS = [
     columns: [
       'auth_id', 'staff_id', 'sap_id', 'username', 'display_name',
       'password_hash', 'pin_hash', 'rbac_role', 'abac_unit_scope_json',
-      'failed_attempts', 'locked_until', 'last_login_at', 'is_active', 'created_at', 'updated_at'
+      'failed_attempts', 'locked_until', 'last_login_at', 'avatar_data_url', 'is_active', 'created_at', 'updated_at'
     ],
     jsonbCols: new Set(['abac_unit_scope_json']),
     extractFromMem(mem) {
@@ -483,6 +483,7 @@ const TABLE_SPECS = [
           failed_attempts: Number(u.failed_attempts || 0),
           locked_until: toIsoTs(u.locked_until, null),
           last_login_at: toIsoTs(u.last_login_at, null),
+          avatar_data_url: String(u.avatar_data_url || ''),
           is_active: u.is_active !== false,
           created_at: toIsoTs(u.created_at, nowIso),
           updated_at: toIsoTs(u.updated_at, nowIso)
@@ -503,6 +504,7 @@ const TABLE_SPECS = [
         failed_attempts: Number(r.failed_attempts || 0),
         locked_until: toIsoTs(r.locked_until, null),
         last_login_at: toIsoTs(r.last_login_at, null),
+        avatar_data_url: String(r.avatar_data_url || ''),
         is_active: Boolean(r.is_active),
         created_at: toIsoTs(r.created_at),
         updated_at: toIsoTs(r.updated_at)
@@ -623,8 +625,8 @@ const TABLE_SPECS = [
     applyToMem(mem, rows) {
       const next = {};
       for (const r of rows) {
-        const wd = toDateStr(r.work_date);
-        next[`${r.unit_id}::${wd}`] = {
+        const workDateIso = toDateStr(r.work_date);
+        next[`${r.unit_id}::${workDateIso}`] = {
           min_rn_day: numOrNull(r.min_rn_day),
           max_rn_day: numOrNull(r.max_rn_day),
           min_pn_day: numOrNull(r.min_pn_day),
@@ -1276,6 +1278,7 @@ class PostgresAdapter {
     try {
       await client.query(schemaSql);
       await client.query('ALTER TABLE m_nursing_staff ADD COLUMN IF NOT EXISTS count_in_shift_quota BOOLEAN DEFAULT NULL');
+      await client.query("ALTER TABLE sys_users_auth ADD COLUMN IF NOT EXISTS avatar_data_url TEXT NOT NULL DEFAULT ''");
       await client.query('CREATE INDEX IF NOT EXISTS idx_pg_swaps_requester_date ON nurse_shift_swap_requests (requester_staff_id, requester_date)');
       // Idempotent 7-Level Clinical Ladder SSOT Migration (HEAD, SR_RN, RN, NEW_RN, SR_PN, PN, NEW_PN)
       await client.query("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'RN4', 'RN3')");
@@ -1628,10 +1631,10 @@ class PostgresAdapter {
     if (this.listenClient) {
       try {
         await this.listenClient.query(`UNLISTEN ${NOTIFY_CHANNEL}`);
-      } catch (e) {}
+      } catch (unlistenErr) { /* connection may already be closed during shutdown */ }
       try {
         this.listenClient.release();
-      } catch (e) {}
+      } catch (releaseErr) { /* release is best-effort during shutdown */ }
       this.listenClient = null;
     }
     if (this.pool && this._ownsPool) {
@@ -1644,6 +1647,5 @@ class PostgresAdapter {
 module.exports = {
   PostgresAdapter,
   TABLE_SPECS,
-  NOTIFY_CHANNEL,
-  buildPgPoolConfig
+  NOTIFY_CHANNEL
 };

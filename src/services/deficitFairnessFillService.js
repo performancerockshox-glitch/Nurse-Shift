@@ -23,6 +23,7 @@ const {
 const {
   OFF_CODES,
   WORK_SHIFT_CODES,
+  SWAP_STATUS,
   REQUEST_TYPES,
   SETTING_KEYS,
   SYSTEM_NOTES,
@@ -40,7 +41,6 @@ const {
   analyzeStaffRequestsAndTierTargets
 } = require('./fairTierPolicyService');
 
-const DAY_ONLY_SETTING_KEY = SETTING_KEYS.DEFICIT_DAY_ONLY_STAFF;
 const AUTO_FILL_PREFIX = SYSTEM_NOTES.AUTO_FILL_PREFIX;
 const HM_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -48,13 +48,13 @@ function buildShortDayShiftWindow(remHours) {
   const safeHrs = Math.max(0.5, Math.min(11.5, Math.round(Number(remHours) * 100) / 100));
   const startTotalMins = 7 * 60; // เริ่มกะเช้า 07:00 น.
   const endTotalMins = startTotalMins + Math.round(safeHrs * 60);
-  const hh = String(Math.floor(endTotalMins / 60) % 24).padStart(2, '0');
-  const mm = String(endTotalMins % 60).padStart(2, '0');
+  const hoursPad = String(Math.floor(endTotalMins / 60) % 24).padStart(2, '0');
+  const minutesPad = String(endTotalMins % 60).padStart(2, '0');
   const hrsLabel = Number.isInteger(safeHrs) ? String(safeHrs) : String(safeHrs);
   return {
     hours: safeHrs,
     start: '07:00',
-    end: `${hh}:${mm}`,
+    end: `${hoursPad}:${minutesPad}`,
     label: `D${hrsLabel}`
   };
 }
@@ -63,7 +63,7 @@ function loadPersistedDayOnlyStaffSet(storage) {
   try {
     if (!storage || typeof storage.getSettingsMap !== 'function') return new Set();
     const map = storage.getSettingsMap();
-    const raw = map?.[DAY_ONLY_SETTING_KEY];
+    const raw = map?.[SETTING_KEYS.DEFICIT_DAY_ONLY_STAFF];
     if (!raw) return new Set();
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? new Set(arr.map(x => String(x || '').trim()).filter(Boolean)) : new Set();
@@ -76,7 +76,7 @@ function savePersistedDayOnlyStaffSet(storage, staffIds = []) {
   if (!storage || typeof storage.setSetting !== 'function') return [];
   const clean = Array.from(new Set((staffIds || []).map(x => String(x || '').trim()).filter(Boolean)));
   storage.setSetting(
-    DAY_ONLY_SETTING_KEY,
+    SETTING_KEYS.DEFICIT_DAY_ONLY_STAFF,
     JSON.stringify(clean),
     'รายชื่อบุคลากรที่ยกเว้นสมดุล D:N (ขึ้นเฉพาะเวรเช้า D อย่างเดียว)'
   );
@@ -130,14 +130,14 @@ function buildHistoricalAndRequestProfiles({ storage, unit, staffList, monthStar
   }
 
   for (const sw of allUnitSwaps) {
-    if (sw.status === 'CANCELLED' || sw.status === 'REJECTED') continue;
+    if (sw.status === SWAP_STATUS.CANCELLED || sw.status === SWAP_STATUS.REJECTED) continue;
     const bucket = rawByStaff[sw.requester_staff_id];
     if (!bucket || !sw.requester_date) continue;
     if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
-      const sc = String(sw.requester_shift_code || '').toUpperCase();
+      const shiftCodeVal = String(sw.requester_shift_code || '').toUpperCase();
       const dow = new Date(`${sw.requester_date}T00:00:00Z`).getUTCDay();
-      if (sc === 'D') bucket.bookDCount++;
-      if (sc === 'N') bucket.bookNCount++;
+      if (shiftCodeVal === 'D') bucket.bookDCount++;
+      if (shiftCodeVal === 'N') bucket.bookNCount++;
       if (!Number.isNaN(dow)) bucket.workDowCounts[dow] += 2; // น้ำหนักคำขอจองโดยตรงสูงกว่าประวัติปกติ
     } else if (sw.request_type === REQUEST_TYPES.PRE_OFF_REQUEST) {
       const range = enumerateDateRange(sw.requester_date, sw.requester_end_date || sw.requester_date).slice(0, 10);
@@ -225,16 +225,16 @@ function canSafelyPlaceSimulatedShift({
   // 1. ตรวจเพดานโควตากะสูงสุดของวันนั้นแยกสายวิชาชีพ (RN / PN) และโควตารวมของกะ
   // (บุคลากรที่ไม่นับเป็นอัตรากำลังจะไม่ถูกจำกัดโดยเพดาน Max รายวันของวอร์ด)
   let exceedsWardQuota = false;
-  const dq = dailyQuotaByDate[dStr];
+  const dailyQuota = dailyQuotaByDate[dStr];
   const dayCount = simDayCounts[dStr];
-  if (countsInShiftQuota && dq && dayCount) {
+  if (countsInShiftQuota && dailyQuota && dayCount) {
     const isRn = staff.staff_type === 'RN';
     const curRoleCount = shiftCode === 'D'
       ? (isRn ? dayCount.D.rn : dayCount.D.pn)
       : (isRn ? dayCount.N.rn : dayCount.N.pn);
     const maxRoleCount = shiftCode === 'D'
-      ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD)
-      : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
+      ? (isRn ? dailyQuota.effectiveMaxRnD : dailyQuota.effectiveMaxPnD)
+      : (isRn ? dailyQuota.effectiveMaxRnN : dailyQuota.effectiveMaxPnN);
     if (curRoleCount + 1 > maxRoleCount) {
       if (!allowExceedQuota) return { ok: false, reason: 'โควตากะเต็มเพดาน Max' };
       exceedsWardQuota = true;
@@ -242,13 +242,13 @@ function canSafelyPlaceSimulatedShift({
     const curTotal = shiftCode === 'D'
       ? (dayCount.D.rn + dayCount.D.pn)
       : (dayCount.N.rn + dayCount.N.pn);
-    const shiftQuota = shiftCode === 'D' ? dq.quotaD : dq.quotaN;
+    const shiftQuota = shiftCode === 'D' ? dailyQuota.quotaD : dailyQuota.quotaN;
     if (curTotal + 1 > shiftQuota) {
       if (!allowExceedQuota) return { ok: false, reason: 'โควตารวมของกะเต็ม' };
       exceedsWardQuota = true;
     }
     if (!isRn) {
-      const effectiveMinRn = shiftCode === 'D' ? dq.effectiveMinRnD : dq.effectiveMinRnN;
+      const effectiveMinRn = shiftCode === 'D' ? dailyQuota.effectiveMinRnD : dailyQuota.effectiveMinRnN;
       const maxPnSlots = Math.max(0, shiftQuota - effectiveMinRn);
       if (curRoleCount + 1 > maxPnSlots) {
         if (!allowExceedQuota) return { ok: false, reason: 'ต้องสงวนโควตาให้ RN ขั้นต่ำ' };
@@ -264,13 +264,13 @@ function canSafelyPlaceSimulatedShift({
   const dp2 = addDaysIso(dStr, 2);
   const dp3 = addDaysIso(dStr, 3);
 
-  const at = (d) => (d === dStr ? shiftCode : getSimShift(d));
+  const simShiftAt = (d) => (d === dStr ? shiftCode : getSimShift(d));
 
   // 2. ห้าม ND (ชน 24 ชม.) เด็ดขาด
-  if (shiftCode === 'D' && at(dm1) === 'N') {
+  if (shiftCode === 'D' && simShiftAt(dm1) === 'N') {
     return { ok: false, reason: 'ชนเวร ND 24 ชม.' };
   }
-  if (shiftCode === 'N' && at(dp1) === 'D') {
+  if (shiftCode === 'N' && simShiftAt(dp1) === 'D') {
     return { ok: false, reason: 'ชนเวร ND 24 ชม.' };
   }
 
@@ -282,23 +282,23 @@ function canSafelyPlaceSimulatedShift({
     [dStr, dp1, dp2, dp3]
   ];
   for (const [q1, q2, q3, q4] of quads) {
-    if (at(q1) === 'D' && at(q2) === 'D' && at(q3) === 'D' && at(q4) === 'D') {
+    if (simShiftAt(q1) === 'D' && simShiftAt(q2) === 'D' && simShiftAt(q3) === 'D' && simShiftAt(q4) === 'D') {
       return { ok: false, reason: 'เกิน D 3 วันติด' };
     }
-    if (at(q1) === 'N' && at(q2) === 'N' && at(q3) === 'N' && at(q4) === 'N') {
+    if (simShiftAt(q1) === 'N' && simShiftAt(q2) === 'N' && simShiftAt(q3) === 'N' && simShiftAt(q4) === 'N') {
       return { ok: false, reason: 'เกิน N 3 คืนติด' };
     }
   }
 
   // 4. ห้ามเวรทำงานรวมต่อเนื่องเกิน 5 เวรติด (ไม่สร้าง DDDNNN 6 เวรติด)
   let backWork = 0;
-  for (let s = 1; s <= 6; s++) {
-    if (WORK_SHIFT_CODES.has(at(addDaysIso(dStr, -s)))) backWork++;
+  for (let staffItem = 1; staffItem <= 6; staffItem++) {
+    if (WORK_SHIFT_CODES.has(simShiftAt(addDaysIso(dStr, -staffItem)))) backWork++;
     else break;
   }
   let fwdWork = 0;
-  for (let s = 1; s <= 6; s++) {
-    if (WORK_SHIFT_CODES.has(at(addDaysIso(dStr, s)))) fwdWork++;
+  for (let staffItem = 1; staffItem <= 6; staffItem++) {
+    if (WORK_SHIFT_CODES.has(simShiftAt(addDaysIso(dStr, staffItem)))) fwdWork++;
     else break;
   }
   if (backWork + 1 + fwdWork > RULES.PREFERRED_MAX_CONSECUTIVE_SHIFTS) {
@@ -308,15 +308,15 @@ function canSafelyPlaceSimulatedShift({
   // ตรวจสอบว่าทำให้เกิด N_D (N -> ว่าง/หยุด 1 วัน -> D) หรือไม่ (เพื่อให้คะแนนติดลบหลีกเลี่ยงในรอบปกติ)
   const isOffLike = (c) => !c || OFF_CODES.has(c) || !WORK_SHIFT_CODES.has(c);
   const createsNxd =
-    (shiftCode === 'D' && at(dm2) === 'N' && isOffLike(at(dm1))) ||
-    (shiftCode === 'N' && isOffLike(at(dp1)) && at(dp2) === 'D');
+    (shiftCode === 'D' && simShiftAt(dm2) === 'N' && isOffLike(simShiftAt(dm1))) ||
+    (shiftCode === 'N' && isOffLike(simShiftAt(dp1)) && simShiftAt(dp2) === 'D');
 
   // ตรวจสอบจังหวะทรงเวรมาตรฐานที่น่าทำงาน (DN, DDN, DNN, DDDNN)
   const createsSmoothTransition =
-    (shiftCode === 'N' && at(dm1) === 'D') ||
-    (shiftCode === 'D' && at(dm1) === 'D' && at(dm2) !== 'D') ||
-    (shiftCode === 'N' && at(dm1) === 'N' && at(dm2) !== 'N') ||
-    (shiftCode === 'D' && at(dp1) === 'N');
+    (shiftCode === 'N' && simShiftAt(dm1) === 'D') ||
+    (shiftCode === 'D' && simShiftAt(dm1) === 'D' && simShiftAt(dm2) !== 'D') ||
+    (shiftCode === 'N' && simShiftAt(dm1) === 'N' && simShiftAt(dm2) !== 'N') ||
+    (shiftCode === 'D' && simShiftAt(dp1) === 'N');
 
   return {
     ok: true,
@@ -390,11 +390,11 @@ function scoreCandidateShiftOption({
 
   // 2) คะแนนความต้องการอัตรากำลังของหอผู้ป่วยในวันนั้น
   const isRn = staff.staff_type === 'RN';
-  const dq = dailyQuotaByDate[dStr];
-  const dc = simDayCounts[dStr];
-  const curRole = shiftCode === 'D' ? (isRn ? dc.D.rn : dc.D.pn) : (isRn ? dc.N.rn : dc.N.pn);
-  const minRole = shiftCode === 'D' ? (isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD) : (isRn ? dq.effectiveMinRnN : dq.effectiveMinPnN);
-  const maxRole = shiftCode === 'D' ? (isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD) : (isRn ? dq.effectiveMaxRnN : dq.effectiveMaxPnN);
+  const dailyQuota = dailyQuotaByDate[dStr];
+  const dayCountRec = simDayCounts[dStr];
+  const curRole = shiftCode === 'D' ? (isRn ? dayCountRec.D.rn : dayCountRec.D.pn) : (isRn ? dayCountRec.N.rn : dayCountRec.N.pn);
+  const minRole = shiftCode === 'D' ? (isRn ? dailyQuota.effectiveMinRnD : dailyQuota.effectiveMinPnD) : (isRn ? dailyQuota.effectiveMinRnN : dailyQuota.effectiveMinPnN);
+  const maxRole = shiftCode === 'D' ? (isRn ? dailyQuota.effectiveMaxRnD : dailyQuota.effectiveMaxPnD) : (isRn ? dailyQuota.effectiveMaxRnN : dailyQuota.effectiveMaxPnN);
 
   if (!stState.countsInShiftQuota) {
     score += 10;
@@ -542,7 +542,7 @@ function previewDeficitAndFairnessFill({
   }
 
   if (respectPendingRequests && typeof storage.getSwaps === 'function') {
-    const unitPendingSwaps = storage.getSwaps(unit.unit_id).filter(sw => sw.status === 'PENDING');
+    const unitPendingSwaps = storage.getSwaps(unit.unit_id).filter(sw => sw.status === SWAP_STATUS.PENDING);
     for (const sw of unitPendingSwaps) {
       const sid = sw.requester_staff_id;
       if (!lockedDatesByStaff[sid]) continue;
@@ -554,12 +554,12 @@ function previewDeficitAndFairnessFill({
           }
         }
       } else if (sw.request_type === REQUEST_TYPES.SHIFT_BOOKING) {
-        const d = sw.requester_date;
-        const sc = String(sw.requester_shift_code || '').toUpperCase();
-        if (d >= monthStart && d <= monthEnd && !lockedDatesByStaff[sid].has(d) && (sc === 'D' || sc === 'N')) {
-          lockedDatesByStaff[sid].add(d);
-          simGrid[sid][d] = sc;
-          pendingBookByStaff[sid].push({ date: d, shift_code: sc });
+        const dayItem = sw.requester_date;
+        const shiftCodeVal = String(sw.requester_shift_code || '').toUpperCase();
+        if (dayItem >= monthStart && dayItem <= monthEnd && !lockedDatesByStaff[sid].has(dayItem) && (shiftCodeVal === 'D' || shiftCodeVal === 'N')) {
+          lockedDatesByStaff[sid].add(dayItem);
+          simGrid[sid][dayItem] = shiftCodeVal;
+          pendingBookByStaff[sid].push({ date: dayItem, shift_code: shiftCodeVal });
         }
       }
     }
@@ -582,12 +582,12 @@ function previewDeficitAndFairnessFill({
     };
     for (const st of staffList) {
       if (!isStaffCountedInShiftQuota(st, shiftHeadcountPolicy)) continue;
-      const sc = simGrid[st.staff_id][dStr];
-      if (sc === 'D' || sc === 'N') {
+      const shiftCodeVal = simGrid[st.staff_id][dStr];
+      if (shiftCodeVal === 'D' || shiftCodeVal === 'N') {
         const cellObj = evalRes.cellMap?.[st.staff_id]?.[dStr];
         if (cellObj && !countsTowardDailyQuota(cellObj, st, shiftHeadcountPolicy)) continue;
-        if (st.staff_type === 'RN') simDayCounts[dStr][sc].rn++;
-        else simDayCounts[dStr][sc].pn++;
+        if (st.staff_type === 'RN') simDayCounts[dStr][shiftCodeVal].rn++;
+        else simDayCounts[dStr][shiftCodeVal].pn++;
       }
     }
   }
@@ -922,11 +922,11 @@ function previewDeficitAndFairnessFill({
         if (!safe.ok) continue;
 
         const dow = new Date(`${dStr}T00:00:00Z`).getUTCDay();
-        const dq = dailyQuotaByDate[dStr];
-        const dc = simDayCounts[dStr];
-        const curRole = isRn ? dc.D.rn : dc.D.pn;
-        const minRole = isRn ? dq.effectiveMinRnD : dq.effectiveMinPnD;
-        const maxRole = isRn ? dq.effectiveMaxRnD : dq.effectiveMaxPnD;
+        const dailyQuota = dailyQuotaByDate[dStr];
+        const dayCountRec = simDayCounts[dStr];
+        const curRole = isRn ? dayCountRec.D.rn : dayCountRec.D.pn;
+        const minRole = isRn ? dailyQuota.effectiveMinRnD : dailyQuota.effectiveMinPnD;
+        const maxRole = isRn ? dailyQuota.effectiveMaxRnD : dailyQuota.effectiveMaxPnD;
 
         let score = 0;
         if (curRole < minRole) score += 68 + (minRole - curRole) * 6;
@@ -987,16 +987,16 @@ function previewDeficitAndFairnessFill({
 
   // สรุปผลรายบุคคลเพื่อส่งให้ UI แสดงตารางเปรียบเทียบอย่างโปร่งใส
   const staffProposals = staffList.map(st => {
-    const s = staffStates[st.staff_id];
-    const addedSorted = [...s.addedShifts].sort((a, b) => a.work_date.localeCompare(b.work_date));
-    const beforeDiff = s.beforeD - s.beforeN;
-    const afterDiff = s.simD - s.simN;
-    const beforeFair = classifyDnFairnessStatus(beforeDiff, idealSpread, clampedSpread, s.isDayOnly);
-    const afterFair = classifyDnFairnessStatus(afterDiff, idealSpread, clampedSpread, s.isDayOnly);
-    const ti = s.tierInfo || null;
+    const staffItem = staffStates[st.staff_id];
+    const addedSorted = [...staffItem.addedShifts].sort((a, b) => a.work_date.localeCompare(b.work_date));
+    const beforeDiff = staffItem.beforeD - staffItem.beforeN;
+    const afterDiff = staffItem.simD - staffItem.simN;
+    const beforeFair = classifyDnFairnessStatus(beforeDiff, idealSpread, clampedSpread, staffItem.isDayOnly);
+    const afterFair = classifyDnFairnessStatus(afterDiff, idealSpread, clampedSpread, staffItem.isDayOnly);
+    const tierMeta = staffItem.tierInfo || null;
     const proposedOtCount = addedSorted.filter(x => x.is_overtime).length;
-    const afterShiftsCount = s.simD + s.simN;
-    const afterTotalOtShifts = Math.max(0, afterShiftsCount - s.personalMinShifts);
+    const afterShiftsCount = staffItem.simD + staffItem.simN;
+    const afterTotalOtShifts = Math.max(0, afterShiftsCount - staffItem.personalMinShifts);
 
     return {
       staff_id: st.staff_id,
@@ -1004,58 +1004,58 @@ function previewDeficitAndFairnessFill({
       full_name: st.full_name,
       staff_type: st.staff_type,
       clinical_ladder: st.clinical_ladder || '',
-      counts_in_shift_quota: s.countsInShiftQuota,
-      skipped_by_headcount_policy: Boolean(s.skippedByHeadcountPolicy),
-      is_day_only: s.isDayOnly,
-      is_explicit_day_only: s.isExplicitDayOnly,
-      request_tier: ti ? {
-        tier_id: ti.tier_id,
-        tier_index: ti.tier_index,
-        tier_label_th: ti.tier_label_th,
-        request_count_total: ti.request_count_total,
-        request_count_d: ti.request_count_d,
-        request_count_n: ti.request_count_n,
-        request_count_off: ti.request_count_off,
-        leave_days: ti.leave_days,
-        leave_deduction_hours: ti.leave_deduction_hours,
-        personal_min_hours: ti.personal_min_hours,
-        personal_min_shifts: ti.personal_min_shifts,
-        tier_bonus_shifts: ti.tier_bonus_shifts,
-        target_shifts: ti.target_shifts,
-        expected_ot_shifts: ti.expected_ot_shifts
+      counts_in_shift_quota: staffItem.countsInShiftQuota,
+      skipped_by_headcount_policy: Boolean(staffItem.skippedByHeadcountPolicy),
+      is_day_only: staffItem.isDayOnly,
+      is_explicit_day_only: staffItem.isExplicitDayOnly,
+      request_tier: tierMeta ? {
+        tier_id: tierMeta.tier_id,
+        tier_index: tierMeta.tier_index,
+        tier_label_th: tierMeta.tier_label_th,
+        request_count_total: tierMeta.request_count_total,
+        request_count_d: tierMeta.request_count_d,
+        request_count_n: tierMeta.request_count_n,
+        request_count_off: tierMeta.request_count_off,
+        leave_days: tierMeta.leave_days,
+        leave_deduction_hours: tierMeta.leave_deduction_hours,
+        personal_min_hours: tierMeta.personal_min_hours,
+        personal_min_shifts: tierMeta.personal_min_shifts,
+        tier_bonus_shifts: tierMeta.tier_bonus_shifts,
+        target_shifts: tierMeta.target_shifts,
+        expected_ot_shifts: tierMeta.expected_ot_shifts
       } : null,
-      personal_min_hours: s.personalMinHours,
-      personal_min_shifts: s.personalMinShifts,
-      target_shifts: s.targetShiftsCount,
-      target_hours: s.targetHours,
-      before_shifts: s.beforeWorkShifts,
+      personal_min_hours: staffItem.personalMinHours,
+      personal_min_shifts: staffItem.personalMinShifts,
+      target_shifts: staffItem.targetShiftsCount,
+      target_hours: staffItem.targetHours,
+      before_shifts: staffItem.beforeWorkShifts,
       after_shifts: afterShiftsCount,
       proposed_ot_shifts: proposedOtCount,
       after_ot_shifts: afterTotalOtShifts,
-      before_hours: s.beforeHours,
-      base_table_hours: s.baseTableHours,
-      pending_hours_counted: s.pendingHoursCounted,
-      shortfall_hours_before: Math.max(0, s.targetHours - s.beforeHours),
-      shifts_needed: s.shiftsNeeded,
-      after_hours: s.simHours,
-      shortfall_hours_after: Math.max(0, s.targetHours - s.simHours),
-      before_d: s.beforeD,
-      before_n: s.beforeN,
+      before_hours: staffItem.beforeHours,
+      base_table_hours: staffItem.baseTableHours,
+      pending_hours_counted: staffItem.pendingHoursCounted,
+      shortfall_hours_before: Math.max(0, staffItem.targetHours - staffItem.beforeHours),
+      shifts_needed: staffItem.shiftsNeeded,
+      after_hours: staffItem.simHours,
+      shortfall_hours_after: Math.max(0, staffItem.targetHours - staffItem.simHours),
+      before_d: staffItem.beforeD,
+      before_n: staffItem.beforeN,
       before_dn_diff: beforeDiff,
       before_fairness: beforeFair,
-      after_d: s.simD,
-      after_n: s.simN,
+      after_d: staffItem.simD,
+      after_n: staffItem.simN,
       after_dn_diff: afterDiff,
       after_fairness: afterFair,
       history: {
-        prev_d: s.hist?.prev_d || 0,
-        prev_n: s.hist?.prev_n || 0,
-        prev_diff: s.hist?.prev_diff || 0,
-        night_comp_credit: s.hist?.night_comp_credit || 0
+        prev_d: staffItem.hist?.prev_d || 0,
+        prev_n: staffItem.hist?.prev_n || 0,
+        prev_diff: staffItem.hist?.prev_diff || 0,
+        night_comp_credit: staffItem.hist?.night_comp_credit || 0
       },
       proposed_shifts: addedSorted,
-      unfilled_shifts_count: s.unfilledCount,
-      unfilled_reason: s.unfilledReason
+      unfilled_shifts_count: staffItem.unfilledCount,
+      unfilled_reason: staffItem.unfilledReason
     };
   });
 
@@ -1171,15 +1171,15 @@ function applyDeficitAndFairnessFill({
     const staffId = String(item?.staff_id || '').trim();
     const workDate = String(item?.work_date || '').trim();
     const shiftCode = String(item?.shift_code || '').trim().toUpperCase();
-    const st = staffMap[staffId];
-    if (!st || !validDaySet.has(workDate) || (shiftCode !== 'D' && shiftCode !== 'N')) continue;
+    const staffRec = staffMap[staffId];
+    if (!staffRec || !validDaySet.has(workDate) || (shiftCode !== 'D' && shiftCode !== 'N')) continue;
 
     // SSOT Defense-in-Depth: ห้าม Auto-Fill ลงกะให้บุคลากรที่ไม่นับเป็นอัตรากำลังเสมอ
-    if (!isStaffCountedInShiftQuota(st, shiftHeadcountPolicy)) {
+    if (!isStaffCountedInShiftQuota(staffRec, shiftHeadcountPolicy)) {
       skippedRuleConflictCount++;
       skippedConflicts.push({
         staff_id: staffId,
-        full_name: st.full_name,
+        full_name: staffRec.full_name,
         work_date: workDate,
         shift_code: shiftCode,
         code: 'SKIPPED_NON_HEADCOUNT_POLICY',
@@ -1197,7 +1197,7 @@ function applyDeficitAndFairnessFill({
     // ตรวจกฎความปลอดภัยและโควตารายวันอีกครั้งก่อนเขียนลง DB (กันกรณีผู้ใช้ปรับสลับ D/N ในหน้า Preview แล้วชน ND หรือเกินเพดาน)
     const ruleCheck = checkSingleAssignmentRules({
       storage,
-      staff: st,
+      staff: staffRec,
       workDate,
       targetShiftCode: shiftCode,
       allowSystemNxd: true,
@@ -1207,7 +1207,7 @@ function applyDeficitAndFairnessFill({
       skippedRuleConflictCount++;
       skippedConflicts.push({
         staff_id: staffId,
-        full_name: st.full_name,
+        full_name: staffRec.full_name,
         work_date: workDate,
         shift_code: shiftCode,
         code: ruleCheck.code,
@@ -1222,7 +1222,7 @@ function applyDeficitAndFairnessFill({
     const quotaCheck = checkShiftTotalQuotaRule({
       storage,
       unit,
-      staff: st,
+      staff: staffRec,
       workDate,
       targetShiftCode: shiftCode,
       isOvertime: itemIsOt,
@@ -1232,7 +1232,7 @@ function applyDeficitAndFairnessFill({
       skippedRuleConflictCount++;
       skippedConflicts.push({
         staff_id: staffId,
-        full_name: st.full_name,
+        full_name: staffRec.full_name,
         work_date: workDate,
         shift_code: shiftCode,
         code: quotaCheck.code,
@@ -1242,7 +1242,7 @@ function applyDeficitAndFairnessFill({
     }
 
     const defaultDutyRole = unit.unit_type === 'OPD'
-      ? (st.staff_type === 'RN' ? 'TRIAGE' : 'ROOM_ASSIST')
+      ? (staffRec.staff_type === 'RN' ? 'TRIAGE' : 'ROOM_ASSIST')
       : 'BEDSIDE';
     const rawCStart = String(item?.custom_start_time || '').trim();
     const rawCEnd = String(item?.custom_end_time || '').trim();
@@ -1271,7 +1271,7 @@ function applyDeficitAndFairnessFill({
     appliedCount++;
     appliedItems.push({
       staff_id: staffId,
-      full_name: st.full_name,
+      full_name: staffRec.full_name,
       work_date: workDate,
       shift_code: shiftCode,
       is_overtime: itemIsOt,
@@ -1316,11 +1316,9 @@ function undoDeficitAndFairnessFill({ storage, unit, monthStr }) {
 
 module.exports = {
   AUTO_FILL_PREFIX,
-  loadPersistedDayOnlyStaffSet,
   savePersistedDayOnlyStaffSet,
   loadFairTierPolicy,
   saveFairTierPolicy,
-  classifyDnFairnessStatus,
   previewDeficitAndFairnessFill,
   applyDeficitAndFairnessFill,
   undoDeficitAndFairnessFill

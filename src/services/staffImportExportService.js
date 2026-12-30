@@ -52,21 +52,21 @@ const CLINICAL_LADDER_OPTIONS = CLINICAL_LADDER_CATALOG;
 const normalizeClinicalLadder = normalizeClinicalLadderCode;
 
 function colIndexToLetters(idx) {
-  let n = idx + 1;
+  let numVal = idx + 1;
   let out = '';
-  while (n > 0) {
-    const rem = (n - 1) % 26;
+  while (numVal > 0) {
+    const rem = (numVal - 1) % 26;
     out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
+    numVal = Math.floor((numVal - 1) / 26);
   }
   return out;
 }
 
 function estimateExcelColWidth(text, isHeader = false) {
-  const s = String(text ?? '');
-  if (!s) return 10;
+  const strVal = String(text ?? '');
+  if (!strVal) return 10;
   // ตัดสระบน/ล่างและวรรณยุกต์ภาษาไทยที่ไม่กินความกว้างแนวนอน
-  const visible = s.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '');
+  const visible = strVal.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '');
   let visualLen = 0;
   for (const ch of visible) {
     visualLen += /[\u0E00-\u0E7F]/.test(ch) ? 1.05 : 1.0;
@@ -78,15 +78,15 @@ function estimateExcelColWidth(text, isHeader = false) {
 function buildSheetXml(rows, colWidths = [], dataValidations = []) {
   const maxCols = Math.max(colWidths.length, ...rows.map(r => (Array.isArray(r) ? r.length : 0)), 0);
   const resolvedWidths = [];
-  for (let c = 0; c < maxCols; c++) {
-    let w = Number(colWidths[c]) || 14;
-    for (let r = 0; r < rows.length; r++) {
-      const val = rows[r]?.[c];
+  for (let colVal = 0; colVal < maxCols; colVal++) {
+    let boxWidth = Number(colWidths[colVal]) || 14;
+    for (let radiusPx = 0; radiusPx < rows.length; radiusPx++) {
+      const val = rows[radiusPx]?.[colVal];
       if (val !== undefined && val !== null && val !== '') {
-        w = Math.max(w, estimateExcelColWidth(val, r === 0));
+        boxWidth = Math.max(boxWidth, estimateExcelColWidth(val, radiusPx === 0));
       }
     }
-    resolvedWidths.push(Math.min(w, 72));
+    resolvedWidths.push(Math.min(boxWidth, 72));
   }
 
   const colsXml = resolvedWidths.length > 0
@@ -231,11 +231,11 @@ function buildXlsxWorkbookBuffer(sheets) {
 }
 
 function escapeCsvField(val) {
-  const s = sanitizeCsvCellFormula(val);
-  if (/[",\r\n]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
+  const staffItem = sanitizeCsvCellFormula(val);
+  if (/[",\r\n]/.test(staffItem)) {
+    return `"${staffItem.replace(/"/g, '""')}"`;
   }
-  return s;
+  return staffItem;
 }
 
 function buildCsvUtf8BomBuffer(rows) {
@@ -271,8 +271,8 @@ function buildGuideSheet(storage) {
 }
 
 function staffRecordToRow(st, unitMap) {
-  const u = unitMap.get(st.primary_unit_id);
-  const unitCode = u ? (u.unit_code || u.unit_id) : (st.primary_unit_id || '');
+  const unitRec = unitMap.get(st.primary_unit_id);
+  const unitCode = unitRec ? (unitRec.unit_code || unitRec.unit_id) : (st.primary_unit_id || '');
   const skillsStr = Array.isArray(st.skills) ? st.skills.join(', ') : String(st.skills || '');
   return [
     st.staff_id || '',
@@ -417,44 +417,44 @@ function generateStaffExport({ storage, enrichStaffWithAuth, unitId = null, staf
 }
 
 function parseBoolCell(raw, defaultVal = false) {
-  const s = String(raw ?? '').trim().toLowerCase();
-  if (!s) return defaultVal;
-  if (['1', 'true', 'yes', 'y', 'ใช่', 'เปิด', 'on'].includes(s)) return true;
-  if (['0', 'false', 'no', 'n', 'ไม่ใช่', 'ปิด', 'off'].includes(s)) return false;
+  const strVal = String(raw ?? '').trim().toLowerCase();
+  if (!strVal) return defaultVal;
+  if (['1', 'true', 'yes', 'y', 'ใช่', 'เปิด', 'on'].includes(strVal)) return true;
+  if (['0', 'false', 'no', 'n', 'ไม่ใช่', 'ปิด', 'off'].includes(strVal)) return false;
   return defaultVal;
 }
 
 function normalizeHeaderKey(rawHeader) {
-  const s = String(rawHeader || '').trim().toLowerCase();
-  if (!s) return '';
+  const strVal = String(rawHeader || '').trim().toLowerCase();
+  if (!strVal) return '';
   // จับคู่ชื่อคอลัมน์มาตรฐานนำหน้า เช่น "employee_code (รหัสพนักงาน)"
-  const prefixMatch = s.match(/^([a-z_]+)/);
+  const prefixMatch = strVal.match(/^([a-z_]+)/);
   if (prefixMatch && STAFF_COLUMNS.some(c => c.key === prefixMatch[1])) {
     return prefixMatch[1];
   }
   // รองรับหัวคอลัมน์ภาษาไทย/คำพ้อง
-  if (s.includes('รหัสระบบ') || s === 'staffid') return 'staff_id';
-  if (s.includes('รหัสพนักงาน') || s.includes('emp_code') || s === 'emp') return 'employee_code';
-  if (s.includes('สแกนนิ้ว') || s === 'sap' || s === 'sap id') return 'sap_id';
-  if (s.includes('คำนำหน้า')) return 'prefix';
-  if (s.includes('ชื่อเล่น')) return 'nickname';
-  if (s.includes('นามสกุล') || s.includes('surname') || s.includes('lastname')) return 'last_name';
-  if (s === 'ชื่อ' || s.includes('ชื่อ*') || s.includes('firstname')) return 'first_name';
-  if (s.includes('สายวิชาชีพ') || s.includes('ประเภท') || s.includes('rn/pn')) return 'staff_type';
-  if (s.includes('ระดับ') || s.includes('ladder')) return 'clinical_ladder';
-  if (s.includes('หมดอายุ')) return 'license_expiry_date';
-  if (s.includes('ใบประกอบ') || s.includes('license')) return 'license_no';
-  if (s.includes('แผนก') || s.includes('หอผู้ป่วย') || s.includes('ward') || s.includes('unit')) return 'primary_unit_code';
-  if (s.includes('เบอร์') || s.includes('โทร')) return 'phone';
-  if (s.includes('ทักษะ') || s.includes('skill')) return 'skills';
-  if (s.includes('หัวหน้าเวร') || s.includes('incharge')) return 'is_in_charge';
-  if (s.includes('พูล') || s.includes('float')) return 'is_float_pool';
-  if (s.includes('นับอัตรากำลัง') || s.includes('นับกำลัง') || s.includes('supernumerary')) return 'count_in_shift_quota';
-  if (s.includes('โควตาหยุด') || s.includes('off_quota')) return 'base_off_quota';
-  if (s.includes('ชื่อผู้ใช้') || s === 'user') return 'username';
-  if (s.includes('สิทธิ์') || s === 'role') return 'rbac_role';
-  if (s.includes('pin')) return 'initial_pin';
-  if (s.includes('สถานะ') || s === 'active') return 'status';
+  if (strVal.includes('รหัสระบบ') || strVal === 'staffid') return 'staff_id';
+  if (strVal.includes('รหัสพนักงาน') || strVal.includes('emp_code') || strVal === 'emp') return 'employee_code';
+  if (strVal.includes('สแกนนิ้ว') || strVal === 'sap' || strVal === 'sap id') return 'sap_id';
+  if (strVal.includes('คำนำหน้า')) return 'prefix';
+  if (strVal.includes('ชื่อเล่น')) return 'nickname';
+  if (strVal.includes('นามสกุล') || strVal.includes('surname') || strVal.includes('lastname')) return 'last_name';
+  if (strVal === 'ชื่อ' || strVal.includes('ชื่อ*') || strVal.includes('firstname')) return 'first_name';
+  if (strVal.includes('สายวิชาชีพ') || strVal.includes('ประเภท') || strVal.includes('rn/pn')) return 'staff_type';
+  if (strVal.includes('ระดับ') || strVal.includes('ladder')) return 'clinical_ladder';
+  if (strVal.includes('หมดอายุ')) return 'license_expiry_date';
+  if (strVal.includes('ใบประกอบ') || strVal.includes('license')) return 'license_no';
+  if (strVal.includes('แผนก') || strVal.includes('หอผู้ป่วย') || strVal.includes('ward') || strVal.includes('unit')) return 'primary_unit_code';
+  if (strVal.includes('เบอร์') || strVal.includes('โทร')) return 'phone';
+  if (strVal.includes('ทักษะ') || strVal.includes('skill')) return 'skills';
+  if (strVal.includes('หัวหน้าเวร') || strVal.includes('incharge')) return 'is_in_charge';
+  if (strVal.includes('พูล') || strVal.includes('float')) return 'is_float_pool';
+  if (strVal.includes('นับอัตรากำลัง') || strVal.includes('นับกำลัง') || strVal.includes('supernumerary')) return 'count_in_shift_quota';
+  if (strVal.includes('โควตาหยุด') || strVal.includes('off_quota')) return 'base_off_quota';
+  if (strVal.includes('ชื่อผู้ใช้') || strVal === 'user') return 'username';
+  if (strVal.includes('สิทธิ์') || strVal === 'role') return 'rbac_role';
+  if (strVal.includes('pin')) return 'initial_pin';
+  if (strVal.includes('สถานะ') || strVal === 'active') return 'status';
   return '';
 }
 
@@ -488,10 +488,10 @@ function parseStaffBufferToRecords(buf, filename = '') {
   }
 
   const parsed = [];
-  for (let r = 1; r < rows.length; r++) {
-    const arr = rows[r];
+  for (let radiusPx = 1; radiusPx < rows.length; radiusPx++) {
+    const arr = rows[radiusPx];
     if (!Array.isArray(arr) || !arr.some(v => String(v ?? '').trim() !== '')) continue;
-    const obj = { _rowNumber: r + 1 };
+    const obj = { _rowNumber: radiusPx + 1 };
     for (const col of STAFF_COLUMNS) {
       const idx = colIndexByKey[col.key];
       obj[col.key] = idx !== undefined ? String(arr[idx] ?? '').trim() : '';
@@ -513,8 +513,8 @@ function resolveUnitFromCodeOrName(rawUnit, units, fallbackUnitId = '') {
     if (match) return { unit: match, usedFallback: false, unmatchedToken: '' };
   }
   if (fallbackUnitId) {
-    const fb = units.find(u => u.unit_id === fallbackUnitId);
-    if (fb) return { unit: fb, usedFallback: Boolean(token), unmatchedToken: token };
+    const fallbackUnit = units.find(u => u.unit_id === fallbackUnitId);
+    if (fallbackUnit) return { unit: fallbackUnit, usedFallback: Boolean(token), unmatchedToken: token };
   }
   const first = units[0] || null;
   if (first && !token) return { unit: first, usedFallback: true, unmatchedToken: '' };
@@ -769,13 +769,10 @@ function commitStaffImport({ storage, previewResult, enrichStaffWithAuth }) {
 
 module.exports = {
   STAFF_COLUMNS,
-  CLINICAL_LADDER_OPTIONS,
   normalizeClinicalLadder,
-  buildXlsxWorkbookBuffer,
   buildCsvUtf8BomBuffer,
   generateStaffTemplate,
   generateStaffExport,
-  parseStaffBufferToRecords,
   previewStaffImport,
   commitStaffImport
 };

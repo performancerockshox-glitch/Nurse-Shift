@@ -10,6 +10,7 @@
 
 const {
   THAI_UTC_OFFSET_MS,
+  EXTERNAL_SERVICE_URLS,
   loadLoginEmailAlertPolicy,
   resolveHospitalName,
   isValidEmailAddress
@@ -20,10 +21,10 @@ const REQUEST_TIMEOUT_MS = 8000;
 const cooldownCache = new Map();
 
 function maskSecretHint(secret) {
-  const s = String(secret || '').trim();
-  if (!s) return '';
-  if (s.length <= 6) return '••••••';
-  return `${s.slice(0, 3)}••••${s.slice(-4)}`;
+  const strVal = String(secret || '').trim();
+  if (!strVal) return '';
+  if (strVal.length <= 6) return '••••••';
+  return `${strVal.slice(0, 3)}••••${strVal.slice(-4)}`;
 }
 
 function escapeHtml(val) {
@@ -38,10 +39,10 @@ function escapeHtml(val) {
 function formatThaiTimestamp(isoStr = null) {
   const dt = isoStr ? new Date(isoStr) : new Date();
   const thaiMs = dt.getTime() + THAI_UTC_OFFSET_MS;
-  const d = new Date(thaiMs);
+  const dateObj = new Date(thaiMs);
   const pad = (n) => String(n).padStart(2, '0');
-  const beYear = d.getUTCFullYear() + 543;
-  return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${beYear} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} น.`;
+  const beYear = dateObj.getUTCFullYear() + 543;
+  return `${pad(dateObj.getUTCDate())}/${pad(dateObj.getUTCMonth() + 1)}/${beYear} ${pad(dateObj.getUTCHours())}:${pad(dateObj.getUTCMinutes())}:${pad(dateObj.getUTCSeconds())} น.`;
 }
 
 function getEmailProviderStatus() {
@@ -61,7 +62,7 @@ function getEmailProviderStatus() {
   }
   if (webhookUrl) {
     let hostLabel = 'configured';
-    try { hostLabel = new URL(webhookUrl).host; } catch (e) {}
+    try { hostLabel = new URL(webhookUrl).host; } catch (urlErr) { /* fallback to generic 'configured' label */ }
     return {
       configured: true,
       provider: 'WEBHOOK',
@@ -156,7 +157,7 @@ async function sendViaEmailProvider({ recipients, subject, html, text, eventType
   try {
     if (status.provider === 'RESEND') {
       const resendKey = String(process.env.RESEND_API_KEY || '').trim();
-      const resp = await fetch('https://api.resend.com/emails', {
+      const resp = await fetch(EXTERNAL_SERVICE_URLS.RESEND_EMAILS_API, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -176,7 +177,7 @@ async function sendViaEmailProvider({ recipients, subject, html, text, eventType
         return { ok: false, provider: 'RESEND', error: `Resend HTTP ${resp.status}: ${rawText.slice(0, 180)}` };
       }
       let id = '';
-      try { id = JSON.parse(rawText)?.id || ''; } catch (e) {}
+      try { id = JSON.parse(rawText)?.id || ''; } catch (parseErr) { /* Resend response id is optional metadata */ }
       return { ok: true, provider: 'RESEND', messageId: id };
     }
 
@@ -466,7 +467,6 @@ function _clearCooldownCacheForTests() {
 
 module.exports = {
   getEmailProviderStatus,
-  resolveEffectiveRecipients,
   dispatchLoginSecurityAlert,
   sendTestLoginAlertEmail,
   getRecentLoginAlerts,

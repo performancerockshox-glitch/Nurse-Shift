@@ -17,8 +17,6 @@ const { SETTING_KEYS, ALL_CLINICAL_LADDERS, SENIOR_CLINICAL_LADDERS, loadShiftHe
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { round1, round2, clampNum } = require('../utils/numberUtils');
 
-const WORKFORCE_PROFILE_SETTING_KEY = SETTING_KEYS.WORKFORCE_STRATEGY_PROFILE;
-
 const DEFAULT_UNIT_TYPE_STANDARDS = Object.freeze({
   WARD:  { nhppd: 5.5,  target_rn_ratio_pct: 65, default_bor_pct: 85, label_th: 'หอผู้ป่วยในทั่วไป (IPD Ward)' },
   ICU:   { nhppd: 14.0, target_rn_ratio_pct: 80, default_bor_pct: 85, label_th: 'หอผู้ป่วยวิกฤต (ICU / CCU)' },
@@ -60,11 +58,11 @@ function normalizeWorkforceProfile(raw = {}) {
     ? src.unit_type_standards
     : {};
   for (const [uType, def] of Object.entries(DEFAULT_UNIT_TYPE_STANDARDS)) {
-    const ov = srcStd[uType] || {};
+    const overrideMeta = srcStd[uType] || {};
     standards[uType] = {
-      nhppd: round2(clampNum(ov.nhppd, 1, 30, def.nhppd)),
-      target_rn_ratio_pct: round1(clampNum(ov.target_rn_ratio_pct, 20, 100, def.target_rn_ratio_pct)),
-      default_bor_pct: round1(clampNum(ov.default_bor_pct, 10, 120, def.default_bor_pct)),
+      nhppd: round2(clampNum(overrideMeta.nhppd, 1, 30, def.nhppd)),
+      target_rn_ratio_pct: round1(clampNum(overrideMeta.target_rn_ratio_pct, 20, 100, def.target_rn_ratio_pct)),
+      default_bor_pct: round1(clampNum(overrideMeta.default_bor_pct, 10, 120, def.default_bor_pct)),
       label_th: def.label_th
     };
   }
@@ -95,7 +93,7 @@ function normalizeWorkforceProfile(raw = {}) {
 
 function loadWorkforceProfile(storage) {
   try {
-    const rawStr = storage.getSetting ? storage.getSetting(WORKFORCE_PROFILE_SETTING_KEY, '') : '';
+    const rawStr = storage.getSetting ? storage.getSetting(SETTING_KEYS.WORKFORCE_STRATEGY_PROFILE, '') : '';
     if (rawStr) {
       return normalizeWorkforceProfile(JSON.parse(rawStr));
     }
@@ -109,7 +107,7 @@ function saveWorkforceProfile(storage, payload) {
   const normalized = normalizeWorkforceProfile(payload);
   if (storage.setSetting) {
     storage.setSetting(
-      WORKFORCE_PROFILE_SETTING_KEY,
+      SETTING_KEYS.WORKFORCE_STRATEGY_PROFILE,
       JSON.stringify(normalized),
       'เกณฑ์การคำนวณอัตรากำลังพลเชิงยุทธศาสตร์ (โรงพยาบาลรัฐ / ก.พ. / สธ. / สภาการพยาบาล)'
     );
@@ -620,14 +618,14 @@ function runStrategicWhatIfSimulation({ analysis, scenario = {} }) {
   for (let yIdx = 0; yIdx < horizonYears; yIdx++) {
     const yearNo = yIdx + 1;
     const isLast = yIdx === horizonYears - 1;
-    const w = phaseWeights[yIdx];
+    const phaseWeight = phaseWeights[yIdx];
 
     const addRnThisYear = isLast
       ? Math.max(0, netNewRnNeeded - cumNewRn)
-      : Math.round(netNewRnNeeded * w);
+      : Math.round(netNewRnNeeded * phaseWeight);
     const addPnThisYear = isLast
       ? Math.max(0, netNewPnNeeded - cumNewPn)
-      : Math.round(netNewPnNeeded * w);
+      : Math.round(netNewPnNeeded * phaseWeight);
 
     cumNewRn += addRnThisYear;
     cumNewPn += addPnThisYear;
@@ -767,10 +765,6 @@ function runStrategicWhatIfSimulation({ analysis, scenario = {} }) {
 }
 
 module.exports = {
-  WORKFORCE_PROFILE_SETTING_KEY,
-  DEFAULT_UNIT_TYPE_STANDARDS,
-  DEFAULT_PUBLIC_HOSPITAL_PROFILE,
-  normalizeWorkforceProfile,
   loadWorkforceProfile,
   saveWorkforceProfile,
   computeOrganizationWorkforceAnalysis,

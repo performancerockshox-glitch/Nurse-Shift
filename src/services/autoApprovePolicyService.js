@@ -16,13 +16,13 @@ const {
 } = require('./rosterValidator');
 const {
   RULES,
+  SWAP_STATUS,
   REQUEST_TYPES,
   SETTING_KEYS,
   SYSTEM_NOTES,
   isAutoApproveRecord
 } = require('../config/rosterPolicy');
 
-const AUTO_APPROVE_SETTING_KEY = SETTING_KEYS.AUTO_APPROVE_POLICY;
 const AUTO_APPROVE_ACTOR = SYSTEM_NOTES.AUTO_APPROVE_ACTOR;
 const AUTO_APPROVE_NOTE_TAG = SYSTEM_NOTES.AUTO_APPROVE_TAG;
 
@@ -63,7 +63,7 @@ function loadAutoApprovePolicy(storage) {
       return { ...DEFAULT_AUTO_APPROVE_POLICY };
     }
     const map = storage.getSettingsMap();
-    const rawStr = map?.[AUTO_APPROVE_SETTING_KEY];
+    const rawStr = map?.[SETTING_KEYS.AUTO_APPROVE_POLICY];
     if (!rawStr) return { ...DEFAULT_AUTO_APPROVE_POLICY };
     return sanitizeAutoApprovePolicy(JSON.parse(rawStr));
   } catch {
@@ -76,7 +76,7 @@ function saveAutoApprovePolicy(storage, patch = {}) {
   const merged = sanitizeAutoApprovePolicy({ ...current, ...(patch || {}) });
   if (storage && typeof storage.setSetting === 'function') {
     storage.setSetting(
-      AUTO_APPROVE_SETTING_KEY,
+      SETTING_KEYS.AUTO_APPROVE_POLICY,
       JSON.stringify(merged),
       'นโยบายการอนุมัติคำขอจองเวร/ขอหยุดอัตโนมัติเมื่อมีโควตาเหลือ (Auto-Approve In-Quota)'
     );
@@ -88,7 +88,7 @@ const isAutoApprovedSwapRecord = isAutoApproveRecord;
 
 function canSelfCancelSwap({ storage, swap, staffId, policy = null }) {
   if (!swap || !staffId || swap.requester_staff_id !== staffId) return false;
-  if (swap.status === 'PENDING') return true;
+  if (swap.status === SWAP_STATUS.PENDING) return true;
 
   const pol = policy || loadAutoApprovePolicy(storage);
   if (!pol.allow_self_cancel_draft) return false;
@@ -200,8 +200,8 @@ function evaluateAutoApproveEligibility({
   if (type === REQUEST_TYPES.SHIFT_BOOKING) {
     // 3A. เกราะป้องกันความเท่าเทียม D:N (กันคนกดไวเหมาเวร N เกินกรอบ ±max_dn_spread_for_auto)
     if (pol.enforce_dn_fairness_guard && upperCode === 'N') {
-      const ym = sDate.slice(0, 7);
-      const { days } = getMonthDays(ym);
+      const yearMonthStr = sDate.slice(0, 7);
+      const { days } = getMonthDays(yearMonthStr);
       const monthRows = storage.getRosterRange({
         unitId: unit.unit_id,
         startDate: days[0],
@@ -210,9 +210,9 @@ function evaluateAutoApproveEligibility({
       let curD = 0;
       let curN = 0;
       for (const r of monthRows) {
-        const sc = String(r.shift_code || '').toUpperCase();
-        if (sc === 'D') curD++;
-        else if (sc === 'N') curN++;
+        const shiftCodeVal = String(r.shift_code || '').toUpperCase();
+        if (shiftCodeVal === 'D') curD++;
+        else if (shiftCodeVal === 'N') curN++;
       }
       const nextNLead = (curN + 1) - curD;
       if (nextNLead > pol.max_dn_spread_for_auto) {
@@ -311,11 +311,8 @@ function evaluateAutoApproveEligibility({
 }
 
 module.exports = {
-  AUTO_APPROVE_SETTING_KEY,
   AUTO_APPROVE_ACTOR,
   AUTO_APPROVE_NOTE_TAG,
-  DEFAULT_AUTO_APPROVE_POLICY,
-  sanitizeAutoApprovePolicy,
   loadAutoApprovePolicy,
   saveAutoApprovePolicy,
   isUnitMonthPublished,

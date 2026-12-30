@@ -11,7 +11,7 @@ const {
   getCurrentThaiDate
 } = require('./rosterValidator');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
-const { REQUEST_TYPES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
+const { SWAP_STATUS, REQUEST_TYPES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { reconcileUnitAttendance } = require('./attendanceService');
 const { round1 } = require('../utils/numberUtils');
 
@@ -56,7 +56,7 @@ function buildCommandDashboard(storage, options = {}) {
   const allowedUnitSet = new Set(targetUnits.map(u => u.unit_id));
 
   // กรองคำขอ PENDING ที่อยู่ในขอบเขตหอผู้ป่วยที่เลือก
-  const pendingSwaps = allSwaps.filter(sw => sw.status === 'PENDING' && allowedUnitSet.has(sw.unit_id));
+  const pendingSwaps = allSwaps.filter(sw => sw.status === SWAP_STATUS.PENDING && allowedUnitSet.has(sw.unit_id));
   const pendingSwapsByUnit = {};
   let pendingBookingCount = 0;
   let pendingOffCount = 0;
@@ -185,9 +185,9 @@ function buildCommandDashboard(storage, options = {}) {
     for (const iso of days) {
       const dtRec = dailyTrendMap[iso];
       if (!dtRec) continue;
-      const hm = evalRes.dailyHeatmap?.[iso] || {};
-      const hmDayD = hm.D || {};
-      const hmDayN = hm.N || {};
+      const dayHeatmap = evalRes.dailyHeatmap?.[iso] || {};
+      const hmDayD = dayHeatmap.D || {};
+      const hmDayN = dayHeatmap.N || {};
       const dRn = Number(hmDayD.rn || 0);
       const dPn = Number(hmDayD.pn || 0);
       const nRn = Number(hmDayN.rn || 0);
@@ -273,26 +273,26 @@ function buildCommandDashboard(storage, options = {}) {
     try {
       const rec = reconcileUnitAttendance({ storage, unitId: unit.unit_id, monthStr });
       if (rec && rec.summary) {
-        const rs = rec.summary;
-        const unitHasBio = Boolean(rec.date_range?.max_punch_at) || Number(rec.import_summary?.total_rows || 0) > 0 || Number(rs.evaluated_shifts || 0) > 0;
+        const recSummary = rec.summary;
+        const unitHasBio = Boolean(rec.date_range?.max_punch_at) || Number(rec.import_summary?.total_rows || 0) > 0 || Number(recSummary.evaluated_shifts || 0) > 0;
         if (unitHasBio) hasBiometricData = true;
-        uAttChecked = Number(rs.evaluated_shifts || 0);
-        uAttOnTime = Number(rs.on_time_shifts || 0);
-        uAttDeducted = Number(rs.deducted_pay_total || 0);
-        uAttHeld = Number(rs.held_pay_total || 0);
-        uAttNet = Number(rs.net_verified_pay_total ?? uSchedPay);
+        uAttChecked = Number(recSummary.evaluated_shifts || 0);
+        uAttOnTime = Number(recSummary.on_time_shifts || 0);
+        uAttDeducted = Number(recSummary.deducted_pay_total || 0);
+        uAttHeld = Number(recSummary.held_pay_total || 0);
+        uAttNet = Number(recSummary.net_verified_pay_total ?? uSchedPay);
         uAttForgotPending = (rec.shift_records || []).filter(r => r.is_forgot_scan && !r.verification && Number(r.held_pay || 0) > 0).length;
         uOnTimeRate = uAttChecked > 0 ? round1((uAttOnTime / uAttChecked) * 100) : null;
 
-        const uForgotTotal = Number(rs.missing_in_shifts || 0) + Number(rs.missing_out_shifts || 0) + Number(rs.no_scan_shifts || 0);
-        const uVerifiedTotal = Number(rs.verified_approved_count || 0) + Number(rs.verified_deducted_count || 0);
+        const uForgotTotal = Number(recSummary.missing_in_shifts || 0) + Number(recSummary.missing_out_shifts || 0) + Number(recSummary.no_scan_shifts || 0);
+        const uVerifiedTotal = Number(recSummary.verified_approved_count || 0) + Number(recSummary.verified_deducted_count || 0);
         const uUnscheduledTotal = Array.isArray(rec.unscheduled_punches) ? rec.unscheduled_punches.length : 0;
 
         attCheckedShifts += uAttChecked;
         attOnTimeShifts += uAttOnTime;
-        attLateShifts += Number(rs.late_shifts || 0);
-        attEarlyOutShifts += Number(rs.early_out_shifts || 0);
-        attLateAndEarlyShifts += Number(rs.late_and_early_shifts || 0);
+        attLateShifts += Number(recSummary.late_shifts || 0);
+        attEarlyOutShifts += Number(recSummary.early_out_shifts || 0);
+        attLateAndEarlyShifts += Number(recSummary.late_and_early_shifts || 0);
         attForgotShifts += uForgotTotal;
         attForgotPendingCount += uAttForgotPending;
         attVerifiedShifts += uVerifiedTotal;

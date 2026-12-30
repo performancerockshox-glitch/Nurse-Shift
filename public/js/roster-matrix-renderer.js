@@ -9,6 +9,7 @@
     esc,
     formatDMY,
     formatDisplayTextDates,
+    formatShiftHoursRange,
     fmtSigned,
     isAutoFillNote,
     stripAutoFillPrefix,
@@ -32,17 +33,17 @@
 
   function buildRenderContext() {
     const state = deps.getState();
-    const d = state.rosterData;
-    const { days, cellMap, cellWarnings, dailyHeatmap, staffStats } = d.evaluation;
-    const monthHolidayMap = d.holidayMap || state.allHolidaysMap || {};
-    const lookbackDays = state.showLookbackDays && Array.isArray(d.lookbackDays) ? d.lookbackDays : [];
+    const rosterPayload = state.rosterData;
+    const { days, cellMap, cellWarnings, dailyHeatmap, staffStats } = rosterPayload.evaluation;
+    const monthHolidayMap = rosterPayload.holidayMap || state.allHolidaysMap || {};
+    const lookbackDays = state.showLookbackDays && Array.isArray(rosterPayload.lookbackDays) ? rosterPayload.lookbackDays : [];
     const lookbackDaySet = new Set(lookbackDays);
-    const lookbackCellMap = d.lookbackCellMap || {};
-    const lookbackHolidayMap = d.lookbackHolidayMap || {};
+    const lookbackCellMap = rosterPayload.lookbackCellMap || {};
+    const lookbackHolidayMap = rosterPayload.lookbackHolidayMap || {};
     const allDisplayDays = [...lookbackDays, ...days];
     const lookbackLastIso = lookbackDays.length > 0 ? lookbackDays[lookbackDays.length - 1] : '';
 
-    const pendingSim = d.pendingSimulation || {
+    const pendingSim = rosterPayload.pendingSimulation || {
       totalPendingRequests: 0,
       inQuotaRequests: 0,
       waitlistRequests: 0,
@@ -53,9 +54,9 @@
       extraCrossWardStaff: []
     };
     const simActive = Boolean(state.simulatePendingMode);
-    const actualRnStaff = d.staff.filter(s => s.staff_type === 'RN');
-    const actualPnStaff = d.staff.filter(s => s.staff_type === 'PN');
-    const existingStaffIds = new Set(d.staff.map(s => s.staff_id));
+    const actualRnStaff = rosterPayload.staff.filter(s => s.staff_type === 'RN');
+    const actualPnStaff = rosterPayload.staff.filter(s => s.staff_type === 'PN');
+    const existingStaffIds = new Set(rosterPayload.staff.map(s => s.staff_id));
     const pendingExtraStaff = simActive && Array.isArray(pendingSim.extraCrossWardStaff)
       ? pendingSim.extraCrossWardStaff.filter(s => s && s.staff_id && !existingStaffIds.has(s.staff_id))
       : [];
@@ -77,7 +78,7 @@
     let hiddenSimRnCells = 0;
     let hiddenSimPnCells = 0;
     const staffTypeLookup = {};
-    for (const s of [...d.staff, ...pendingExtraStaff]) staffTypeLookup[s.staff_id] = s.staff_type;
+    for (const s of [...rosterPayload.staff, ...pendingExtraStaff]) staffTypeLookup[s.staff_id] = s.staff_type;
     for (const [sid, dateObj] of Object.entries(pendingSim.overlayMap || {})) {
       const cnt = Object.keys(dateObj || {}).length;
       if (cnt <= 0) continue;
@@ -93,7 +94,7 @@
     state._cellTooltipMap = cellTooltipMap;
 
     return {
-      state, d, days, cellMap, cellWarnings, dailyHeatmap, staffStats, statsMap,
+      state, d: rosterPayload, days, cellMap, cellWarnings, dailyHeatmap, staffStats, statsMap,
       monthHolidayMap, lookbackDays, lookbackDaySet, lookbackCellMap, lookbackHolidayMap,
       allDisplayDays, lookbackLastIso, pendingSim, simActive,
       actualRnStaff, actualPnStaff, rnStaff, pnStaff, roleView, showRn, showPn,
@@ -155,13 +156,13 @@
         if (hiddenSimRnCells > 0) hiddenParts.push(`กลุ่ม RN ${hiddenSimRnCells} ช่อง`);
         if (hiddenSimPnCells > 0) hiddenParts.push(`กลุ่ม PN ${hiddenSimPnCells} ช่อง`);
         const hiddenWarnHtml = hiddenParts.length > 0
-          ? ` <span style="color:#b45309; font-weight:700;">(ซ่อนอยู่ตามตัวกรองใน${hiddenParts.join(', ')} — กดปุ่ม "ทั้งหมด" เพื่อดูครบ)</span>`
+          ? ` <span class="u-color-hex-b45309-6ddf u-font-weight-700-e3ec">(ซ่อนอยู่ตามตัวกรองใน${hiddenParts.join(', ')} — กดปุ่ม "ทั้งหมด" เพื่อดูครบ)</span>`
           : '';
         const cwPendingCnt = Number(pendingSim.crossWardPendingRequests || 0);
         const cwBannerPart = cwPendingCnt > 0
-          ? ` | ข้ามวอร์ด <strong style="color:#0369a1;">${cwPendingCnt}</strong>`
+          ? ` | ข้ามวอร์ด <strong class="u-color-hex-0369a1-15cd">${cwPendingCnt}</strong>`
           : '';
-        simBannerText.innerHTML = `พบคำขอรออนุมัติในเดือนนี้ <strong>${pendingSim.totalPendingRequests} รายการ</strong> (อยู่ในโควตา <strong style="color:#047857;">${pendingSim.inQuotaRequests}</strong> | คิวสำรอง/เกินโควตา <strong style="color:#c2410c;">${pendingSim.waitlistRequests}</strong>${cwBannerPart}) • แสดงจำลองบนตาราง <strong>${visibleSimCells}/${pendingSim.totalPendingCells} ช่อง</strong>${hiddenWarnHtml} (นำเมาส์ชี้ที่ช่องเพื่อดูรายละเอียดคิวและเหตุผล)`;
+        simBannerText.innerHTML = `พบคำขอรออนุมัติในเดือนนี้ <strong>${pendingSim.totalPendingRequests} รายการ</strong> (อยู่ในโควตา <strong class="u-color-hex-047857-9740">${pendingSim.inQuotaRequests}</strong> | คิวสำรอง/เกินโควตา <strong class="u-color-hex-c2410c-b339">${pendingSim.waitlistRequests}</strong>${cwBannerPart}) • แสดงจำลองบนตาราง <strong>${visibleSimCells}/${pendingSim.totalPendingCells} ช่อง</strong>${hiddenWarnHtml} (นำเมาส์ชี้ที่ช่องเพื่อดูรายละเอียดคิวและเหตุผล)`;
       } else {
         simBannerText.textContent = 'ไม่มีคำขอรออนุมัติ (PENDING) ในเดือนและแผนกนี้';
       }
@@ -190,15 +191,17 @@
       : '';
     return `<th class="day-th ${isLookback ? 'lookback-th' : ''} ${isDividerEnd ? 'lookback-divider-end' : ''} ${isWeekend ? 'weekend' : ''} ${hol ? 'thai-holiday' : ''} ${isToday ? 'today' : ''}" data-th-date="${esc(iso)}"${thTip}${holAttrs}>
       <div>${dayNum}</div>
-      <div style="font-size:10px; font-weight:500;">${THAI_DOW_SHORT[dow]}</div>
+      <div class="u-font-size-10px-0d5b u-font-weight-500-02a2">${THAI_DOW_SHORT[dow]}</div>
       ${hol ? `<span class="hol-dot-badge">🇹🇭</span>` : ''}
     </th>`;
   }
 
-  function buildResultSubColsHtml(rowspanAttr = '') {
+  function buildResultSubColsHtml(rowspanAttr = '', shiftsList = []) {
+    const dayRange = formatShiftHoursRange('D', shiftsList, { separator: '-' });
+    const nightRange = formatShiftHoursRange('N', shiftsList, { separator: '-' });
     return `
-      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวร D (07:00-19:00)">D</th>
-      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวร N (19:00-07:00)">N</th>
+      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวร D (${esc(dayRange)})">D</th>
+      <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวร N (${esc(nightRange)})">N</th>
       <th${rowspanAttr} class="sum-col sum-subcol-th" title="จำนวนเวรล่วงเวลา OT">OT</th>
       <th${rowspanAttr} class="sum-col sum-subcol-th" style="min-width:48px;" title="วันหยุดใช้ไป / โควตาการหยุด (คลิกตัวเลขเพื่อไฮไลต์วันหยุด)">หยุด/โควตา</th>
       <th${rowspanAttr} class="sum-col sum-subcol-th" style="min-width:36px;" title="ชั่วโมงทำงานรวม (กะละ ${STANDARD_SHIFT_HOURS} ชม.)">ชม.</th>
@@ -206,7 +209,8 @@
   }
 
   function buildDateHeaderRowsHtml(staffLabel, ctx, { isPnSubhead = false } = {}) {
-    const { lookbackDays, days, dayHeadersHtml } = ctx;
+    const { state, lookbackDays, days, dayHeadersHtml } = ctx;
+    const shiftsList = state?.shifts || [];
     const hasLookbackCols = lookbackDays.length > 0;
     const staffCls = isPnSubhead ? 'sticky-col-staff pn-subhead-staff' : 'sticky-col-staff';
     const rowClsAttr = isPnSubhead ? ' class="pn-date-header-row"' : '';
@@ -215,7 +219,7 @@
       <tr${rowClsAttr}>
         <th class="${staffCls}">${staffLabel}</th>
         ${dayHeadersHtml}
-        ${buildResultSubColsHtml('')}
+        ${buildResultSubColsHtml('', shiftsList)}
       </tr>`;
     }
     const lookbackMonthLabel = window.SmartNurseUI?.formatThaiMonthLabel
@@ -231,7 +235,7 @@
         <th rowspan="2" class="${staffCls}">${staffLabel}</th>
         <th colspan="${lookbackDays.length}" class="lookback-month-th lookback-divider-end" title="รอยต่อ 6 วันสุดท้ายของเดือน${esc(lookbackMonthLabel)}">${esc(lookbackMonthLabel)}</th>
         <th colspan="${days.length}" class="current-month-th">${esc(currentMonthLabel)}</th>
-        ${buildResultSubColsHtml(' rowspan="2"')}
+        ${buildResultSubColsHtml(' rowspan="2"', shiftsList)}
       </tr>
       <tr class="lookback-days-subrow${isPnSubhead ? ' pn-date-header-row' : ''}">
         ${dayHeadersHtml}
@@ -245,11 +249,11 @@
     const cwCount = list.filter(s => s && s.is_cross_ward_staff && !s.is_pending_only_sim).length;
     const cwSuffix = cwCount > 0 ? ` <span class="group-cross-ward-note">(รวมช่วยข้ามวอร์ด ${cwCount} คน)</span>` : '';
     const labelHtml = isRn
-      ? `กลุ่มพยาบาลวิชาชีพ (<span style="color:#3730a3;">RN — Registered Nurse</span>) • จำนวน ${count} คน${cwSuffix}`
-      : `กลุ่มผู้ช่วยพยาบาล (<span style="color:#047857;">PN — Practical Nurse</span>) • จำนวน ${count} คน${cwSuffix}`;
+      ? `กลุ่มพยาบาลวิชาชีพ (<span class="u-color-hex-3730a3-6b49">RN — Registered Nurse</span>) • จำนวน ${count} คน${cwSuffix}`
+      : `กลุ่มผู้ช่วยพยาบาล (<span class="u-color-hex-047857-9740">PN — Practical Nurse</span>) • จำนวน ${count} คน${cwSuffix}`;
     return `
       <tr class="group-divider-row ${cls}">
-        <td colspan="${ctx.dateSpanCols}"><div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;"><span>${labelHtml}</span><button type="button" class="roster-rules-trigger-btn no-print" data-open-roster-rules="1" title="ดูกฎรูปแบบการลงกะ (คลิกเปิดและลากย้ายหน้าต่างได้)" aria-label="ดูกฎรูปแบบการลงกะ">${ICONS.clipboardImg(16)}</button></div></td>
+        <td colspan="${ctx.dateSpanCols}"><div class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-8px-33fc u-width-100pct-0466" style="display:flex;"><span>${labelHtml}</span><button type="button" class="roster-rules-trigger-btn no-print" data-open-roster-rules="1" title="ดูกฎรูปแบบการลงกะ (คลิกเปิดและลากย้ายหน้าต่างได้)" aria-label="ดูกฎรูปแบบการลงกะ">${ICONS.clipboardImg(16)}</button></div></td>
         <th colspan="5" class="sum-col sum-group-th" title="สรุปผลจำนวนเวร วันหยุด และชั่วโมงทำงานประจำเดือน">Result</th>
       </tr>`;
   }
@@ -259,8 +263,9 @@
       const timeRange = (shiftDef.start_time && shiftDef.end_time) ? ` (${shiftDef.start_time}-${shiftDef.end_time})` : '';
       return `${shiftDef.shift_name_th || code}${timeRange}`;
     }
-    if (code === 'D') return 'D (07:00-19:00)';
-    if (code === 'N') return 'N (19:00-07:00)';
+    if (code === 'D' || code === 'N') {
+      return `${code} (${formatShiftHoursRange(code, deps?.getState?.()?.shifts || [], { separator: '-' })})`;
+    }
     return code;
   }
 
@@ -443,7 +448,7 @@
     } else if (extCell) {
       chipHtml = `<span class="cross-unit-badge">${esc(extCell.shift_code)}<small>${esc(extCell.unit_name)}</small></span>`;
     } else {
-      chipHtml = '<span style="color:#cbd5e1;">·</span>';
+      chipHtml = '<span class="u-color-hex-cbd5e1-f8c6">·</span>';
     }
 
     const autoFillCornerHtml = isAutoFilledCell ? '<span class="autofill-corner-mark no-print" aria-hidden="true"></span>' : '';
@@ -491,9 +496,9 @@
   }
 
   function buildStaffMatrixRowHtml(st, ctx) {
-    const { state, d, cellMap, lookbackCellMap, statsMap, allDisplayDays, simActive, simCountByStaff, rowSummaryMap } = ctx;
+    const { state, d: dayItem, cellMap, lookbackCellMap, statsMap, allDisplayDays, simActive, simCountByStaff, rowSummaryMap } = ctx;
     const sCells = cellMap[st.staff_id] || {};
-    const crossCells = d.crossUnitCellsMap?.[st.staff_id] || {};
+    const crossCells = dayItem.crossUnitCellsMap?.[st.staff_id] || {};
     const lbCells = lookbackCellMap[st.staff_id] || {};
     const stStat = statsMap[st.staff_id] || {
       count_d: 0, count_n: 0, count_ot: 0, used_off_total: 0, off_quota: 15, total_hours: 0
@@ -509,10 +514,10 @@
     const simTotalN = stStat.count_n + nDelta;
     const simTotalOff = stStat.used_off_total + offDelta;
     const simTotalHours = stStat.total_hours + hoursDelta;
-    const stdMonthlyHours = Number(d.evaluation?.standardMonthlyHours || 0);
+    const stdMonthlyHours = Number(dayItem.evaluation?.standardMonthlyHours || 0);
     const personalMinHours = window.SmartNurseUI.resolveStaffMinHours(stStat, stdMonthlyHours);
     const leaveDeductionHours = Number(stStat.leave_deduction_hours || 0);
-    const stdWorkdays = Number(d.evaluation?.standardWorkdays || 0);
+    const stdWorkdays = Number(dayItem.evaluation?.standardWorkdays || 0);
     const isShortHours = personalMinHours > 0 && stStat.total_hours < personalMinHours;
     const dnDiff = Number(stStat.count_d || 0) - Number(stStat.count_n || 0);
     const absDnDiff = Math.abs(dnDiff);
@@ -550,7 +555,7 @@
       sim_total_n: simTotalN,
       sim_total_off: simTotalOff,
       sim_total_hours: simTotalHours,
-      month: d.month || state.currentMonth || ''
+      month: dayItem.month || state.currentMonth || ''
     };
 
     const sumCellHint = 'คลิกเพื่อไฮไลต์แถว • ดับเบิลคลิกเพื่อดูรายละเอียดสรุป';
@@ -577,49 +582,49 @@
       <tr data-row-staff="${esc(st.staff_id)}" class="${rowSimCount > 0 ? 'has-sim-pending' : ''}${isCrossWardStaff ? ' is-cross-ward-row' : ''}${isPendingOnlySim ? ' is-pending-only-sim' : ''}">
         <td class="sticky-col-staff${isHeadNurse ? ' is-head-nurse-cell' : ''}${isCrossWardStaff ? ' is-cross-ward-staff-cell' : ''}">${ladderIconHtml}
           <div class="staff-cell-meta">
-            <div style="min-width:0;">
+            <div class="u-min-width-0-3922">
               <div class="staff-name-line" title="${esc(staffNameTitle)}">${esc(st.full_name)}${rowSimCount > 0 ? ` <span class="sim-row-badge" title="มีคำขอรออนุมัติจำลองในเดือนนี้ ${rowSimCount} ช่อง">🕒 ${rowSimCount}</span>` : ''}</div>
               ${ladderSubHtml}
             </div>
           </div>
         </td>
         ${dayTds}
-        <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="D" style="color:#0369a1;" title="${esc(sumCellHint)}"><div>${stStat.count_d}</div>${simActive && dDelta !== 0 ? `<div class="sum-sim-delta no-print">${esc(fmtSigned(dDelta))}</div>` : ''}</td>
-        <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="N" style="color:#3730a3;" title="${esc(sumCellHint)}"><div>${stStat.count_n}</div>${simActive && nDelta !== 0 ? `<div class="sum-sim-delta no-print">${esc(fmtSigned(nDelta))}</div>` : ''}</td>
-        <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="OT" style="color:#ffcc00;" title="${esc(sumCellHint)}">${stStat.count_ot}</td>
+        <td class="sum-col sum-filter-cell u-color-hex-0369a1-15cd" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="D" title="${esc(sumCellHint)}"><div>${stStat.count_d}</div>${simActive && dDelta !== 0 ? `<div class="sum-sim-delta no-print">${esc(fmtSigned(dDelta))}</div>` : ''}</td>
+        <td class="sum-col sum-filter-cell u-color-hex-3730a3-6b49" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="N" title="${esc(sumCellHint)}"><div>${stStat.count_n}</div>${simActive && nDelta !== 0 ? `<div class="sum-sim-delta no-print">${esc(fmtSigned(nDelta))}</div>` : ''}</td>
+        <td class="sum-col sum-filter-cell u-color-hex-ffcc00-9448" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="OT" title="${esc(sumCellHint)}">${stStat.count_ot}</td>
         <td class="sum-col sum-filter-cell" data-quota-staff="${esc(st.staff_id)}" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="OFF" style="color:${quotaColor};" title="${esc(sumCellHint)}"><div>${stStat.used_off_total}/${stStat.off_quota}</div>${simActive && offDelta !== 0 ? `<div class="sum-sim-delta no-print ${simTotalOff > stStat.off_quota ? 'is-over' : ''}">${esc(fmtSigned(offDelta))}</div>` : ''}</td>
         <td class="sum-col sum-filter-cell" data-sum-staff="${esc(st.staff_id)}" data-sum-filter="HOURS" style="color:${hoursColor};" title="${esc(sumCellHint)}"><div>${stStat.total_hours}</div>${simActive && hoursDelta !== 0 ? `<div class="sum-sim-delta no-print ${stdMonthlyHours > 0 && simTotalHours >= stdMonthlyHours ? 'is-ok' : ''}">→${simTotalHours}</div>` : (showDnDelta ? `<div class="sum-dn-delta" style="color:${dnDeltaColor};">Δ${esc(fmtSigned(dnDiff))}</div>` : '')}</td>
       </tr>`;
   }
 
   function buildMatrixHeatmapFooterHtml(ctx) {
-    const { d, days, dailyHeatmap, lookbackDays, lookbackLastIso, lookbackCellMap, statsMap, simActive, pendingSim, showRn, showPn } = ctx;
+    const { d: dayItem, days, dailyHeatmap, lookbackDays, lookbackLastIso, lookbackCellMap, statsMap, simActive, pendingSim, showRn, showPn } = ctx;
     const singleRoleClass = (showRn && showPn) ? '' : 'hm-single-role';
 
     const countLookbackDay = (iso, targetType) => {
-      let rn = 0, pn = 0;
-      for (const st of d.staff) {
+      let rnCount = 0, pnCount = 0;
+      for (const st of dayItem.staff) {
         if (statsMap[st.staff_id]?.counts_in_shift_quota === false) continue;
-        const sc = lookbackCellMap[st.staff_id]?.[iso]?.shift_code;
-        if (!sc) continue;
-        const match = targetType === 'OFF' ? (sc === 'OFF' || sc === 'V' || sc === 'SICK' || sc === 'TRN') : (sc === targetType);
+        const shiftCodeVal = lookbackCellMap[st.staff_id]?.[iso]?.shift_code;
+        if (!shiftCodeVal) continue;
+        const match = targetType === 'OFF' ? (shiftCodeVal === 'OFF' || shiftCodeVal === 'V' || shiftCodeVal === 'SICK' || shiftCodeVal === 'TRN') : (shiftCodeVal === targetType);
         if (match) {
-          if (st.staff_type === 'RN') rn++;
-          else pn++;
+          if (st.staff_type === 'RN') rnCount++;
+          else pnCount++;
         }
       }
-      return { rn, pn };
+      return { rn: rnCount, pn: pnCount };
     };
 
     const buildLookbackHmTds = (targetType) => lookbackDays.map(iso => {
-      const { rn, pn } = countLookbackDay(iso, targetType);
+      const { rn: rnCount, pn: pnCount } = countLookbackDay(iso, targetType);
       const isDividerEnd = iso === lookbackLastIso;
       const tipText = (showRn && showPn)
-        ? `รอยต่อเดือนก่อน (${formatDMY(iso)}): RN ${rn} คน, PN ${pn} คน`
-        : (showRn ? `รอยต่อเดือนก่อน (${formatDMY(iso)}): RN ${rn} คน` : `รอยต่อเดือนก่อน (${formatDMY(iso)}): PN ${pn} คน`);
+        ? `รอยต่อเดือนก่อน (${formatDMY(iso)}): RN ${rnCount} คน, PN ${pnCount} คน`
+        : (showRn ? `รอยต่อเดือนก่อน (${formatDMY(iso)}): RN ${rnCount} คน` : `รอยต่อเดือนก่อน (${formatDMY(iso)}): PN ${pnCount} คน`);
       const bodyHtml = (showRn && showPn)
-        ? `<div>R:${rn}</div><div style="font-weight:500; font-size:8px;">P:${pn}</div>`
-        : (showRn ? `<div>R:${rn}</div>` : `<div>P:${pn}</div>`);
+        ? `<div>R:${rnCount}</div><div class="u-font-weight-500-02a2 u-font-size-8px-3494">P:${pnCount}</div>`
+        : (showRn ? `<div>R:${rnCount}</div>` : `<div>P:${pnCount}</div>`);
       return `<td class="hm-cell lookback-hm-cell ${singleRoleClass} ${isDividerEnd ? 'lookback-divider-end' : ''}" title="${esc(tipText)}">${bodyHtml}</td>`;
     }).join('');
 
@@ -643,7 +648,7 @@
         tip = (b.issues.length > 0
           ? `${formatDisplayTextDates(b.issues.join(' | '))} (คลิกเพื่อปรับโควตากะ RN/PN เฉพาะวันนี้)`
           : `${formatDMY(iso)} เวร ${shiftCode}: RN ${b.regularRn}/${b.rnLabel} คน, PN ${b.regularPn}/${b.pnLabel} คน (รวม ${b.regularTotal}/${b.totalLabel}${b.ot ? ` +${b.ot} OT` : ''}) — คลิกเพื่อปรับโควตาเฉพาะวันนี้`) + simTip;
-        cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div><div style="font-weight:500; font-size:8px;">P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${b.ot ? `+${b.ot}` : ''}</div>`;
+        cellHtml = `<div>R:${b.regularRn}${rnDeltaHtml}/${esc(b.rnLabel)}${b.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div><div class="u-font-weight-500-02a2 u-font-size-8px-3494">P:${b.regularPn}${pnDeltaHtml}/${esc(b.pnLabel)}${b.ot ? `+${b.ot}` : ''}</div>`;
       } else if (showRn) {
         cellStatus = (b.rn === 0 && b.minRn > 0) ? 'EMPTY' : (b.rn < b.minRn ? 'CRITICAL' : ((b.regularRn > b.maxRn || (b.rn > 0 && b.inCharge === 0)) ? 'WARNING' : 'OK'));
         const simTip = (simActive && delta.rn !== 0) ? ` | จำลองหลังอนุมัติคำขอในโควตา: RN=${simRn}` : '';
@@ -675,7 +680,7 @@
       if (showRn && showPn) {
         const simTip = (simActive && (delta.rn !== 0 || delta.pn !== 0)) ? ` | จำลองหลังอนุมัติคำขอในโควตา: RN หยุด=${simRn}, PN หยุด=${simPn}` : '';
         tip = `${formatDMY(iso)} โควตาหยุดรายวันแยกสาย: RN หยุด ${offB.rn}/${offB.maxRnOffToday} คน • PN หยุด ${offB.pn}/${offB.maxPnOffToday} คน (รวมหยุด ${offB.total}/${offB.maxOffToday}) — คลิกเพื่อปรับโควตาเฉพาะวันนี้${simTip}`;
-        cellHtml = `<div>R:${offB.rn}${rnDeltaHtml}/${offB.maxRnOffToday}${offB.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div><div style="font-weight:500; font-size:8px;">P:${offB.pn}${pnDeltaHtml}/${offB.maxPnOffToday}</div>`;
+        cellHtml = `<div>R:${offB.rn}${rnDeltaHtml}/${offB.maxRnOffToday}${offB.hasOverride ? '<span class="override-pin">📌</span>' : ''}</div><div class="u-font-weight-500-02a2 u-font-size-8px-3494">P:${offB.pn}${pnDeltaHtml}/${offB.maxPnOffToday}</div>`;
       } else if (showRn) {
         cellStatus = offB.rn > offB.maxRnOffToday ? 'OVER' : (offB.maxRnOffToday > 0 && offB.rn === offB.maxRnOffToday ? 'FULL' : 'OK');
         const simTip = (simActive && delta.rn !== 0) ? ` | จำลองหลังอนุมัติคำขอในโควตา: RN หยุด=${simRn}` : '';
@@ -690,14 +695,14 @@
       return `<td class="hm-cell clickable hm-${cellStatus} ${singleRoleClass}" data-hm-date="${esc(iso)}" data-hm-shift="OFF" onclick="window.openDailyQuotaModal('${esc(iso)}')" title="${esc(tip)}">${cellHtml}</td>`;
     }).join('');
 
-    const cap = d.evaluation.monthlyCapacityBalance;
-    const rnDLbl = deps.fmtRange(d.unit.min_rn_day, d.unit.max_rn_day);
-    const pnDLbl = deps.fmtRange(d.unit.min_pn_day, d.unit.max_pn_day);
-    const rnNLbl = deps.fmtRange(d.unit.min_rn_night, d.unit.max_rn_night);
-    const pnNLbl = deps.fmtRange(d.unit.min_pn_night, d.unit.max_pn_night);
+    const cap = dayItem.evaluation.monthlyCapacityBalance;
+    const rnDLbl = deps.fmtRange(dayItem.unit.min_rn_day, dayItem.unit.max_rn_day);
+    const pnDLbl = deps.fmtRange(dayItem.unit.min_pn_day, dayItem.unit.max_pn_day);
+    const rnNLbl = deps.fmtRange(dayItem.unit.min_rn_night, dayItem.unit.max_rn_night);
+    const pnNLbl = deps.fmtRange(dayItem.unit.min_pn_night, dayItem.unit.max_pn_night);
 
-    const daySumText = (showRn && showPn) ? `รวม ${deps.fmtRange(d.unit.min_total_day, d.unit.max_total_day)} คน/กะ` : (showRn ? `RN ${rnDLbl} คน/กะ` : `PN ${pnDLbl} คน/กะ`);
-    const nightSumText = (showRn && showPn) ? `รวม ${deps.fmtRange(d.unit.min_total_night, d.unit.max_total_night)} คน/กะ` : (showRn ? `RN ${rnNLbl} คน/กะ` : `PN ${pnNLbl} คน/กะ`);
+    const daySumText = (showRn && showPn) ? `รวม ${deps.fmtRange(dayItem.unit.min_total_day, dayItem.unit.max_total_day)} คน/กะ` : (showRn ? `RN ${rnDLbl} คน/กะ` : `PN ${pnDLbl} คน/กะ`);
+    const nightSumText = (showRn && showPn) ? `รวม ${deps.fmtRange(dayItem.unit.min_total_night, dayItem.unit.max_total_night)} คน/กะ` : (showRn ? `RN ${rnNLbl} คน/กะ` : `PN ${pnNLbl} คน/กะ`);
     const offRoleTag = (showRn && showPn) ? '(RN/PN)' : (showRn ? '(RN)' : '(PN)');
     const offPoolVal = cap ? Math.max(0, (showRn && showPn) ? cap.unitMaxOffPool : (showRn ? cap.rnMaxOffPool : cap.pnMaxOffPool)) : '-';
 
@@ -714,7 +719,7 @@
         <td class="sticky-col-staff">
           <div class="footer-quota-line">
             <span>${DAY_ICON_SVG}Day</span>
-            <span style="display:inline-flex; gap:4px; align-items:center;">
+            <span class="u-gap-4px-d767 u-align-items-center-7c61" style="display:inline-flex;">
               ${showRn ? buildShiftStepper('RN', '#3730a3', 'RN_D', rnDLbl) : ''}
               ${showPn ? buildShiftStepper('PN', '#047857', 'PN_D', pnDLbl) : ''}
             </span>
@@ -727,7 +732,7 @@
         <td class="sticky-col-staff">
           <div class="footer-quota-line">
             <span>${NIGHT_ICON_SVG}Night</span>
-            <span style="display:inline-flex; gap:4px; align-items:center;">
+            <span class="u-gap-4px-d767 u-align-items-center-7c61" style="display:inline-flex;">
               ${showRn ? buildShiftStepper('RN', '#3730a3', 'RN_N', rnNLbl) : ''}
               ${showPn ? buildShiftStepper('PN', '#047857', 'PN_N', pnNLbl) : ''}
             </span>
@@ -739,8 +744,8 @@
       <tr class="heatmap-row">
         <td class="sticky-col-staff">
           <div class="footer-quota-line">
-            <span>${VAC_V_ICON_SVG}หยุด/วัน <small style="color:#047857; font-weight:600;">${offRoleTag}</small></span>
-            <button type="button" class="footer-step-btn no-print" style="width:auto; padding:0 5px;" onclick="window.syncUnitOffQuotaFromShifts()" title="ซิงก์โควตาหยุดรายเดือนแยกสาย RN และ PN">⚖️ ซิงก์</button>
+            <span>${VAC_V_ICON_SVG}หยุด/วัน <small class="u-color-hex-047857-9740 u-font-weight-600-eed0">${offRoleTag}</small></span>
+            <button type="button" class="footer-step-btn no-print u-width-auto-30e7 u-padding-0-5px-55a4" onclick="window.syncUnitOffQuotaFromShifts()" title="ซิงก์โควตาหยุดรายเดือนแยกสาย RN และ PN">⚖️ ซิงก์</button>
           </div>
         </td>
         ${buildDailyOffTds()}
@@ -749,11 +754,11 @@
   }
 
   function syncLegendCounters(ctx) {
-    const { d, days, cellMap, pendingSim } = ctx;
+    const { d: dayItem, days, cellMap, pendingSim } = ctx;
     const autoFillCntEl = document.getElementById('autofill-legend-count');
     if (autoFillCntEl) {
       let autoFillCount = 0;
-      for (const st of (d.staff || [])) {
+      for (const st of (dayItem.staff || [])) {
         const cellsObj = cellMap[st.staff_id] || {};
         for (const iso of days) {
           if (isAutoFillNote(cellsObj[iso]?.note)) autoFillCount++;

@@ -1191,7 +1191,7 @@
   flex-wrap: nowrap;
   padding-bottom: 9px;
   margin-bottom: 14px;
-  border-bottom: 1px solid #ad841f;
+  border-bottom: 1px solid var(--brand-gold-divider);
 }
 
 .att-master-sec-head > div {

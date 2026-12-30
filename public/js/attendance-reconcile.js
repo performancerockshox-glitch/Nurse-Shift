@@ -51,8 +51,8 @@
 
   function readPolicyForm() {
     const numVal = (id, fb) => {
-      const n = Number(document.getElementById(id)?.value);
-      return Number.isFinite(n) ? n : fb;
+      const numVal2 = Number(document.getElementById(id)?.value);
+      return Number.isFinite(numVal2) ? numVal2 : fb;
     };
     const strVal = (id, fb) => String(document.getElementById(id)?.value || fb);
     const chkVal = (id, fb) => {
@@ -145,51 +145,51 @@
   function renderLivePolicyPreview() {
     const box = document.getElementById('att-policy-live-preview');
     if (!box) return;
-    const p = readPolicyForm();
+    const policyFormVal = readPolicyForm();
 
     // ตัวอย่างที่ 1: เวร D ปกติ (ค่าผลัด 160 บาท + ค่าอาหาร 40 บาท = 200 บาท) เข้างาน 07:45 น. (สายจริง 45 นาที)
     const exLateRaw = 45;
-    const exIsLate = exLateRaw > p.grace_late_minutes;
-    const exBillable = exIsLate ? (p.count_late_from === 'AFTER_GRACE' ? exLateRaw - p.grace_late_minutes : exLateRaw) : 0;
+    const exIsLate = exLateRaw > policyFormVal.grace_late_minutes;
+    const exBillable = exIsLate ? (policyFormVal.count_late_from === 'AFTER_GRACE' ? exLateRaw - policyFormVal.grace_late_minutes : exLateRaw) : 0;
     let ex1Deduct = 0;
     let ex1Desc = 'ตรงเวลา (ไม่หัก)';
     if (exIsLate) {
-      if (p.late_deduction_mode === 'NONE') {
+      if (policyFormVal.late_deduction_mode === 'NONE') {
         ex1Deduct = 0;
         ex1Desc = `บันทึกสาย ${exBillable} นาที (ไม่หักอัตโนมัติ — รอหัวหน้าพิจารณา)`;
-      } else if (p.late_deduction_mode === 'PRO_RATA_MINUTE') {
+      } else if (policyFormVal.late_deduction_mode === 'PRO_RATA_MINUTE') {
         ex1Deduct = Math.round(160 * (exBillable / 720));
         ex1Desc = `หักตามสัดส่วน ${exBillable}/720 นาที = -${fmtNum(ex1Deduct)} บาท`;
-      } else if (p.late_deduction_mode === 'FLAT_PER_MINUTE') {
-        ex1Deduct = Math.min(200, Math.round(exBillable * p.flat_baht_per_minute));
-        ex1Desc = `เหมา ${p.flat_baht_per_minute} บาท × ${exBillable} นาที = -${fmtNum(ex1Deduct)} บาท`;
+      } else if (policyFormVal.late_deduction_mode === 'FLAT_PER_MINUTE') {
+        ex1Deduct = Math.min(200, Math.round(exBillable * policyFormVal.flat_baht_per_minute));
+        ex1Desc = `เหมา ${policyFormVal.flat_baht_per_minute} บาท × ${exBillable} นาที = -${fmtNum(ex1Deduct)} บาท`;
       } else {
-        if (exBillable >= p.tier2_threshold_mins) {
-          const meal = p.tier1_cut_meal ? 40 : 0;
-          ex1Deduct = Math.min(200, Math.round(160 * p.tier2_deduct_pct / 100) + meal);
-          ex1Desc = `ขั้นที่ 2 (≥${p.tier2_threshold_mins} น.): หัก ${p.tier2_deduct_pct}%${meal ? ' + ตัดค่าอาหาร 40 บาท' : ''} = -${fmtNum(ex1Deduct)} บาท`;
-        } else if (exBillable >= p.tier1_threshold_mins) {
-          const meal = p.tier1_cut_meal ? 40 : 0;
-          ex1Deduct = Math.min(200, Math.round(160 * p.tier1_deduct_pct / 100) + meal);
-          ex1Desc = `ขั้นที่ 1 (≥${p.tier1_threshold_mins} น.): หัก ${p.tier1_deduct_pct}%${meal ? ' + ตัดค่าอาหาร 40 บาท' : ''} = -${fmtNum(ex1Deduct)} บาท`;
+        if (exBillable >= policyFormVal.tier2_threshold_mins) {
+          const meal = policyFormVal.tier1_cut_meal ? 40 : 0;
+          ex1Deduct = Math.min(200, Math.round(160 * policyFormVal.tier2_deduct_pct / 100) + meal);
+          ex1Desc = `ขั้นที่ 2 (≥${policyFormVal.tier2_threshold_mins} น.): หัก ${policyFormVal.tier2_deduct_pct}%${meal ? ' + ตัดค่าอาหาร 40 บาท' : ''} = -${fmtNum(ex1Deduct)} บาท`;
+        } else if (exBillable >= policyFormVal.tier1_threshold_mins) {
+          const meal = policyFormVal.tier1_cut_meal ? 40 : 0;
+          ex1Deduct = Math.min(200, Math.round(160 * policyFormVal.tier1_deduct_pct / 100) + meal);
+          ex1Desc = `ขั้นที่ 1 (≥${policyFormVal.tier1_threshold_mins} น.): หัก ${policyFormVal.tier1_deduct_pct}%${meal ? ' + ตัดค่าอาหาร 40 บาท' : ''} = -${fmtNum(ex1Deduct)} บาท`;
         } else {
-          ex1Desc = `สาย ${exBillable} นาที (ต่ำกว่าเกณฑ์ขั้นที่ 1: ${p.tier1_threshold_mins} น.) → หัก 0 บาท`;
+          ex1Desc = `สาย ${exBillable} นาที (ต่ำกว่าเกณฑ์ขั้นที่ 1: ${policyFormVal.tier1_threshold_mins} น.) → หัก 0 บาท`;
         }
       }
     }
 
     // ตัวอย่างที่ 2: ลืมสแกนออกเวร N+OT (ยอดกะ 2,430 บาท)
-    const ex2HoldTxt = p.hold_pay_on_missing_scan
+    const ex2HoldTxt = policyFormVal.hold_pay_on_missing_scan
       ? `ระงับชั่วคราว 2,430 บาท จนกว่าหัวหน้าจะกดยืนยัน`
       : `ไม่ระงับอัตโนมัติ (แสดงป้ายเตือนลืมสแกน)`;
 
     // ตัวอย่างที่ 3: ลืมสแกนครั้งที่เกินโควตา (ครั้งที่ max + 1)
     let ex3Txt = '';
-    if (p.over_quota_action === 'DEDUCT_OVER_QUOTA_PCT') {
-      const cut = Math.round(630 * p.over_quota_deduct_pct / 100);
-      ex3Txt = `รับรองเวลาได้ แต่หักอัตโนมัติ ${p.over_quota_deduct_pct}% (-${fmtNum(cut)} บาท เหลือ ${fmtNum(630 - cut)} บาท จากเวร N 630 บาท)`;
-    } else if (p.over_quota_action === 'HARD_BLOCK_WAIVER') {
-      ex3Txt = `ระบบบล็อกไม่ให้หัวหน้าหอผู้ป่วยอนุโลมจ่ายเต็ม (ต้องสั่งหัก ${p.missing_scan_unverified_deduct_pct}% หรือส่ง Admin)`;
+    if (policyFormVal.over_quota_action === 'DEDUCT_OVER_QUOTA_PCT') {
+      const cut = Math.round(630 * policyFormVal.over_quota_deduct_pct / 100);
+      ex3Txt = `รับรองเวลาได้ แต่หักอัตโนมัติ ${policyFormVal.over_quota_deduct_pct}% (-${fmtNum(cut)} บาท เหลือ ${fmtNum(630 - cut)} บาท จากเวร N 630 บาท)`;
+    } else if (policyFormVal.over_quota_action === 'HARD_BLOCK_WAIVER') {
+      ex3Txt = `ระบบบล็อกไม่ให้หัวหน้าหอผู้ป่วยอนุโลมจ่ายเต็ม (ต้องสั่งหัก ${policyFormVal.missing_scan_unverified_deduct_pct}% หรือส่ง Admin)`;
     } else {
       ex3Txt = `ขึ้นป้ายเตือนสีแดง "เกินโควตา" แต่หัวหน้ายังอนุมัติจ่ายเต็มพร้อมเหตุผลได้`;
     }
@@ -205,7 +205,7 @@
           <div class="att-preview-val">${deps.esc(ex2HoldTxt)}</div>
         </div>
         <div class="att-preview-item">
-          <div class="att-preview-label">ตัวอย่าง 3: ลืมสแกนครั้งที่ ${p.max_waived_forgot_per_month + 1} ในเดือนเดียวกัน (เกินโควตา ${p.max_waived_forgot_per_month} ครั้ง/ด.)</div>
+          <div class="att-preview-label">ตัวอย่าง 3: ลืมสแกนครั้งที่ ${policyFormVal.max_waived_forgot_per_month + 1} ในเดือนเดียวกัน (เกินโควตา ${policyFormVal.max_waived_forgot_per_month} ครั้ง/ด.)</div>
           <div class="att-preview-val">${deps.esc(ex3Txt)}</div>
         </div>
       </div>
@@ -308,14 +308,14 @@
 
     const chips = files.map(f => `
       <span class="att-file-chip">
-        <span style="display:inline-flex; align-items:center; gap:5px;">${xlsIconSvg}<span><strong>${deps.esc(f.source_file || 'ไม่ระบุชื่อไฟล์')}</strong> (${fmtNum(f.punch_count)} รายการ • ${fmtDateTh(f.min_date)}–${fmtDateTh(f.max_date)})</span></span>
+        <span class="u-align-items-center-7c61 u-gap-5px-e51a" style="display:inline-flex;">${xlsIconSvg}<span><strong>${deps.esc(f.source_file || 'ไม่ระบุชื่อไฟล์')}</strong> (${fmtNum(f.punch_count)} รายการ • ${fmtDateTh(f.min_date)}–${fmtDateTh(f.max_date)})</span></span>
         ${canAdmin ? `<button type="button" class="att-file-del" data-del-file="${deps.esc(f.source_file || '')}" title="ล้างข้อมูลจากไฟล์นี้">&times;</button>` : ''}
       </span>
     `).join('');
 
     bar.innerHTML = `
       <div class="att-files-wrap">
-        <span style="font-size:12px; color:#1d4ed8; font-weight:600;">ไฟล์สแกนในระบบ (${fmtNum(imp.total_punches)} รายการ / ${fmtNum(imp.unique_saps)} SAP ID • Cutoff ถึง ${fmtDateTh(reconcile.date_range?.effective_cutoff_date)}):</span>
+        <span class="u-font-size-12px-6cb2 u-color-hex-1d4ed8-a372 u-font-weight-600-eed0">ไฟล์สแกนในระบบ (${fmtNum(imp.total_punches)} รายการ / ${fmtNum(imp.unique_saps)} SAP ID • Cutoff ถึง ${fmtDateTh(reconcile.date_range?.effective_cutoff_date)}):</span>
         ${chips}
       </div>
     `;
@@ -335,13 +335,13 @@
     tbody.innerHTML = list.map(u => {
       const hasSug = Boolean(u.suggested_sap_id);
       const sugHtml = hasSug
-        ? `<strong style="color:#0369a1;">${deps.esc(u.suggested_sap_id)}</strong> — ${deps.esc(u.suggested_raw_name)} <small style="color:#64748b;">(${deps.esc(u.suggested_raw_dep || '-')})</small>`
-        : `<input type="text" class="att-manual-sap-input" data-manual-sap-for="${deps.esc(u.staff_id)}" placeholder="พิมพ์ SAP ID ด้วยตนเอง..." style="width:180px; padding:4px 8px; font-size:12px;" />`;
+        ? `<strong class="u-color-hex-0369a1-15cd">${deps.esc(u.suggested_sap_id)}</strong> — ${deps.esc(u.suggested_raw_name)} <small class="u-color-hex-64748b-0640">(${deps.esc(u.suggested_raw_dep || '-')})</small>`
+        : `<input type="text" class="att-manual-sap-input u-width-180px-54f9 u-padding-4px-8px-f261 u-font-size-12px-6cb2" data-manual-sap-for="${deps.esc(u.staff_id)}" placeholder="พิมพ์ SAP ID ด้วยตนเอง..." />`;
       return `
         <tr>
-          <td><strong>${deps.esc(u.full_name)}</strong> <small style="color:#64748b;">(${deps.esc(u.staff_id)})</small></td>
+          <td><strong>${deps.esc(u.full_name)}</strong> <small class="u-color-hex-64748b-0640">(${deps.esc(u.staff_id)})</small></td>
           <td class="text-center"><span class="role-badge ${u.staff_type === 'PN' ? 'pn' : 'rn'}">${deps.esc(u.staff_type)}</span></td>
-          <td>${u.current_sap_id ? deps.esc(u.current_sap_id) : '<span style="color:#94a3b8;">ยังไม่ได้ระบุ</span>'}</td>
+          <td>${u.current_sap_id ? deps.esc(u.current_sap_id) : '<span class="u-color-hex-94a3b8-5dcd">ยังไม่ได้ระบุ</span>'}</td>
           <td>${sugHtml}</td>
           <td class="text-right">
             <button type="button" class="btn btn-float-blue btn-xs btn-link-sap"
@@ -358,30 +358,30 @@
   function renderKpiCards(reconcile) {
     const grid = document.getElementById('att-kpi-grid');
     if (!grid) return;
-    const s = reconcile.summary || {};
-    const lateTotal = (s.late_shifts || 0) + (s.early_out_shifts || 0) + (s.late_and_early_shifts || 0);
-    const forgotTotal = (s.missing_in_shifts || 0) + (s.missing_out_shifts || 0) + (s.no_scan_shifts || 0);
+    const staffItem = reconcile.summary || {};
+    const lateTotal = (staffItem.late_shifts || 0) + (staffItem.early_out_shifts || 0) + (staffItem.late_and_early_shifts || 0);
+    const forgotTotal = (staffItem.missing_in_shifts || 0) + (staffItem.missing_out_shifts || 0) + (staffItem.no_scan_shifts || 0);
 
     grid.innerHTML = `
       <div class="wf-kpi-card kpi-ok">
-        <div class="wf-kpi-title" style="color:#15803d;">สแกนครบตรงเวลา (On-Time)</div>
-        <div class="wf-kpi-value" style="color:#15803d;">${fmtNum((s.on_time_shifts || 0) + (s.cross_cutoff_shifts || 0))} กะ</div>
-        <div class="wf-kpi-sub">ตรวจแล้ว ${fmtNum(s.evaluated_shifts)} / ${fmtNum(s.total_work_shifts)} กะ • จับคู่ SAP ได้ <strong>${fmtNum(s.matched_staff_count)}</strong> คน</div>
+        <div class="wf-kpi-title u-color-hex-15803d-4a12">สแกนครบตรงเวลา (On-Time)</div>
+        <div class="wf-kpi-value u-color-hex-15803d-4a12">${fmtNum((staffItem.on_time_shifts || 0) + (staffItem.cross_cutoff_shifts || 0))} กะ</div>
+        <div class="wf-kpi-sub">ตรวจแล้ว ${fmtNum(staffItem.evaluated_shifts)} / ${fmtNum(staffItem.total_work_shifts)} กะ • จับคู่ SAP ได้ <strong>${fmtNum(staffItem.matched_staff_count)}</strong> คน</div>
       </div>
       <div class="wf-kpi-card kpi-warn">
-        <div class="wf-kpi-title" style="color:#b45309;">มาสาย / ออกก่อนเวลา</div>
-        <div class="wf-kpi-value" style="color:#b45309;">${fmtNum(lateTotal)} กะ</div>
-        <div class="wf-kpi-sub">มาสาย ${s.late_shifts || 0} • ออกก่อน ${s.early_out_shifts || 0} • ทั้งคู่ ${s.late_and_early_shifts || 0}${s.wrong_button_flags ? ` • กดปุ่มสลับฝั่ง ${s.wrong_button_flags}` : ''}</div>
+        <div class="wf-kpi-title u-color-hex-b45309-6ddf">มาสาย / ออกก่อนเวลา</div>
+        <div class="wf-kpi-value u-color-hex-b45309-6ddf">${fmtNum(lateTotal)} กะ</div>
+        <div class="wf-kpi-sub">มาสาย ${staffItem.late_shifts || 0} • ออกก่อน ${staffItem.early_out_shifts || 0} • ทั้งคู่ ${staffItem.late_and_early_shifts || 0}${staffItem.wrong_button_flags ? ` • กดปุ่มสลับฝั่ง ${staffItem.wrong_button_flags}` : ''}</div>
       </div>
       <div class="wf-kpi-card kpi-danger">
-        <div class="wf-kpi-title" style="color:#ef4444;">ลืมสแกน / ไม่พบสแกน</div>
-        <div class="wf-kpi-value" style="color:#ef4444;">${fmtNum(forgotTotal)} กะ</div>
-        <div class="wf-kpi-sub">ลืมเข้า ${s.missing_in_shifts || 0} • ลืมออก ${s.missing_out_shifts || 0} • ไม่พบ ${s.no_scan_shifts || 0} • <strong>รอยืนยัน ${s.pending_review_count || 0} กะ</strong></div>
+        <div class="wf-kpi-title u-color-hex-ef4444-b0eb">ลืมสแกน / ไม่พบสแกน</div>
+        <div class="wf-kpi-value u-color-hex-ef4444-b0eb">${fmtNum(forgotTotal)} กะ</div>
+        <div class="wf-kpi-sub">ลืมเข้า ${staffItem.missing_in_shifts || 0} • ลืมออก ${staffItem.missing_out_shifts || 0} • ไม่พบ ${staffItem.no_scan_shifts || 0} • <strong>รอยืนยัน ${staffItem.pending_review_count || 0} กะ</strong></div>
       </div>
       <div class="wf-kpi-card kpi-info">
-        <div class="wf-kpi-title" style="color:#1d4ed8;">รายได้สุทธิที่ผ่านการยืนยัน</div>
-        <div class="wf-kpi-value" style="color:#1d4ed8;">${fmtNum(s.net_verified_pay_total)} <small>บาท</small></div>
-        <div class="wf-kpi-sub">ตามตาราง ${fmtNum(s.scheduled_pay_total)} บาท • <span style="color:#b45309;">ระงับ ${fmtNum(s.held_pay_total)} บาท</span> • <span style="color:#ef4444;">หัก ${fmtNum(s.deducted_pay_total)} บาท</span></div>
+        <div class="wf-kpi-title u-color-hex-1d4ed8-a372">รายได้สุทธิที่ผ่านการยืนยัน</div>
+        <div class="wf-kpi-value u-color-hex-1d4ed8-a372">${fmtNum(staffItem.net_verified_pay_total)} <small>บาท</small></div>
+        <div class="wf-kpi-sub">ตามตาราง ${fmtNum(staffItem.scheduled_pay_total)} บาท • <span class="u-color-hex-b45309-6ddf">ระงับ ${fmtNum(staffItem.held_pay_total)} บาท</span> • <span class="u-color-hex-ef4444-b0eb">หัก ${fmtNum(staffItem.deducted_pay_total)} บาท</span></div>
       </div>
     `;
   }
@@ -392,13 +392,13 @@
     if (!tbody || !tfoot) return;
 
     const pol = reconcile.policy || {};
-    const q = String(document.getElementById('att-staff-search')?.value || '').trim().toLowerCase();
+    const searchQuery = String(document.getElementById('att-staff-search')?.value || '').trim().toLowerCase();
     const filterMode = document.getElementById('att-staff-filter')?.value || 'ALL';
 
     const list = (reconcile.staff_summaries || []).filter(st => {
-      if (q) {
+      if (searchQuery) {
         const hay = `${st.full_name} ${st.sap_id} ${st.staff_id} ${st.employee_code}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(searchQuery)) return false;
       }
       if (filterMode === 'ISSUE') {
         return (st.late_count + st.early_out_count + st.forgot_scan_total) > 0 || st.held_pay > 0 || st.deducted_pay > 0;
@@ -409,7 +409,7 @@
     });
 
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="12" class="text-center" style="padding:20px; color:#64748b;">ไม่พบข้อมูลบุคลากรตามเงื่อนไขที่เลือก</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="12" class="text-center u-padding-20px-769f u-color-hex-64748b-0640">ไม่พบข้อมูลบุคลากรตามเงื่อนไขที่เลือก</td></tr>`;
       tfoot.innerHTML = '';
       return;
     }
@@ -429,9 +429,9 @@
       const lateMins = st.late_minutes_total + st.early_out_minutes_total;
       const lateBadge = lateCount > 0
         ? `<span class="att-badge warn">${lateCount} กะ (${lateMins} น.)</span>`
-        : `<span style="color:#94a3b8;">-</span>`;
+        : `<span class="u-color-hex-94a3b8-5dcd">-</span>`;
 
-      let forgotBadge = `<span style="color:#94a3b8;">-</span>`;
+      let forgotBadge = `<span class="u-color-hex-94a3b8-5dcd">-</span>`;
       if (st.forgot_scan_total > 0) {
         const cls = st.over_forgot_quota ? 'danger' : 'warn';
         forgotBadge = `<span class="att-badge ${cls}">${st.forgot_scan_total} กะ (อนุโลม ${st.waived_forgot_count}/${pol.max_waived_forgot_per_month})${st.over_forgot_quota ? ' ⚠️' : ''}</span>`;
@@ -440,7 +440,7 @@
       const paySubParts = [];
       if (st.regular_pay > 0) paySubParts.push(deps.esc(`ผลัด ${fmtNum(st.regular_pay)}`));
       if (st.holiday_pay > 0) paySubParts.push(deps.esc(`วันหยุด ${fmtNum(st.holiday_pay)}`));
-      if (st.ot_pay > 0) paySubParts.push(`<span style="color:#ffcc00; font-weight:700;">${deps.esc(`OT ${fmtNum(st.ot_pay)}`)}</span>`);
+      if (st.ot_pay > 0) paySubParts.push(`<span class="u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">${deps.esc(`OT ${fmtNum(st.ot_pay)}`)}</span>`);
       if (st.in_charge_pay > 0) paySubParts.push(deps.esc(`หัวหน้า ${fmtNum(st.in_charge_pay)}`));
       if (st.meal_pay > 0) paySubParts.push(deps.esc(`อาหาร ${fmtNum(st.meal_pay)}`));
       const payBreakdownTip = [
@@ -461,13 +461,13 @@
           <td><strong>${deps.esc(st.full_name)}</strong></td>
           <td class="text-center"><span class="role-badge ${st.staff_type === 'PN' ? 'pn' : 'rn'}">${deps.esc(st.staff_type)}</span></td>
           <td class="text-center">${st.evaluated_shifts}/${st.total_work_shifts}</td>
-          <td class="text-center" style="color:#15803d; font-weight:600;">${st.on_time_count}</td>
+          <td class="text-center u-color-hex-15803d-4a12 u-font-weight-600-eed0">${st.on_time_count}</td>
           <td class="text-center">${lateBadge}</td>
           <td class="text-center">${forgotBadge}</td>
           <td class="text-right" title="${deps.esc(payBreakdownTip)}"><strong>${fmtNum(st.scheduled_pay)}</strong>${paySubHtml}</td>
           <td class="text-right" style="color:${st.held_pay > 0 ? '#b45309' : '#94a3b8'}; font-weight:${st.held_pay > 0 ? '700' : '400'};">${st.held_pay > 0 ? fmtNum(st.held_pay) : '-'}</td>
           <td class="text-right" style="color:${st.deducted_pay > 0 ? '#b91c1c' : '#94a3b8'}; font-weight:${st.deducted_pay > 0 ? '700' : '400'};">${st.deducted_pay > 0 ? `-${fmtNum(st.deducted_pay)}` : '-'}</td>
-          <td class="text-right" style="color:#1d4ed8; font-weight:700;">${fmtNum(st.net_verified_pay)}</td>
+          <td class="text-right u-color-hex-1d4ed8-a372 u-font-weight-700-e3ec">${fmtNum(st.net_verified_pay)}</td>
           <td class="text-center no-print">
             <button type="button" class="btn btn-outline btn-xs btn-att-focus-staff" data-staff-id="${deps.esc(st.staff_id)}">ดูรายกะ</button>
           </td>
@@ -476,15 +476,15 @@
     }).join('');
 
     tfoot.innerHTML = `
-      <tr style="background:#f1f5f9; font-weight:700;">
+      <tr class="u-background-hex-f1f5f9-1306 u-font-weight-700-e3ec">
         <td colspan="3">รวมที่แสดง (${list.length} คน)</td>
         <td class="text-center">${totEval}/${totWork}</td>
-        <td class="text-center" style="color:#15803d;">${totOn}</td>
+        <td class="text-center u-color-hex-15803d-4a12">${totOn}</td>
         <td colspan="2"></td>
         <td class="text-right">${fmtNum(totSched)} บาท</td>
-        <td class="text-right" style="color:#b45309;">${fmtNum(totHeld)} บาท</td>
-        <td class="text-right" style="color:#b91c1c;">${totDed > 0 ? `-${fmtNum(totDed)}` : '0'} บาท</td>
-        <td class="text-right" style="color:#1d4ed8;">${fmtNum(totNet)} บาท</td>
+        <td class="text-right u-color-hex-b45309-6ddf">${fmtNum(totHeld)} บาท</td>
+        <td class="text-right u-color-hex-b91c1c-881d">${totDed > 0 ? `-${fmtNum(totDed)}` : '0'} บาท</td>
+        <td class="text-right u-color-hex-1d4ed8-a372">${fmtNum(totNet)} บาท</td>
         <td class="no-print"></td>
       </tr>
     `;
@@ -590,10 +590,10 @@
 
     if (focusBar) {
       if (focusedStaffId) {
-        const st = (reconcile.staff_summaries || []).find(x => x.staff_id === focusedStaffId);
+        const staffSummary = (reconcile.staff_summaries || []).find(x => x.staff_id === focusedStaffId);
         focusBar.style.display = 'flex';
         focusBar.innerHTML = `
-          <span>🔍 กำลังแสดงรายการกะเฉพาะของ: <strong>${deps.esc(st?.full_name || focusedStaffId)}</strong> (SAP: ${deps.esc(st?.sap_id || '-')})</span>
+          <span>🔍 กำลังแสดงรายการกะเฉพาะของ: <strong>${deps.esc(staffSummary?.full_name || focusedStaffId)}</strong> (SAP: ${deps.esc(staffSummary?.sap_id || '-')})</span>
           <button type="button" class="btn btn-outline btn-xs" id="btn-att-clear-focus">✕ แสดงทุกคนในแผนก</button>
         `;
       } else {
@@ -605,13 +605,13 @@
     if (activeShiftFilter === 'UNSCHEDULED') {
       const list = (reconcile.unscheduled_punches || []).filter(u => !focusedStaffId || u.staff_id === focusedStaffId);
       if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="11" class="text-center" style="padding:20px; color:#64748b;">ไม่พบการสแกนนิ้วนอกตารางเวรในรอบนี้</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" class="text-center u-padding-20px-769f u-color-hex-64748b-0640">ไม่พบการสแกนนิ้วนอกตารางเวรในรอบนี้</td></tr>`;
         return;
       }
       tbody.innerHTML = list.map(u => `
         <tr>
           <td>${fmtDateTh(u.punch_date)}</td>
-          <td><strong>${deps.esc(u.full_name)}</strong> <small style="color:#64748b;">(${deps.esc(u.sap_id)})</small></td>
+          <td><strong>${deps.esc(u.full_name)}</strong> <small class="u-color-hex-64748b-0640">(${deps.esc(u.sap_id)})</small></td>
           <td class="text-center"><span class="att-badge muted">ตาราง: ${deps.esc(u.scheduled_code)}</span></td>
           <td class="text-center">${u.direction === 'IN' ? fmtTimeShort(u.punch_at) : '-'}</td>
           <td class="text-center">${u.direction === 'OUT' ? fmtTimeShort(u.punch_at) : '-'}</td>
@@ -632,23 +632,23 @@
     });
 
     if (records.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="11" class="text-center" style="padding:20px; color:#64748b;">ไม่พบรายการกะตามตัวกรองที่เลือก</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" class="text-center u-padding-20px-769f u-color-hex-64748b-0640">ไม่พบรายการกะตามตัวกรองที่เลือก</td></tr>`;
       return;
     }
 
     tbody.innerHTML = records.map(r => {
       const inCell = r.check_in_at
         ? `<span>${fmtTimeShort(r.check_in_at)}${r.wrong_button_in ? ' <span class="att-mini-tag" title="กดปุ่ม Out แทน In">สลับปุ่ม</span>' : ''}</span>`
-        : (r.raw_status === 'PENDING_IMPORT' ? '<span style="color:#94a3b8;">-</span>' : '<span style="color:#b91c1c; font-weight:600;">ไม่พบสแกน</span>');
+        : (r.raw_status === 'PENDING_IMPORT' ? '<span class="u-color-hex-94a3b8-5dcd">-</span>' : '<span class="u-color-hex-b91c1c-881d u-font-weight-600-eed0">ไม่พบสแกน</span>');
       const outCell = r.check_out_at
         ? `<span>${fmtTimeShort(r.check_out_at)}${r.wrong_button_out ? ' <span class="att-mini-tag" title="กดปุ่ม In แทน Out">สลับปุ่ม</span>' : ''}</span>`
         : (r.raw_status === 'PENDING_IMPORT' || r.raw_status === 'CROSS_CUTOFF_OUT'
-          ? '<span style="color:#64748b;">รอไฟล์รอบถัดไป</span>'
-          : '<span style="color:#b91c1c; font-weight:600;">ไม่พบสแกน</span>');
+          ? '<span class="u-color-hex-64748b-0640">รอไฟล์รอบถัดไป</span>'
+          : '<span class="u-color-hex-b91c1c-881d u-font-weight-600-eed0">ไม่พบสแกน</span>');
 
       const impactTxt = r.deducted_pay > 0
-        ? `<span style="color:#b91c1c; font-weight:700;">หัก -${fmtNum(r.deducted_pay)}</span>`
-        : (r.held_pay > 0 ? `<span style="color:#b45309; font-weight:700;">ระงับ ${fmtNum(r.held_pay)}</span>` : '<span style="color:#94a3b8;">0</span>');
+        ? `<span class="u-color-hex-b91c1c-881d u-font-weight-700-e3ec">หัก -${fmtNum(r.deducted_pay)}</span>`
+        : (r.held_pay > 0 ? `<span class="u-color-hex-b45309-6ddf u-font-weight-700-e3ec">ระงับ ${fmtNum(r.held_pay)}</span>` : '<span class="u-color-hex-94a3b8-5dcd">0</span>');
 
       const verifyInfo = r.verification
         ? `<div class="att-audit-sub">✅ โดย ${deps.esc(r.verification.verified_by)} • เหตุผล: ${deps.esc(r.verification.reason || '-')}</div>`
@@ -658,19 +658,19 @@
 
       return `
         <tr>
-          <td style="white-space:nowrap;">${fmtDateTh(r.work_date)}</td>
-          <td><strong>${deps.esc(r.full_name)}</strong> <small style="color:#64748b;">(${deps.esc(r.sap_id || '-')})</small></td>
-          <td class="text-center" style="white-space:nowrap;">
+          <td class="u-white-space-nowrap-86ab">${fmtDateTh(r.work_date)}</td>
+          <td><strong>${deps.esc(r.full_name)}</strong> <small class="u-color-hex-64748b-0640">(${deps.esc(r.sap_id || '-')})</small></td>
+          <td class="text-center u-white-space-nowrap-86ab">
             <strong>${deps.esc(r.shift_code)}</strong>${r.is_overtime ? ' <span class="att-mini-tag ot">OT</span>' : ''}${r.duty_role === 'IN_CHARGE' ? ` ${ICONS.starImg(13, 'vertical-align:-0.16em;')}` : ''}
-            <div style="font-size:11px; color:#64748b;">${deps.esc(r.expected_start)}–${deps.esc(r.expected_end)}</div>
+            <div class="u-font-size-11px-11a5 u-color-hex-64748b-0640">${deps.esc(r.expected_start)}–${deps.esc(r.expected_end)}</div>
           </td>
           <td class="text-center">${inCell}</td>
           <td class="text-center">${outCell}</td>
           <td class="text-center">${statusBadgeHtml(r)}</td>
           <td class="text-right">${fmtNum(r.scheduled_pay)}</td>
           <td class="text-right">${impactTxt}</td>
-          <td class="text-right" style="font-weight:700; color:#1d4ed8;">${fmtNum(r.net_pay)}</td>
-          <td style="font-size:12px; max-width:290px;">${deps.esc(r.deduction_note || '-')}${verifyInfo}</td>
+          <td class="text-right u-font-weight-700-e3ec u-color-hex-1d4ed8-a372">${fmtNum(r.net_pay)}</td>
+          <td class="u-font-size-12px-6cb2 u-max-width-290px-0bf7">${deps.esc(r.deduction_note || '-')}${verifyInfo}</td>
           <td class="text-center no-print">
             ${canVerify ? `<button type="button" class="btn btn-outline btn-xs btn-att-open-verify"
               data-unit-id="${deps.esc(r.unit_id)}"
@@ -759,12 +759,12 @@
     const stSum = (lastReconcile.staff_summaries || []).find(s => s.staff_id === rec.staff_id);
     const pol = lastReconcile.policy || {};
     const quotaWarn = rec.is_forgot_scan && stSum && stSum.waived_forgot_count >= pol.max_waived_forgot_per_month
-      ? `<div style="margin-top:6px; padding:6px 8px; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; color:#b91c1c; font-size:12px;">⚠️ บุคลากรนี้ใช้โควตาอนุโลมลืมสแกนไปแล้ว <strong>${stSum.waived_forgot_count}/${pol.max_waived_forgot_per_month}</strong> ครั้งในเดือนนี้ (เกณฑ์ Master: ${deps.esc(pol.over_quota_action)})</div>`
+      ? `<div class="u-margin-top-6px-fe7b u-padding-6px-8px-8c20 u-background-hex-fef2f2-60cd u-border-1px-solid-fecaca-8700 u-border-radius-6px-0dc8 u-color-hex-b91c1c-881d u-font-size-12px-6cb2">⚠️ บุคลากรนี้ใช้โควตาอนุโลมลืมสแกนไปแล้ว <strong>${stSum.waived_forgot_count}/${pol.max_waived_forgot_per_month}</strong> ครั้งในเดือนนี้ (เกณฑ์ Master: ${deps.esc(pol.over_quota_action)})</div>`
       : '';
 
     document.getElementById('att-v-summary').innerHTML = `
       <div><strong>${deps.esc(rec.full_name)}</strong> (SAP: ${deps.esc(rec.sap_id || '-')}) • วันที่ <strong>${fmtDateTh(rec.work_date)}</strong> กะ <strong>${deps.esc(rec.shift_code)}</strong> (${deps.esc(rec.expected_start)}–${deps.esc(rec.expected_end)})</div>
-      <div style="margin-top:4px; font-size:12.5px; color:#334155;">
+      <div class="u-margin-top-4px-96ad u-font-size-12-5px-6750 u-color-hex-334155-6944">
         สแกนเข้า: <strong>${rec.check_in_at ? fmtTimeShort(rec.check_in_at) : 'ไม่พบ'}</strong> |
         สแกนออก: <strong>${rec.check_out_at ? fmtTimeShort(rec.check_out_at) : 'ไม่พบ'}</strong> |
         สถานะ: <strong>${deps.esc(rec.status_label_th)}</strong> |
@@ -852,16 +852,11 @@
 
   // ==================== EVENT BINDINGS ====================
 
-  function bindEvents() {
-    if (initialized) return;
-    initialized = true;
-
-    // Navigation shortcut from Reconcile to Master Policy
+  function bindAttendanceRangeAndUploadEvents() {
     document.getElementById('btn-goto-att-master')?.addEventListener('click', () => {
       deps.switchMainTab?.('attendance-master');
     });
 
-    // Unit / Month / Date Range controls
     document.getElementById('att-unit-select')?.addEventListener('change', () => {
       focusedStaffId = '';
       loadReconcileTab();
@@ -878,19 +873,19 @@
     document.getElementById('att-end-date')?.addEventListener('change', () => loadReconcileTab());
 
     document.getElementById('btn-att-range-1-15')?.addEventListener('click', () => {
-      const m = getSelectedMonth();
-      if (!m) return;
-      document.getElementById('att-start-date').value = `${m}-01`;
-      document.getElementById('att-end-date').value = `${m}-15`;
+      const monthVal = getSelectedMonth();
+      if (!monthVal) return;
+      document.getElementById('att-start-date').value = `${monthVal}-01`;
+      document.getElementById('att-end-date').value = `${monthVal}-15`;
       loadReconcileTab();
     });
     document.getElementById('btn-att-range-16-end')?.addEventListener('click', () => {
-      const m = getSelectedMonth();
-      if (!m) return;
-      const [y, mo] = m.split('-').map(Number);
-      const lastDay = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-      document.getElementById('att-start-date').value = `${m}-16`;
-      document.getElementById('att-end-date').value = `${m}-${String(lastDay).padStart(2, '0')}`;
+      const monthVal = getSelectedMonth();
+      if (!monthVal) return;
+      const [yearNum, monthPart] = monthVal.split('-').map(Number);
+      const lastDay = new Date(Date.UTC(yearNum, monthPart, 0)).getUTCDate();
+      document.getElementById('att-start-date').value = `${monthVal}-16`;
+      document.getElementById('att-end-date').value = `${monthVal}-${String(lastDay).padStart(2, '0')}`;
       loadReconcileTab();
     });
     document.getElementById('btn-att-range-auto')?.addEventListener('click', () => {
@@ -899,7 +894,6 @@
       loadReconcileTab();
     });
 
-    // File selection & Upload
     document.getElementById('att-file-input')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       const lbl = document.getElementById('att-file-label');
@@ -920,21 +914,11 @@
       const btn = document.getElementById('btn-att-upload');
       if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังอ่านและนำเข้าข้อมูล...'; }
       try {
-        const base64 = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์จากเครื่องได้'));
-          reader.readAsDataURL(file);
-        });
+        const base64 = await window.SmartNurseUI.readFileAsDataUrl(file);
         const res = await deps.api('/api/attendance/import', {
           method: 'POST',
-          body: JSON.stringify({
-            unit_id: getSelectedUnitId(),
-            filename: file.name,
-            file_base64: base64
-          })
+          body: JSON.stringify({ unit_id: getSelectedUnitId(), filename: file.name, file_base64: base64 })
         });
-        // หากเดือนในไฟล์ต่างจากเดือนที่เลือกอยู่ ให้สลับไปเดือนของไฟล์อัตโนมัติ
         if (res.minPunchAt && /^\d{4}-\d{2}/.test(res.minPunchAt)) {
           const fileMonth = res.minPunchAt.slice(0, 7);
           const mInp = document.getElementById('att-month-input');
@@ -959,7 +943,6 @@
       }
     });
 
-    // Delete imported file punches (Admin)
     document.getElementById('att-imported-files-bar')?.addEventListener('click', async (e) => {
       const delBtn = e.target.closest('.att-file-del');
       if (!delBtn) return;
@@ -974,7 +957,6 @@
       }
     });
 
-    // 1-Click Link SAP ID
     document.getElementById('att-sap-suggest-tbody')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('.btn-link-sap');
       if (!btn) return;
@@ -989,18 +971,16 @@
         return;
       }
       try {
-        await deps.api('/api/attendance/link-sap', {
-          method: 'POST',
-          body: JSON.stringify({ staff_id: staffId, sap_id: sapId })
-        });
+        await deps.api('/api/attendance/link-sap', { method: 'POST', body: JSON.stringify({ staff_id: staffId, sap_id: sapId }) });
         deps.showToast(`🔗 ผูกรหัส SAP ID [${sapId}] สำเร็จ กำลังคำนวณเวลาสแกนใหม่...`, 'success');
         await loadReconcileTab();
       } catch (err) {
         deps.showToast(`⛔ ${err.message}`, 'error');
       }
     });
+  }
 
-    // Staff summary search/filter & focus button
+  function bindAttendanceTableVerifyAndExportEvents() {
     document.getElementById('att-staff-search')?.addEventListener('input', () => {
       if (lastReconcile) renderStaffSummaryTable(lastReconcile);
     });
@@ -1029,7 +1009,6 @@
       }
     });
 
-    // Shift detail funnel filter dropdown
     const attFilterWrap = document.getElementById('att-shift-filter-pills');
     const attFilterToggle = document.getElementById('btn-att-filter-toggle');
     const closeAttFilterMenu = () => {
@@ -1061,22 +1040,17 @@
     }
     syncAttFilterDropdownUi(lastReconcile);
 
-    // Open Verify Modal
     document.getElementById('att-shift-tbody')?.addEventListener('click', (e) => {
       const btn = e.target.closest('.btn-att-open-verify');
       if (!btn) return;
       openVerifyModal(btn.dataset.unitId, btn.dataset.staffId, btn.dataset.workDate, btn.dataset.shiftCode);
     });
-
-    // Reason Preset Chips
     document.getElementById('att-v-reason-chips')?.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-att-reason]');
       if (!chip) return;
-      const ta = document.getElementById('att-v-reason');
-      if (ta) ta.value = chip.dataset.attReason || '';
+      const textareaEl = document.getElementById('att-v-reason');
+      if (textareaEl) textareaEl.value = chip.dataset.attReason || '';
     });
-
-    // Submit Verification Form
     document.getElementById('form-att-verify')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const payload = {
@@ -1088,10 +1062,7 @@
         reason: document.getElementById('att-v-reason').value.trim()
       };
       try {
-        await deps.api('/api/attendance/verify', {
-          method: 'POST',
-          body: JSON.stringify(payload)
-        });
+        await deps.api('/api/attendance/verify', { method: 'POST', body: JSON.stringify(payload) });
         document.getElementById('modal-att-verify').style.display = 'none';
         deps.showToast('✅ บันทึกผลการตรวจสอบเวลาและปรับยอดรายได้สุทธิเรียบร้อยแล้ว', 'success');
         await loadReconcileTab();
@@ -1100,7 +1071,6 @@
       }
     });
 
-    // Export dropdown & buttons
     const attExportWrap = document.getElementById('att-export-dropdown-wrap');
     const attExportMenuBtn = document.getElementById('btn-att-export-menu');
     const closeAttExportMenu = () => {
@@ -1122,16 +1092,11 @@
         if (e.key === 'Escape') closeAttExportMenu();
       });
     }
-    document.getElementById('btn-att-export-csv')?.addEventListener('click', () => {
-      closeAttExportMenu();
-      exportCsv();
-    });
-    document.getElementById('btn-att-export-docx')?.addEventListener('click', () => {
-      closeAttExportMenu();
-      exportDocx();
-    });
+    document.getElementById('btn-att-export-csv')?.addEventListener('click', () => { closeAttExportMenu(); exportCsv(); });
+    document.getElementById('btn-att-export-docx')?.addEventListener('click', () => { closeAttExportMenu(); exportDocx(); });
+  }
 
-    // Master Policy live updates & save
+  function bindAttendancePolicyEvents() {
     const polForm = document.getElementById('form-attendance-policy');
     polForm?.addEventListener('input', syncConditionalPolicyBoxes);
     polForm?.addEventListener('change', syncConditionalPolicyBoxes);
@@ -1140,13 +1105,8 @@
       const payload = readPolicyForm();
       if (triggerBtn) triggerBtn.disabled = true;
       try {
-        const res = await deps.api('/api/attendance/policy', {
-          method: 'PUT',
-          body: JSON.stringify({ policy: payload })
-        });
-        if (res?.presets && typeof res.presets === 'object') {
-          availablePresets = res.presets;
-        }
+        const res = await deps.api('/api/attendance/policy', { method: 'PUT', body: JSON.stringify({ policy: payload }) });
+        if (res?.presets && typeof res.presets === 'object') availablePresets = res.presets;
         populatePolicyForm(res.policy);
         deps.showToast('บันทึกเกณฑ์การลงเวลาสแกนนิ้ว & การหักค่าตอบแทนเรียบร้อยแล้ว — ระบบพร้อมใช้คำนวณทันที', 'success');
       } catch (err) {
@@ -1158,8 +1118,7 @@
 
     polForm?.addEventListener('click', (e) => {
       const secBtn = e.target.closest('button[data-att-sec-save="attendance"]');
-      if (!secBtn) return;
-      saveAttendancePolicyOnly(secBtn);
+      if (secBtn) saveAttendancePolicyOnly(secBtn);
     });
 
     polForm?.addEventListener('submit', async (e) => {
@@ -1168,20 +1127,11 @@
       if (saveAllBtn) saveAllBtn.disabled = true;
       const payload = readPolicyForm();
       try {
-        const res = await deps.api('/api/attendance/policy', {
-          method: 'PUT',
-          body: JSON.stringify({ policy: payload })
-        });
-        if (res?.presets && typeof res.presets === 'object') {
-          availablePresets = res.presets;
-        }
+        const res = await deps.api('/api/attendance/policy', { method: 'PUT', body: JSON.stringify({ policy: payload }) });
+        if (res?.presets && typeof res.presets === 'object') availablePresets = res.presets;
         populatePolicyForm(res.policy);
-        if (typeof deps.saveHorizonPolicy === 'function') {
-          await deps.saveHorizonPolicy('ALL');
-        }
-        if (typeof deps.saveAutoApprovePolicy === 'function') {
-          await deps.saveAutoApprovePolicy({ silent: true });
-        }
+        if (typeof deps.saveHorizonPolicy === 'function') await deps.saveHorizonPolicy('ALL');
+        if (typeof deps.saveAutoApprovePolicy === 'function') await deps.saveAutoApprovePolicy({ silent: true });
         deps.showToast('บันทึกเกณฑ์ทั้งหมดในหน้านี้เรียบร้อยแล้ว — ระบบพร้อมใช้งานทันที', 'success');
       } catch (err) {
         deps.showToast(`⛔ บันทึกเกณฑ์ไม่สำเร็จ: ${err.message}`, 'error');
@@ -1190,35 +1140,35 @@
       }
     });
 
-    // Policy Presets (Single-Select Checkbox)
     document.getElementById('att-policy-presets')?.addEventListener('change', async (e) => {
       const inp = e.target.closest('input[data-att-preset]');
       if (!inp || inp.disabled) return;
       const preset = inp.dataset.attPreset;
       if (!inp.checked) {
-        // บังคับเลือกได้อย่างน้อย 1 ชุดเกณฑ์หากกดซ้ำที่ข้อที่เลือกอยู่
         inp.checked = true;
         syncPresetCheckboxes(currentPolicy, preset);
         return;
       }
-      // ยกเลิกติ๊กข้ออื่นทันที (Single-Select)
       syncPresetCheckboxes(currentPolicy, preset);
       try {
-        const res = await deps.api('/api/attendance/policy/preset', {
-          method: 'POST',
-          body: JSON.stringify({ preset })
-        });
-        if (res?.presets && typeof res.presets === 'object') {
-          availablePresets = res.presets;
-        }
+        const res = await deps.api('/api/attendance/policy/preset', { method: 'POST', body: JSON.stringify({ preset }) });
+        if (res?.presets && typeof res.presets === 'object') availablePresets = res.presets;
         populatePolicyForm(res.policy);
         syncPresetCheckboxes(res.policy, preset);
-        deps.showToast(`✅ โหลดและบันทึกชุดเกณฑ์สำเร็จรูปเรียบร้อยแล้ว`, 'success');
+        deps.showToast('✅ โหลดและบันทึกชุดเกณฑ์สำเร็จรูปเรียบร้อยแล้ว', 'success');
       } catch (err) {
         syncPresetCheckboxes(currentPolicy);
         deps.showToast(`⛔ ${err.message}`, 'error');
       }
     });
+  }
+
+  function bindEvents() {
+    if (initialized) return;
+    initialized = true;
+    bindAttendanceRangeAndUploadEvents();
+    bindAttendanceTableVerifyAndExportEvents();
+    bindAttendancePolicyEvents();
   }
 
   window.AttendanceReconcileModule = {

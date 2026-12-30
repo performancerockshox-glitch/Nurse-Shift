@@ -23,7 +23,8 @@ const {
   sanitizeShiftHeadcountPolicy,
   clampMaxConsecutiveOffDays,
   syncShiftCodeSets,
-  getRequestIdPrefix
+  getRequestIdPrefix,
+  compareUnitsByNameThenCode
 } = require('../config/rosterPolicy');
 const { PostgresAdapter } = require('./postgresAdapter');
 
@@ -60,8 +61,8 @@ function computeShiftWindow(workDate, shiftDef, customStart = '', customEnd = ''
     if (cEnd > cStart) {
       return { startAt, endAt: `${workDate}T${cEnd}:00+07:00` };
     }
-    const [y, m, d] = workDate.split('-').map(Number);
-    const nextIso = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+    const [yearNum, monthNum, dayItem] = workDate.split('-').map(Number);
+    const nextIso = new Date(Date.UTC(yearNum, monthNum - 1, dayItem + 1)).toISOString().slice(0, 10);
     return { startAt, endAt: `${nextIso}T${cEnd}:00+07:00` };
   }
   if (!shiftDef || shiftDef.shift_category !== 'WORK' || !shiftDef.start_time || !shiftDef.end_time) {
@@ -71,8 +72,8 @@ function computeShiftWindow(workDate, shiftDef, customStart = '', customEnd = ''
   if (!shiftDef.is_overnight) {
     return { startAt, endAt: `${workDate}T${shiftDef.end_time}:00+07:00` };
   }
-  const [y, m, d] = workDate.split('-').map(Number);
-  const nextDateObj = new Date(Date.UTC(y, m - 1, d + 1));
+  const [yearNum, monthNum, dayItem] = workDate.split('-').map(Number);
+  const nextDateObj = new Date(Date.UTC(yearNum, monthNum - 1, dayItem + 1));
   const nextIso = nextDateObj.toISOString().slice(0, 10);
   return { startAt, endAt: `${nextIso}T${shiftDef.end_time}:00+07:00` };
 }
@@ -141,7 +142,7 @@ class StorageEngine {
           return;
         }
       } catch (err) {
-        try { if (this.sqliteDb) this.sqliteDb.close(); } catch (e) {}
+        try { if (this.sqliteDb) this.sqliteDb.close(); } catch (closeErr) { /* intentional cleanup on fallback init */ }
         this.sqliteDb = null;
       }
     }
@@ -151,387 +152,12 @@ class StorageEngine {
   }
 
   _initSqliteTables() {
-    this.sqliteDb.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
+    const sqliteSchemaPath = path.resolve(__dirname, '../../database/schema_sqlite.sql');
+    const fullSqliteDdl = fs.readFileSync(sqliteSchemaPath, 'utf8');
+    const [tablesDdl, indexesDdl = ''] = fullSqliteDdl.split('-- [SSOT_INDEX_SECTION]');
+    this.sqliteDb.exec(tablesDdl);
 
-      CREATE TABLE IF NOT EXISTS m_nursing_units (
-        unit_id TEXT PRIMARY KEY,
-        unit_code TEXT NOT NULL,
-        unit_name TEXT NOT NULL,
-        unit_type TEXT NOT NULL,
-        bed_or_room_count INTEGER NOT NULL DEFAULT 20,
-        zones_json TEXT NOT NULL DEFAULT '[]',
-        min_rn_day INTEGER NOT NULL DEFAULT 7,
-        max_rn_day INTEGER,
-        min_pn_day INTEGER NOT NULL DEFAULT 4,
-        max_pn_day INTEGER,
-        min_rn_night INTEGER NOT NULL DEFAULT 6,
-        max_rn_night INTEGER,
-        min_pn_night INTEGER NOT NULL DEFAULT 4,
-        max_pn_night INTEGER,
-        quota_total_day INTEGER,
-        quota_total_night INTEGER,
-        max_consecutive_shifts INTEGER NOT NULL DEFAULT 6,
-        max_consecutive_off_days INTEGER NOT NULL DEFAULT 9,
-        default_off_quota INTEGER NOT NULL DEFAULT 15,
-        is_active INTEGER NOT NULL DEFAULT 1
-      );
-
-      CREATE TABLE IF NOT EXISTS nurse_shift_definitions (
-        shift_code TEXT PRIMARY KEY,
-        shift_name_th TEXT NOT NULL,
-        short_label TEXT NOT NULL,
-        sub_label TEXT DEFAULT '',
-        shift_category TEXT NOT NULL,
-        start_time TEXT,
-        end_time TEXT,
-        is_overnight INTEGER NOT NULL DEFAULT 0,
-        hours_count REAL NOT NULL DEFAULT 12.0,
-        rn_allowance_rate REAL NOT NULL DEFAULT 0,
-        pn_allowance_rate REAL NOT NULL DEFAULT 0,
-        rn_ot_rate REAL NOT NULL DEFAULT 0,
-        pn_ot_rate REAL NOT NULL DEFAULT 0,
-        rn_meal_rate REAL NOT NULL DEFAULT 0,
-        pn_meal_rate REAL NOT NULL DEFAULT 0,
-        badge_color TEXT NOT NULL DEFAULT '#0284c7',
-        sort_order INTEGER NOT NULL DEFAULT 10,
-        is_active INTEGER NOT NULL DEFAULT 1,
-        is_system_locked INTEGER NOT NULL DEFAULT 0
-      );
-
-      CREATE TABLE IF NOT EXISTS m_nursing_staff (
-        staff_id TEXT PRIMARY KEY,
-        employee_code TEXT NOT NULL,
-        sap_id TEXT DEFAULT '',
-        prefix TEXT NOT NULL,
-        first_name TEXT NOT NULL,
-        last_name TEXT NOT NULL,
-        nickname TEXT DEFAULT '',
-        staff_type TEXT NOT NULL,
-        clinical_ladder TEXT NOT NULL DEFAULT 'NEW_RN',
-        license_no TEXT DEFAULT '',
-        license_expiry_date TEXT,
-        primary_unit_id TEXT NOT NULL,
-        phone TEXT DEFAULT '',
-        skills_json TEXT NOT NULL DEFAULT '[]',
-        is_in_charge INTEGER NOT NULL DEFAULT 0,
-        is_float_pool INTEGER NOT NULL DEFAULT 0,
-        count_in_shift_quota INTEGER DEFAULT NULL,
-        base_off_quota INTEGER,
-        meal_group_id TEXT DEFAULT NULL,
-        pin_hash TEXT DEFAULT '',
-        system_role TEXT NOT NULL DEFAULT 'RN',
-        status TEXT NOT NULL DEFAULT 'ACTIVE'
-      );
-
-      CREATE TABLE IF NOT EXISTS m_meal_allowance_groups (
-        group_id TEXT PRIMARY KEY,
-        group_name TEXT NOT NULL,
-        day_rate REAL NOT NULL DEFAULT 0,
-        night_rate REAL NOT NULL DEFAULT 0,
-        description TEXT DEFAULT '',
-        sort_order INTEGER NOT NULL DEFAULT 10,
-        is_active INTEGER NOT NULL DEFAULT 1,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS m_system_settings (
-        setting_key TEXT PRIMARY KEY,
-        setting_value TEXT NOT NULL,
-        description_th TEXT DEFAULT '',
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS m_nursing_skills (
-        skill_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        staff_type TEXT NOT NULL,
-        skill_name TEXT NOT NULL,
-        is_active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL,
-        UNIQUE(staff_type, skill_name)
-      );
-
-      CREATE TABLE IF NOT EXISTS nurse_monthly_off_quotas (
-        staff_id TEXT NOT NULL,
-        month_str TEXT NOT NULL,
-        off_quota INTEGER NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (staff_id, month_str)
-      );
-
-      CREATE TABLE IF NOT EXISTS nurse_daily_shift_quotas (
-        unit_id TEXT NOT NULL,
-        work_date TEXT NOT NULL,
-        min_rn_day INTEGER,
-        max_rn_day INTEGER,
-        min_pn_day INTEGER,
-        max_pn_day INTEGER,
-        min_rn_night INTEGER,
-        max_rn_night INTEGER,
-        min_pn_night INTEGER,
-        max_pn_night INTEGER,
-        quota_total_day INTEGER,
-        quota_total_night INTEGER,
-        max_rn_off_override INTEGER,
-        max_pn_off_override INTEGER,
-        max_off_override INTEGER,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (unit_id, work_date)
-      );
-
-      CREATE TABLE IF NOT EXISTS nurse_roster_schedules (
-        roster_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        unit_id TEXT NOT NULL,
-        staff_id TEXT NOT NULL,
-        work_date TEXT NOT NULL,
-        shift_code TEXT NOT NULL,
-        shift_start_at TEXT,
-        shift_end_at TEXT,
-        duty_role TEXT NOT NULL DEFAULT 'BEDSIDE',
-        assigned_zone TEXT DEFAULT '',
-        is_overtime INTEGER NOT NULL DEFAULT 0,
-        ot_in_quota INTEGER NOT NULL DEFAULT 0,
-        roster_status TEXT NOT NULL DEFAULT 'DRAFT',
-        note TEXT DEFAULT '',
-        badge_color TEXT DEFAULT '',
-        custom_start_time TEXT DEFAULT '',
-        custom_end_time TEXT DEFAULT '',
-        is_adhoc INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        UNIQUE(staff_id, work_date)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_roster_unit_date ON nurse_roster_schedules(unit_id, work_date);
-      CREATE INDEX IF NOT EXISTS idx_roster_staff_date ON nurse_roster_schedules(staff_id, work_date);
-      CREATE INDEX IF NOT EXISTS idx_staff_sap_id ON m_nursing_staff(sap_id);
-      CREATE INDEX IF NOT EXISTS idx_swaps_unit_status_created ON nurse_shift_swap_requests(unit_id, status, created_at);
-      CREATE INDEX IF NOT EXISTS idx_swaps_requester_date ON nurse_shift_swap_requests(requester_staff_id, requester_date);
-      CREATE INDEX IF NOT EXISTS idx_audit_unit_logid ON nurse_roster_audit_logs(unit_id, log_id DESC);
-
-      CREATE TABLE IF NOT EXISTS nurse_shift_swap_requests (
-        swap_id TEXT PRIMARY KEY,
-        unit_id TEXT NOT NULL,
-        request_type TEXT NOT NULL,
-        requester_staff_id TEXT NOT NULL,
-        requester_date TEXT NOT NULL,
-        requester_end_date TEXT,
-        requester_shift_code TEXT NOT NULL,
-        target_staff_id TEXT,
-        target_date TEXT,
-        target_shift_code TEXT,
-        reason TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'PENDING',
-        reviewed_by TEXT,
-        review_note TEXT,
-        created_at TEXT NOT NULL,
-        reviewed_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS m_thai_holidays (
-        holiday_date TEXT PRIMARY KEY,
-        holiday_name_th TEXT NOT NULL,
-        holiday_type TEXT NOT NULL DEFAULT 'PUBLIC',
-        source TEXT NOT NULL DEFAULT 'SEED',
-        is_active INTEGER NOT NULL DEFAULT 1,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS nurse_roster_audit_logs (
-        log_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        action TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        unit_id TEXT,
-        detail TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS sys_users_auth (
-        auth_id TEXT PRIMARY KEY,
-        staff_id TEXT UNIQUE,
-        sap_id TEXT DEFAULT '',
-        username TEXT NOT NULL UNIQUE,
-        display_name TEXT DEFAULT '',
-        password_hash TEXT DEFAULT '',
-        pin_hash TEXT DEFAULT '',
-        rbac_role TEXT NOT NULL DEFAULT 'RN',
-        abac_unit_scope_json TEXT NOT NULL DEFAULT '[]',
-        failed_attempts INTEGER NOT NULL DEFAULT 0,
-        locked_until TEXT,
-        last_login_at TEXT,
-        is_active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS sys_sessions (
-        session_id TEXT PRIMARY KEY,
-        auth_id TEXT,
-        staff_id TEXT,
-        token_hash TEXT NOT NULL UNIQUE,
-        device_info TEXT DEFAULT '',
-        ip_address TEXT DEFAULT '',
-        expires_at TEXT NOT NULL,
-        revoked_at TEXT,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_sessions_staff ON sys_sessions(staff_id, expires_at);
-
-      CREATE TABLE IF NOT EXISTS nurse_attendance_logs (
-        attendance_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        unit_id TEXT NOT NULL,
-        staff_id TEXT NOT NULL,
-        roster_id INTEGER,
-        work_date TEXT NOT NULL,
-        shift_code TEXT NOT NULL,
-        check_in_at TEXT,
-        check_out_at TEXT,
-        check_in_method TEXT NOT NULL DEFAULT 'MANUAL',
-        late_minutes INTEGER NOT NULL DEFAULT 0,
-        early_leave_minutes INTEGER NOT NULL DEFAULT 0,
-        actual_hours REAL NOT NULL DEFAULT 0,
-        attendance_status TEXT NOT NULL DEFAULT 'ON_TIME',
-        verified_by TEXT DEFAULT '',
-        note TEXT DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(staff_id, work_date, shift_code)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_attendance_unit_date ON nurse_attendance_logs(unit_id, work_date);
-
-      CREATE TABLE IF NOT EXISTS nurse_biometric_punches (
-        punch_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sap_id TEXT NOT NULL,
-        punch_at TEXT NOT NULL,
-        punch_date TEXT NOT NULL,
-        direction TEXT NOT NULL DEFAULT 'IN',
-        raw_name TEXT DEFAULT '',
-        raw_dep TEXT DEFAULT '',
-        source_file TEXT DEFAULT '',
-        imported_at TEXT NOT NULL,
-        UNIQUE(sap_id, punch_at, direction)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_bio_punches_date_sap ON nurse_biometric_punches(punch_date, sap_id);
-      CREATE INDEX IF NOT EXISTS idx_bio_punches_sap_at ON nurse_biometric_punches(sap_id, punch_at);
-
-      CREATE TABLE IF NOT EXISTS nurse_attendance_verifications (
-        verify_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        unit_id TEXT NOT NULL,
-        staff_id TEXT NOT NULL,
-        work_date TEXT NOT NULL,
-        shift_code TEXT NOT NULL,
-        decision TEXT NOT NULL DEFAULT 'APPROVE_FULL',
-        manual_check_in TEXT DEFAULT '',
-        manual_check_out TEXT DEFAULT '',
-        reason TEXT NOT NULL DEFAULT '',
-        verified_by TEXT NOT NULL DEFAULT '',
-        verified_role TEXT NOT NULL DEFAULT '',
-        verified_at TEXT NOT NULL,
-        UNIQUE(staff_id, work_date, shift_code)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_att_verify_unit_date ON nurse_attendance_verifications(unit_id, work_date);
-      CREATE INDEX IF NOT EXISTS idx_att_verify_staff_date ON nurse_attendance_verifications(staff_id, work_date);
-
-      CREATE TABLE IF NOT EXISTS nurse_shift_handover_sbar (
-        handover_id TEXT PRIMARY KEY,
-        unit_id TEXT NOT NULL,
-        work_date TEXT NOT NULL,
-        from_shift_code TEXT NOT NULL,
-        to_shift_code TEXT NOT NULL,
-        handover_time TEXT NOT NULL DEFAULT '07:00',
-        outgoing_incharge_id TEXT,
-        incoming_incharge_id TEXT,
-        census_total INTEGER NOT NULL DEFAULT 0,
-        critical_patients_count INTEGER NOT NULL DEFAULT 0,
-        sbar_situation TEXT NOT NULL DEFAULT '',
-        sbar_background TEXT NOT NULL DEFAULT '',
-        sbar_assessment TEXT NOT NULL DEFAULT '',
-        sbar_recommendation TEXT NOT NULL DEFAULT '',
-        high_alert_notes TEXT DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'DRAFT',
-        acknowledged_at TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_sbar_unit_date ON nurse_shift_handover_sbar(unit_id, work_date);
-
-      CREATE TABLE IF NOT EXISTS nurse_payroll_monthly_snapshots (
-        snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        unit_id TEXT NOT NULL,
-        month_str TEXT NOT NULL,
-        staff_id TEXT NOT NULL,
-        staff_type TEXT NOT NULL,
-        count_d INTEGER NOT NULL DEFAULT 0,
-        count_n INTEGER NOT NULL DEFAULT 0,
-        count_ot INTEGER NOT NULL DEFAULT 0,
-        count_holiday_work INTEGER NOT NULL DEFAULT 0,
-        total_hours REAL NOT NULL DEFAULT 0,
-        regular_pay REAL NOT NULL DEFAULT 0,
-        holiday_pay REAL NOT NULL DEFAULT 0,
-        ot_pay REAL NOT NULL DEFAULT 0,
-        total_allowance REAL NOT NULL DEFAULT 0,
-        rate_snapshot_json TEXT NOT NULL DEFAULT '{}',
-        snapshot_status TEXT NOT NULL DEFAULT 'LOCKED',
-        locked_by TEXT NOT NULL DEFAULT '',
-        locked_at TEXT NOT NULL,
-        UNIQUE(unit_id, month_str, staff_id)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_payroll_snap_unit_month ON nurse_payroll_monthly_snapshots(unit_id, month_str);
-
-      CREATE TABLE IF NOT EXISTS notification_outbox (
-        notification_id TEXT PRIMARY KEY,
-        event_type TEXT NOT NULL,
-        channel TEXT NOT NULL DEFAULT 'LINE_OA',
-        recipient_staff_id TEXT,
-        unit_id TEXT,
-        title TEXT NOT NULL,
-        message TEXT NOT NULL,
-        payload_json TEXT NOT NULL DEFAULT '{}',
-        status TEXT NOT NULL DEFAULT 'PENDING',
-        retry_count INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT DEFAULT '',
-        scheduled_at TEXT NOT NULL,
-        sent_at TEXT,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_outbox_status_sched ON notification_outbox(status, scheduled_at);
-
-      CREATE TABLE IF NOT EXISTS m_unit_staff_assignments (
-        unit_id TEXT NOT NULL,
-        staff_id TEXT NOT NULL,
-        assigned_at TEXT NOT NULL,
-        PRIMARY KEY (unit_id, staff_id)
-      );
-
-      -- Phase 3: 1NF Normalized Junction Tables (Dual-Write คู่กับ JSON เดิมเพื่อ Zero-Regression)
-      CREATE TABLE IF NOT EXISTS m_staff_skills (
-        staff_id TEXT NOT NULL,
-        staff_type TEXT NOT NULL,
-        skill_name TEXT NOT NULL,
-        assigned_at TEXT NOT NULL,
-        PRIMARY KEY (staff_id, staff_type, skill_name)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_staff_skills_lookup ON m_staff_skills(staff_type, skill_name, staff_id);
-
-      CREATE TABLE IF NOT EXISTS sys_user_unit_scopes (
-        auth_id TEXT NOT NULL,
-        unit_id TEXT NOT NULL,
-        granted_at TEXT NOT NULL,
-        PRIMARY KEY (auth_id, unit_id)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_user_unit_scopes_unit ON sys_user_unit_scopes(unit_id, auth_id);
-    `);
-
-    // Safe migration for existing SQLite databases
+    // Safe migration for existing SQLite databases (รันก่อนสร้าง Index เสมอเพื่อรองรับฐานข้อมูลรุ่นเก่าที่ยังไม่มีคอลัมน์ใหม่)
     const safeAlter = (sql) => {
       try {
         this.sqliteDb.exec(sql);
@@ -549,7 +175,7 @@ class StorageEngine {
     safeAlter('ALTER TABLE m_nursing_units ADD COLUMN max_pn_night INTEGER');
     safeAlter('ALTER TABLE m_nursing_units ADD COLUMN quota_total_day INTEGER');
     safeAlter('ALTER TABLE m_nursing_units ADD COLUMN quota_total_night INTEGER');
-    const staffCols = this.sqliteDb.prepare('PRAGMA table_info(m_nursing_staff)').all().map(c => c.name);
+    const staffCols = this.sqliteDb.prepare('PRAGMA table_info(m_nursing_staff)').all().map(colInfo => colInfo.name);
     if (!staffCols.includes('is_in_charge')) {
       safeAlter('ALTER TABLE m_nursing_staff ADD COLUMN is_in_charge INTEGER NOT NULL DEFAULT 0');
     }
@@ -560,6 +186,7 @@ class StorageEngine {
     safeAlter("ALTER TABLE m_nursing_staff ADD COLUMN nickname TEXT DEFAULT ''");
     safeAlter("ALTER TABLE sys_users_auth ADD COLUMN display_name TEXT DEFAULT ''");
     safeAlter("ALTER TABLE sys_users_auth ADD COLUMN sap_id TEXT DEFAULT ''");
+    safeAlter("ALTER TABLE sys_users_auth ADD COLUMN avatar_data_url TEXT DEFAULT ''");
     safeAlter('ALTER TABLE nurse_shift_swap_requests ADD COLUMN requester_end_date TEXT');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN min_rn_day INTEGER');
     safeAlter('ALTER TABLE nurse_daily_shift_quotas ADD COLUMN max_rn_day INTEGER');
@@ -588,6 +215,10 @@ class StorageEngine {
       safeAlter('ALTER TABLE m_nursing_staff DROP COLUMN seniority_level');
     }
 
+    if (indexesDdl.trim()) {
+      this.sqliteDb.exec(indexesDdl);
+    }
+
     // Idempotent Migration: แปลงรหัส clinical_ladder เดิม (N4/N3/N2/N1/PN2/PN1/PN0) เข้าสู่ 7 ระดับมาตรฐาน SSOT (HEAD, SR_RN, RN, NEW_RN, SR_PN, PN, NEW_PN)
     safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'SR_RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N4', 'N3', 'RN4', 'RN3')");
     safeAlter("UPDATE m_nursing_staff SET clinical_ladder = 'RN' WHERE staff_type = 'RN' AND UPPER(COALESCE(clinical_ladder, '')) IN ('N2', 'RN2', 'PN2', 'PN1', 'SR_PN', 'PN', 'NEW_PN', 'PN0', '')");
@@ -609,7 +240,7 @@ class StorageEngine {
             .run(normStr, new Date().toISOString(), SETTING_KEYS.SHIFT_HEADCOUNT_POLICY);
         }
       }
-    } catch (e) {}
+    } catch (hcMigErr) { /* optional legacy headcount setting backfill skipped if malformed */ }
 
     const assignCount = this.sqliteDb.prepare('SELECT COUNT(*) AS c FROM m_unit_staff_assignments').get().c;
     if (assignCount === 0) {
@@ -681,18 +312,18 @@ class StorageEngine {
 
     const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const defaultSettings = [
-      ['hospital_name', process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล'],
-      ['clear_roster_password_hash', hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)'],
+      [SETTING_KEYS.HOSPITAL_NAME, process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล'],
+      [SETTING_KEYS.CLEAR_ROSTER_PASSWORD_HASH, hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ (เข้ารหัส scrypt)'],
       [SETTING_KEYS.ADVANCE_BOOKING_LIMIT_ENABLED, '1', 'เปิดใช้งานกฎจำกัดการจองและจัดตารางเวรล่วงหน้า (1=เปิด, 0=ปิด)'],
       [SETTING_KEYS.ADVANCE_BOOKING_MAX_MONTHS, String(RULES.ADVANCE_BOOKING_MAX_MONTHS), 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า'],
       [SETTING_KEYS.BOOKING_OPEN_DAY, String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), 'วันที่เปิดรอบการจองเดือนใหม่'],
       [SETTING_KEYS.BOOKING_OPEN_HOUR, String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)'],
-      ['comp_rn_in_charge_rate', String(defComp.rn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)'],
-      ['comp_pn_in_charge_rate', String(defComp.pn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)'],
-      ['comp_ot_stack_allowance', defComp.ot_stack_shift_allowance ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)'],
-      ['comp_holiday_pay_mode', defComp.holiday_pay_mode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)'],
-      ['comp_ot_calc_mode', defComp.ot_calc_mode || 'SHIFT_FLAG', 'วิธีคำนวณเงินล่วงเวลา OT (SHIFT_FLAG=ตามป้ายเวร OT รายกะ, HOURLY_NET_EXCESS=ตามชั่วโมงสุทธิเกินเกณฑ์หลังหักวันลา)'],
-      ['comp_std_hours_per_day', String(defComp.std_hours_per_day), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)']
+      [SETTING_KEYS.COMP_RN_IN_CHARGE_RATE, String(defComp.rn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)'],
+      [SETTING_KEYS.COMP_PN_IN_CHARGE_RATE, String(defComp.pn_in_charge_rate), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)'],
+      [SETTING_KEYS.COMP_OT_STACK_ALLOWANCE, defComp.ot_stack_shift_allowance ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)'],
+      [SETTING_KEYS.COMP_HOLIDAY_PAY_MODE, defComp.holiday_pay_mode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)'],
+      [SETTING_KEYS.COMP_OT_CALC_MODE, defComp.ot_calc_mode || 'SHIFT_FLAG', 'วิธีคำนวณเงินล่วงเวลา OT (SHIFT_FLAG=ตามป้ายเวร OT รายกะ, HOURLY_NET_EXCESS=ตามชั่วโมงสุทธิเกินเกณฑ์หลังหักวันลา)'],
+      [SETTING_KEYS.COMP_STD_HOURS_PER_DAY, String(defComp.std_hours_per_day), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)']
     ];
     const nowInitIso = new Date().toISOString();
     const insSetting = this.sqliteDb.prepare(`
@@ -997,18 +628,18 @@ class StorageEngine {
     const nowIso = new Date().toISOString();
     const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const defaultSettingsObj = {
-      hospital_name: { value: process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, description_th: 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล', updated_at: nowIso },
-      clear_roster_password_hash: { value: hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), description_th: 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ', updated_at: nowIso },
+      [SETTING_KEYS.HOSPITAL_NAME]: { value: process.env.HOSPITAL_NAME || SYSTEM_DEFAULTS.HOSPITAL_NAME, description_th: 'ชื่อสถานพยาบาล / ฝ่ายการพยาบาล', updated_at: nowIso },
+      [SETTING_KEYS.CLEAR_ROSTER_PASSWORD_HASH]: { value: hashPin(process.env.CLEAR_ROSTER_PASSWORD || SYSTEM_DEFAULTS.CLEAR_ROSTER_DEFAULT_PIN), description_th: 'รหัสผ่านกลางสำหรับล้างตารางและผู้ดูแลระบบ', updated_at: nowIso },
       [SETTING_KEYS.ADVANCE_BOOKING_LIMIT_ENABLED]: { value: '1', description_th: 'เปิดใช้งานกฎจำกัดการจองและจัดตารางเวรล่วงหน้า', updated_at: nowIso },
       [SETTING_KEYS.ADVANCE_BOOKING_MAX_MONTHS]: { value: String(RULES.ADVANCE_BOOKING_MAX_MONTHS), description_th: 'จำนวนเดือนสูงสุดที่อนุญาตให้จองเวรล่วงหน้า', updated_at: nowIso },
       [SETTING_KEYS.BOOKING_OPEN_DAY]: { value: String(SYSTEM_DEFAULTS.BOOKING_OPEN_DAY), description_th: 'วันที่เปิดรอบการจองเดือนใหม่', updated_at: nowIso },
       [SETTING_KEYS.BOOKING_OPEN_HOUR]: { value: String(RULES.DEFAULT_BOOKING_OPEN_HOUR_THAI), description_th: 'ชั่วโมงที่เปิดรอบการจองเดือนใหม่ (เวลาไทย)', updated_at: nowIso },
-      comp_rn_in_charge_rate: { value: String(defComp.rn_in_charge_rate), description_th: 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)', updated_at: nowIso },
-      comp_pn_in_charge_rate: { value: String(defComp.pn_in_charge_rate), description_th: 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)', updated_at: nowIso },
-      comp_ot_stack_allowance: { value: defComp.ot_stack_shift_allowance ? '1' : '0', description_th: 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT', updated_at: nowIso },
-      comp_holiday_pay_mode: { value: defComp.holiday_pay_mode, description_th: 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์', updated_at: nowIso },
-      comp_ot_calc_mode: { value: defComp.ot_calc_mode || 'SHIFT_FLAG', description_th: 'วิธีคำนวณเงินล่วงเวลา OT', updated_at: nowIso },
-      comp_std_hours_per_day: { value: String(defComp.std_hours_per_day), description_th: 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ', updated_at: nowIso }
+      [SETTING_KEYS.COMP_RN_IN_CHARGE_RATE]: { value: String(defComp.rn_in_charge_rate), description_th: 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)', updated_at: nowIso },
+      [SETTING_KEYS.COMP_PN_IN_CHARGE_RATE]: { value: String(defComp.pn_in_charge_rate), description_th: 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)', updated_at: nowIso },
+      [SETTING_KEYS.COMP_OT_STACK_ALLOWANCE]: { value: defComp.ot_stack_shift_allowance ? '1' : '0', description_th: 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT', updated_at: nowIso },
+      [SETTING_KEYS.COMP_HOLIDAY_PAY_MODE]: { value: defComp.holiday_pay_mode, description_th: 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์', updated_at: nowIso },
+      [SETTING_KEYS.COMP_OT_CALC_MODE]: { value: defComp.ot_calc_mode || 'SHIFT_FLAG', description_th: 'วิธีคำนวณเงินล่วงเวลา OT', updated_at: nowIso },
+      [SETTING_KEYS.COMP_STD_HOURS_PER_DAY]: { value: String(defComp.std_hours_per_day), description_th: 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ', updated_at: nowIso }
     };
     if (!this.mem) {
       this.mem = {
@@ -1154,7 +785,7 @@ class StorageEngine {
             this.mem.settings[SETTING_KEYS.SHIFT_HEADCOUNT_POLICY].value = normStr;
             jsonChanged = true;
           }
-        } catch (e) {}
+        } catch (hcJsonErr) { /* ignore malformed legacy JSON setting during migration */ }
       }
       for (const seedUnit of INITIAL_UNITS) {
         const uIdx = (this.mem.units || []).findIndex(u => u.unit_id === seedUnit.unit_id);
@@ -1310,7 +941,7 @@ class StorageEngine {
     if (this.sqliteDb) {
       try {
         this.sqliteDb.close();
-      } catch (e) {}
+      } catch (closeErr) { /* best-effort SQLite close on shutdown */ }
       this.sqliteDb = null;
     }
   }
@@ -1579,11 +1210,7 @@ class StorageEngine {
     return filtered.sort((a, b) => {
       const rankDiff = unitRank(a.unit_id) - unitRank(b.unit_id);
       if (rankDiff !== 0) return rankDiff;
-      const nameDiff = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
-      if (nameDiff !== 0) return nameDiff;
-      const codeDiff = String(a.unit_code || '').localeCompare(String(b.unit_code || ''), 'en', { numeric: true, sensitivity: 'base' });
-      if (codeDiff !== 0) return codeDiff;
-      return String(a.unit_id || '').localeCompare(String(b.unit_id || ''), 'en', { numeric: true });
+      return compareUnitsByNameThenCode(a, b);
     });
   }
 
@@ -2105,8 +1732,8 @@ class StorageEngine {
       }
     }
     if (filters.staffType) {
-      const t = String(filters.staffType).toUpperCase();
-      list = list.filter(s => s.staff_type === t);
+      const staffTypeCode = String(filters.staffType).toUpperCase();
+      list = list.filter(s => s.staff_type === staffTypeCode);
     }
     if (filters.activeOnly) {
       list = list.filter(s => s.status === 'ACTIVE');
@@ -2127,8 +1754,8 @@ class StorageEngine {
     if (!staffId) {
       const existingSameType = this.getStaff({ staffType });
       const maxNum = existingSameType.reduce((acc, item) => {
-        const m = String(item.staff_id).match(/(\d+)$/);
-        return m ? Math.max(acc, parseInt(m[1], 10)) : acc;
+        const regexMatch = String(item.staff_id).match(/(\d+)$/);
+        return regexMatch ? Math.max(acc, parseInt(regexMatch[1], 10)) : acc;
       }, 0);
       staffId = `${staffType}-${String(maxNum + 1).padStart(3, '0')}`;
     }
@@ -2353,7 +1980,7 @@ class StorageEngine {
   setSetting(key, value, descriptionTh = '') {
     const k = String(key || '').trim();
     if (!k) throw new Error('กรุณาระบุ setting_key');
-    const v = String(value ?? '');
+    const valNum = String(value ?? '');
     const nowIso = new Date().toISOString();
     if (this.sqliteDb) {
       this.sqliteDb.prepare(`
@@ -2363,27 +1990,27 @@ class StorageEngine {
           setting_value = excluded.setting_value,
           description_th = CASE WHEN excluded.description_th != '' THEN excluded.description_th ELSE m_system_settings.description_th END,
           updated_at = excluded.updated_at
-      `).run(k, v, descriptionTh, nowIso);
-      return { setting_key: k, setting_value: v, updated_at: nowIso };
+      `).run(k, valNum, descriptionTh, nowIso);
+      return { setting_key: k, setting_value: valNum, updated_at: nowIso };
     }
     if (!this.mem.settings) this.mem.settings = {};
     const prevDesc = this.mem.settings[k]?.description_th || '';
-    this.mem.settings[k] = { value: v, description_th: descriptionTh || prevDesc, updated_at: nowIso };
+    this.mem.settings[k] = { value: valNum, description_th: descriptionTh || prevDesc, updated_at: nowIso };
     this._flushJson();
-    return { setting_key: k, setting_value: v, updated_at: nowIso };
+    return { setting_key: k, setting_value: valNum, updated_at: nowIso };
   }
 
   getCompensationPolicy() {
     const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
     const map = this.getSettingsMap();
-    const rnIc = Number(map.comp_rn_in_charge_rate ?? defComp.rn_in_charge_rate);
-    const pnIc = Number(map.comp_pn_in_charge_rate ?? defComp.pn_in_charge_rate);
-    const stdHrs = Number(map.comp_std_hours_per_day ?? defComp.std_hours_per_day);
-    const stackRaw = String(map.comp_ot_stack_allowance ?? (defComp.ot_stack_shift_allowance ? '1' : '0')).trim().toLowerCase();
+    const rnIc = Number(map[SETTING_KEYS.COMP_RN_IN_CHARGE_RATE] ?? defComp.rn_in_charge_rate);
+    const pnIc = Number(map[SETTING_KEYS.COMP_PN_IN_CHARGE_RATE] ?? defComp.pn_in_charge_rate);
+    const stdHrs = Number(map[SETTING_KEYS.COMP_STD_HOURS_PER_DAY] ?? defComp.std_hours_per_day);
+    const stackRaw = String(map[SETTING_KEYS.COMP_OT_STACK_ALLOWANCE] ?? (defComp.ot_stack_shift_allowance ? '1' : '0')).trim().toLowerCase();
     const otStack = stackRaw === '1' || stackRaw === 'true';
-    const rawHolidayMode = String(map.comp_holiday_pay_mode || defComp.holiday_pay_mode).trim().toUpperCase();
+    const rawHolidayMode = String(map[SETTING_KEYS.COMP_HOLIDAY_PAY_MODE] || defComp.holiday_pay_mode).trim().toUpperCase();
     const holidayPayMode = rawHolidayMode === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
-    const rawOtCalcMode = String(map.comp_ot_calc_mode || defComp.ot_calc_mode || 'SHIFT_FLAG').trim().toUpperCase();
+    const rawOtCalcMode = String(map[SETTING_KEYS.COMP_OT_CALC_MODE] || defComp.ot_calc_mode || 'SHIFT_FLAG').trim().toUpperCase();
     const otCalcMode = rawOtCalcMode === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG';
     return {
       rn_in_charge_rate: Number.isFinite(rnIc) && rnIc >= 0 ? rnIc : defComp.rn_in_charge_rate,
@@ -2418,12 +2045,12 @@ class StorageEngine {
       ? Math.min(24, Math.max(1, Number(payload.std_hours_per_day) || 8))
       : current.std_hours_per_day;
 
-    this.setSetting('comp_rn_in_charge_rate', String(nextRnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)');
-    this.setSetting('comp_pn_in_charge_rate', String(nextPnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)');
-    this.setSetting('comp_ot_stack_allowance', nextStack ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)');
-    this.setSetting('comp_holiday_pay_mode', nextHolidayMode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)');
-    this.setSetting('comp_ot_calc_mode', nextOtCalcMode, 'วิธีคำนวณเงินล่วงเวลา OT (SHIFT_FLAG หรือ HOURLY_NET_EXCESS)');
-    this.setSetting('comp_std_hours_per_day', String(nextStdHours), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)');
+    this.setSetting(SETTING_KEYS.COMP_RN_IN_CHARGE_RATE, String(nextRnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ RN ต่อเวรติดดาว (บาท/เวร)');
+    this.setSetting(SETTING_KEYS.COMP_PN_IN_CHARGE_RATE, String(nextPnIc), 'ค่าหัวหน้าเวร (In-Charge) สำหรับ PN ต่อเวร (บาท/เวร)');
+    this.setSetting(SETTING_KEYS.COMP_OT_STACK_ALLOWANCE, nextStack ? '1' : '0', 'บวกค่าผลัดซ้ำเมื่อขึ้นเวร OT (1=บวกค่าผลัด+OT แบบ Excel รพ., 0=ใช้เรต OT รวม)');
+    this.setSetting(SETTING_KEYS.COMP_HOLIDAY_PAY_MODE, nextHolidayMode, 'วิธีคิดค่าเวรวันหยุดนักขัตฤกษ์ (AUTO_HOLIDAY_OT หรือ EXPLICIT_OT_ONLY)');
+    this.setSetting(SETTING_KEYS.COMP_OT_CALC_MODE, nextOtCalcMode, 'วิธีคำนวณเงินล่วงเวลา OT (SHIFT_FLAG หรือ HOURLY_NET_EXCESS)');
+    this.setSetting(SETTING_KEYS.COMP_STD_HOURS_PER_DAY, String(nextStdHours), 'ชั่วโมงทำงานมาตรฐานต่อวันทำการ (ใช้คำนวณชม.มาตรฐานรายเดือน)');
     return this.getCompensationPolicy();
   }
 
@@ -2485,7 +2112,7 @@ class StorageEngine {
   verifyMasterAdminPin(inputPin) {
     const pin = String(inputPin ?? '').trim();
     if (!pin) return false;
-    const storedHash = this.getSetting('clear_roster_password_hash', '');
+    const storedHash = this.getSetting(SETTING_KEYS.CLEAR_ROSTER_PASSWORD_HASH, '');
     if (storedHash && verifyPinHash(pin, storedHash)) return true;
     const envMaster = String(process.env.CLEAR_ROSTER_PASSWORD || '').trim();
     if (envMaster && pin === envMaster) return true;
@@ -2669,9 +2296,9 @@ class StorageEngine {
     const prefix = `${unitId}::`;
     for (const [k, val] of Object.entries(this.mem.dailyShiftQuotas || {})) {
       if (!k.startsWith(prefix)) continue;
-      const d = k.slice(prefix.length);
-      if (d >= startDate && d <= endDate) {
-        map[d] = this._normalizeDailyQuotaRow(val);
+      const dayItem = k.slice(prefix.length);
+      if (dayItem >= startDate && dayItem <= endDate) {
+        map[dayItem] = this._normalizeDailyQuotaRow(val);
       }
     }
     return map;
@@ -2684,10 +2311,10 @@ class StorageEngine {
     const upper = String(target || shiftCode || 'D').toUpperCase();
     const patch = { ...unit };
     const computeNext = (cur, floor = 0, cap = 60) => {
-      let n = cur;
-      if (exactQuota !== null && exactQuota !== undefined && exactQuota !== '') n = Number(exactQuota);
-      else if (delta !== null && delta !== undefined) n = cur + Number(delta);
-      return Math.min(cap, Math.max(floor, Math.round(isNaN(n) ? cur : n)));
+      let numVal = cur;
+      if (exactQuota !== null && exactQuota !== undefined && exactQuota !== '') numVal = Number(exactQuota);
+      else if (delta !== null && delta !== undefined) numVal = cur + Number(delta);
+      return Math.min(cap, Math.max(floor, Math.round(isNaN(numVal) ? cur : numVal)));
     };
 
     let prevVal;
@@ -2839,10 +2466,10 @@ class StorageEngine {
       : Math.max(0, activeStaffCount - ((curRow.quota_total_day !== null ? effD : (effMinRnD + effMinPnD)) + (curRow.quota_total_night !== null ? effN : (effMinRnN + effMinPnN))));
 
     const computeNext = (cur, floor = 0, cap = 60) => {
-      let n = cur;
-      if (exactQuota !== null && exactQuota !== undefined && exactQuota !== '') n = Number(exactQuota);
-      else if (delta !== null && delta !== undefined) n = cur + Number(delta);
-      return Math.min(cap, Math.max(floor, Math.round(isNaN(n) ? cur : n)));
+      let numVal = cur;
+      if (exactQuota !== null && exactQuota !== undefined && exactQuota !== '') numVal = Number(exactQuota);
+      else if (delta !== null && delta !== undefined) numVal = cur + Number(delta);
+      return Math.min(cap, Math.max(floor, Math.round(isNaN(numVal) ? cur : numVal)));
     };
 
     const upperTarget = String(target || 'D').toUpperCase();
@@ -3186,13 +2813,13 @@ class StorageEngine {
         .prepare('SELECT swap_id FROM nurse_shift_swap_requests WHERE swap_id LIKE ?')
         .all(`%-${datePart}-%`);
       for (const r of rows) {
-        const m = String(r.swap_id || '').match(idPattern);
-        if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+        const regexMatch = String(r.swap_id || '').match(idPattern);
+        if (regexMatch) maxSeq = Math.max(maxSeq, Number(regexMatch[1]));
       }
     } else {
       for (const s of (this.mem.swaps || [])) {
-        const m = String(s.swap_id || '').match(idPattern);
-        if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+        const regexMatch = String(s.swap_id || '').match(idPattern);
+        if (regexMatch) maxSeq = Math.max(maxSeq, Number(regexMatch[1]));
       }
     }
     return `${prefix}-${datePart}-${String(maxSeq + 1).padStart(5, '0')}`;
@@ -3388,14 +3015,14 @@ class StorageEngine {
     for (const ex of existingAll) existingMap[ex.holiday_date] = ex;
 
     for (const item of items) {
-      const d = String(item.holiday_date || '').slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !item.holiday_name_th) continue;
-      if (preserveCustom && existingMap[d] && existingMap[d].source === 'CUSTOM') {
+      const dayItem = String(item.holiday_date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayItem) || !item.holiday_name_th) continue;
+      if (preserveCustom && existingMap[dayItem] && existingMap[dayItem].source === 'CUSTOM') {
         skippedCustomCount++;
         continue;
       }
       this.upsertHoliday({
-        holiday_date: d,
+        holiday_date: dayItem,
         holiday_name_th: item.holiday_name_th,
         holiday_type: item.holiday_type || 'PUBLIC',
         source: item.source || 'ONLINE_SYNC',
@@ -3518,6 +3145,7 @@ class StorageEngine {
       failed_attempts: failedAttempts,
       locked_until: lockedUntil,
       last_login_at: existing?.last_login_at || null,
+      avatar_data_url: data.avatar_data_url !== undefined ? String(data.avatar_data_url || '') : String(existing?.avatar_data_url || ''),
       is_active: isActive,
       created_at: existing?.created_at || nowIso,
       updated_at: nowIso
@@ -3540,9 +3168,27 @@ class StorageEngine {
     return {
       ...r,
       sap_id: String(r.sap_id || '').trim(),
+      avatar_data_url: String(r.avatar_data_url || '').trim(),
       abac_unit_scope: Array.isArray(r.abac_unit_scope) ? r.abac_unit_scope : JSON.parse(r.abac_unit_scope_json || '[]'),
       is_active: Boolean(r.is_active)
     };
+  }
+
+  updateUserAuthAvatar(authId, avatarDataUrl = '') {
+    if (!authId) return null;
+    const nowIso = new Date().toISOString();
+    const cleanAvatar = String(avatarDataUrl || '').trim();
+    if (this.sqliteDb) {
+      this.sqliteDb.prepare('UPDATE sys_users_auth SET avatar_data_url = ?, updated_at = ? WHERE auth_id = ?')
+        .run(cleanAvatar, nowIso, authId);
+      return this.getUserAuthById(authId);
+    }
+    const rec = (this.mem.usersAuth || []).find(u => u.auth_id === authId);
+    if (!rec) return null;
+    rec.avatar_data_url = cleanAvatar;
+    rec.updated_at = nowIso;
+    this._flushJson();
+    return this._normalizeAuthRow(rec);
   }
 
   getUserAuthById(authId) {
@@ -3570,8 +3216,8 @@ class StorageEngine {
     if (authRec.password_hash && verifyPinHash(raw, authRec.password_hash)) return true;
     if (authRec.pin_hash && verifyPinHash(raw, authRec.pin_hash)) return true;
     if (authRec.staff_id) {
-      const st = this.getStaffById(authRec.staff_id);
-      if (st && this.verifyStaffPin(st, raw)) return true;
+      const staffRec = this.getStaffById(authRec.staff_id);
+      if (staffRec && this.verifyStaffPin(staffRec, raw)) return true;
     }
     return false;
   }
@@ -3659,8 +3305,8 @@ class StorageEngine {
       }
     }
     if (found.staff_id) {
-      const st = (this.mem.staff || []).find(x => x.staff_id === found.staff_id);
-      if (st) st.status = activeBool ? 'ACTIVE' : 'INACTIVE';
+      const staffRec = (this.mem.staff || []).find(x => x.staff_id === found.staff_id);
+      if (staffRec) staffRec.status = activeBool ? 'ACTIVE' : 'INACTIVE';
     }
     found.updated_at = nowIso;
     this._flushJson();
@@ -3744,20 +3390,20 @@ class StorageEngine {
   getUserAuthByStaffId(staffId) {
     if (!staffId) return null;
     if (this.sqliteDb) {
-      const r = this.sqliteDb.prepare('SELECT * FROM sys_users_auth WHERE staff_id = ?').get(staffId);
-      return this._normalizeAuthRow(r);
+      const rowItem = this.sqliteDb.prepare('SELECT * FROM sys_users_auth WHERE staff_id = ?').get(staffId);
+      return this._normalizeAuthRow(rowItem);
     }
     return this._normalizeAuthRow((this.mem.usersAuth || []).find(u => u.staff_id === staffId) || null);
   }
 
   getUserAuthByUsername(username) {
-    const u = String(username || '').trim().toLowerCase();
-    if (!u) return null;
+    const userRec = String(username || '').trim().toLowerCase();
+    if (!userRec) return null;
     if (this.sqliteDb) {
-      const r = this.sqliteDb.prepare('SELECT * FROM sys_users_auth WHERE username = ?').get(u);
-      return this._normalizeAuthRow(r);
+      const rowItem = this.sqliteDb.prepare('SELECT * FROM sys_users_auth WHERE username = ?').get(userRec);
+      return this._normalizeAuthRow(rowItem);
     }
-    return this._normalizeAuthRow((this.mem.usersAuth || []).find(x => x.username === u) || null);
+    return this._normalizeAuthRow((this.mem.usersAuth || []).find(x => x.username === userRec) || null);
   }
 
   createSession({ auth_id = null, staff_id = null, device_info = '', ip_address = '', ttlHours = 12 } = {}) {
@@ -3810,9 +3456,9 @@ class StorageEngine {
   }
 
   getSessionByToken(rawToken) {
-    const t = String(rawToken || '').trim();
-    if (!t) return null;
-    const tokenHash = crypto.createHash('sha256').update(t).digest('hex');
+    const cleanToken = String(rawToken || '').trim();
+    if (!cleanToken) return null;
+    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
     const nowIso = new Date().toISOString();
     if (this.sqliteDb) {
       return this.sqliteDb.prepare(`
@@ -3824,9 +3470,9 @@ class StorageEngine {
   }
 
   revokeSession(rawToken) {
-    const t = String(rawToken || '').trim();
-    if (!t) return false;
-    const tokenHash = crypto.createHash('sha256').update(t).digest('hex');
+    const cleanToken = String(rawToken || '').trim();
+    if (!cleanToken) return false;
+    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
     const nowIso = new Date().toISOString();
     if (this.sqliteDb) {
       const info = this.sqliteDb.prepare('UPDATE sys_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL').run(nowIso, tokenHash);
@@ -4125,15 +3771,15 @@ class StorageEngine {
       if (!minPunchAt || p.punch_at < minPunchAt) minPunchAt = p.punch_at;
       if (!maxPunchAt || p.punch_at > maxPunchAt) maxPunchAt = p.punch_at;
       if (!lastImportedAt || (p.imported_at && p.imported_at > lastImportedAt)) lastImportedAt = p.imported_at;
-      const fk = p.source_file || '';
-      if (!byFile.has(fk)) {
-        byFile.set(fk, { source_file: fk, punch_count: 0, min_date: p.punch_date, max_date: p.punch_date, imported_at: p.imported_at || '' });
+      const fileKey = p.source_file || '';
+      if (!byFile.has(fileKey)) {
+        byFile.set(fileKey, { source_file: fileKey, punch_count: 0, min_date: p.punch_date, max_date: p.punch_date, imported_at: p.imported_at || '' });
       }
-      const f = byFile.get(fk);
-      f.punch_count++;
-      if (p.punch_date < f.min_date) f.min_date = p.punch_date;
-      if (p.punch_date > f.max_date) f.max_date = p.punch_date;
-      if (p.imported_at && p.imported_at > f.imported_at) f.imported_at = p.imported_at;
+      const fileStat = byFile.get(fileKey);
+      fileStat.punch_count++;
+      if (p.punch_date < fileStat.min_date) fileStat.min_date = p.punch_date;
+      if (p.punch_date > fileStat.max_date) fileStat.max_date = p.punch_date;
+      if (p.imported_at && p.imported_at > fileStat.imported_at) fileStat.imported_at = p.imported_at;
     }
     return {
       total_punches: list.length,
@@ -4522,7 +4168,5 @@ class StorageEngine {
 
 module.exports = {
   StorageEngine,
-  computeShiftWindow,
-  hashPin,
-  verifyPinHash
+  hashPin
 };

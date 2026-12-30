@@ -77,17 +77,17 @@
     const anchorEl = tdEl.querySelector('.shift-chip, .cross-unit-badge') || tdEl;
     const anchorRect = anchorEl.getBoundingClientRect();
     const tipRect = cellHoverTip.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
     const anchorCenterX = anchorRect.left + (anchorRect.width / 2);
 
     let left = anchorCenterX - (tipRect.width / 2);
-    if (left + tipRect.width > vw - 10) left = vw - tipRect.width - 10;
+    if (left + tipRect.width > viewportW - 10) left = viewportW - tipRect.width - 10;
     if (left < 10) left = 10;
 
     let placement = 'bottom';
     let top = anchorRect.bottom + 9;
-    if (top + tipRect.height > vh - 10) {
+    if (top + tipRect.height > viewportH - 10) {
       placement = 'top';
       top = Math.max(10, anchorRect.top - tipRect.height - 9);
     }
@@ -131,13 +131,13 @@
       holidayHoverPop.style.display = 'flex';
       const thRect = thEl.getBoundingClientRect();
       const popRect = holidayHoverPop.getBoundingClientRect();
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const viewportW = window.innerWidth;
+      const viewportH = window.innerHeight;
       let left = thRect.left + (thRect.width / 2) - (popRect.width / 2);
-      if (left + popRect.width > vw - 10) left = vw - popRect.width - 10;
+      if (left + popRect.width > viewportW - 10) left = viewportW - popRect.width - 10;
       if (left < 10) left = 10;
       let top = thRect.bottom + 8;
-      if (top + popRect.height > vh - 10) top = Math.max(10, thRect.top - popRect.height - 8);
+      if (top + popRect.height > viewportH - 10) top = Math.max(10, thRect.top - popRect.height - 8);
       holidayHoverPop.style.left = `${Math.round(left)}px`;
       holidayHoverPop.style.top = `${Math.round(top)}px`;
     };
@@ -146,27 +146,27 @@
     const scrollWrapEl = document.querySelector('.matrix-scroll-wrap');
 
     matrixTableEl?.addEventListener('mouseover', (e) => {
-      const th = e.target.closest('th.day-th.thai-holiday[data-th-date]');
-      if (th) {
-        if (!e.relatedTarget || !th.contains(e.relatedTarget)) {
-          showHolidayHoverPopover(th);
+      const headerThEl = e.target.closest('th.day-th.thai-holiday[data-th-date]');
+      if (headerThEl) {
+        if (!e.relatedTarget || !headerThEl.contains(e.relatedTarget)) {
+          showHolidayHoverPopover(headerThEl);
         }
       }
-      const td = e.target.closest('td.r-cell[data-staff][data-date]');
-      if (td) {
-        if (!e.relatedTarget || !td.contains(e.relatedTarget)) {
-          showCellHoverTooltip(td);
+      const cellTdEl = e.target.closest('td.r-cell[data-staff][data-date]');
+      if (cellTdEl) {
+        if (!e.relatedTarget || !cellTdEl.contains(e.relatedTarget)) {
+          showCellHoverTooltip(cellTdEl);
         }
       }
     });
 
     matrixTableEl?.addEventListener('mouseout', (e) => {
-      const th = e.target.closest('th.day-th.thai-holiday[data-th-date]');
-      if (th && (!e.relatedTarget || !th.contains(e.relatedTarget))) {
+      const headerThEl = e.target.closest('th.day-th.thai-holiday[data-th-date]');
+      if (headerThEl && (!e.relatedTarget || !headerThEl.contains(e.relatedTarget))) {
         hideHolidayHoverPopover();
       }
-      const td = e.target.closest('td.r-cell[data-staff][data-date]');
-      if (td && (!e.relatedTarget || !td.contains(e.relatedTarget))) {
+      const cellTdEl = e.target.closest('td.r-cell[data-staff][data-date]');
+      if (cellTdEl && (!e.relatedTarget || !cellTdEl.contains(e.relatedTarget))) {
         hideCellHoverTooltip();
       }
     });
@@ -245,7 +245,7 @@
       : 0;
     const isAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));
     const settingsLinkHtml = isAdmin
-      ? ` <button type="button" data-jump-headcount-settings="1" style="margin-left:6px; border:none; background:transparent; color:#1d4ed8; font-size:11px; font-weight:700; cursor:pointer; padding:0; text-decoration:underline;">ตั้งค่า ↗</button>`
+      ? ` <button type="button" data-jump-headcount-settings="1" class="u-margin-left-6px-391e u-border-none-2eda u-background-transparent-a886 u-color-hex-1d4ed8-a372 u-font-size-11px-11a5 u-font-weight-700-e3ec u-cursor-pointer-3b6a u-padding-0-41d7 u-text-decoration-underline-36ec">ตั้งค่า ↗</button>`
       : '';
     const hcSummaryParts = [
       `นับ & เข้า Auto-Fill: <code>${esc(countedList.length > 0 ? countedList.join(', ') : 'ไม่มี')}</code>`
@@ -259,7 +259,7 @@
 
     stripEl.innerHTML = `
       <div class="rules-pop-hours-summary">
-        <span><strong>เกณฑ์ชั่วโมงทำงานเดือน <span style="color:#1d4ed8;">${esc(monthLabel)}</span>:</strong></span>
+        <span><strong>เกณฑ์ชั่วโมงทำงานเดือน <span class="u-color-hex-1d4ed8-a372">${esc(monthLabel)}</span>:</strong></span>
         <span>จำนวนวัน <strong>${totalDays}</strong> วัน − ส-อา/วันหยุด <strong>${offHolidays}</strong> วัน = วันทำการ <strong>${workdays}</strong> วัน × ${stdHoursPerDay} ชม. = <span class="rules-pop-hours-target">${targetHours} ชม.</span></span>
       </div>
       <div class="rules-pop-hours-sub" id="rules-pop-headcount-sub">
@@ -281,10 +281,10 @@
 
     function clampPosition(left, top) {
       const rect = pop.getBoundingClientRect();
-      const w = rect.width || Math.min(1080, window.innerWidth - 24);
-      const h = rect.height || 220;
-      const maxL = Math.max(8, window.innerWidth - w - 8);
-      const maxT = Math.max(8, window.innerHeight - Math.min(h, window.innerHeight - 16) - 8);
+      const boxWidth = rect.width || Math.min(1080, window.innerWidth - 24);
+      const boxHeight = rect.height || 220;
+      const maxL = Math.max(8, window.innerWidth - boxWidth - 8);
+      const maxT = Math.max(8, window.innerHeight - Math.min(boxHeight, window.innerHeight - 16) - 8);
       return {
         left: Math.min(Math.max(8, left), maxL),
         top: Math.min(Math.max(8, top), maxT)
@@ -368,7 +368,7 @@
       dragOffsetX = e.clientX - rect.left;
       dragOffsetY = e.clientY - rect.top;
       if (handle.setPointerCapture) {
-        try { handle.setPointerCapture(e.pointerId); } catch {}
+        try { handle.setPointerCapture(e.pointerId); } catch (captureErr) { /* Safari/older pointer backends may reject synthetic pointerId */ }
       }
     });
 
@@ -516,17 +516,17 @@
       <div class="sum-pop-metrics-grid">
         <div class="sum-pop-metric${focusCls('D')}">
           <div class="sum-pop-m-label">${ICONS.daySvg(14)}<span>เวรเช้า (D)</span></div>
-          <div class="sum-pop-m-val" style="color:#0369a1;">${dispD} <small>เวร</small></div>
+          <div class="sum-pop-m-val u-color-hex-0369a1-15cd">${dispD} <small>เวร</small></div>
           ${simDSubHtml}
         </div>
         <div class="sum-pop-metric${focusCls('N')}">
           <div class="sum-pop-m-label">${ICONS.nightSvg(14)}<span>เวรดึก (N)</span></div>
-          <div class="sum-pop-m-val" style="color:#3730a3;">${dispN} <small>เวร</small></div>
+          <div class="sum-pop-m-val u-color-hex-3730a3-6b49">${dispN} <small>เวร</small></div>
           ${simNSubHtml}
         </div>
         <div class="sum-pop-metric${focusCls('OT')}">
           <div class="sum-pop-m-label">${ICONS.thunderImg(13, 'vertical-align:-0.12em;')}<span>เวรเสริม OT</span></div>
-          <div class="sum-pop-m-val" style="color:#ffcc00;">${info.count_ot} <small>เวร</small></div>
+          <div class="sum-pop-m-val u-color-hex-ffcc00-9448">${info.count_ot} <small>เวร</small></div>
         </div>
         <div class="sum-pop-metric${focusCls('OFF')}">
           <div class="sum-pop-m-label">${ICONS.vacVSvg(13)}<span>หยุด / โควตา</span></div>
@@ -553,10 +553,10 @@
 
   function clampSumPopPosition(pop, left, top) {
     const rect = pop.getBoundingClientRect();
-    const w = rect.width || 356;
-    const h = rect.height || 260;
-    const maxL = Math.max(8, window.innerWidth - w - 8);
-    const maxT = Math.max(8, window.innerHeight - Math.min(h, window.innerHeight - 16) - 8);
+    const boxWidth = rect.width || 356;
+    const boxHeight = rect.height || 260;
+    const maxL = Math.max(8, window.innerWidth - boxWidth - 8);
+    const maxT = Math.max(8, window.innerHeight - Math.min(boxHeight, window.innerHeight - 16) - 8);
     return {
       left: Math.min(Math.max(8, left), maxL),
       top: Math.min(Math.max(8, top), maxT)
@@ -641,7 +641,7 @@
       dragOffsetX = e.clientX - rect.left;
       dragOffsetY = e.clientY - rect.top;
       if (handle.setPointerCapture) {
-        try { handle.setPointerCapture(e.pointerId); } catch {}
+        try { handle.setPointerCapture(e.pointerId); } catch (captureErr) { /* Safari/older pointer backends may reject synthetic pointerId */ }
       }
     });
 

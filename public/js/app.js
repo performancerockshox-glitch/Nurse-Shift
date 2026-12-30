@@ -8,6 +8,7 @@
  */
 
 const {
+  RBAC_ROLES,
   THAI_MONTHS_FULL: THAI_MONTHS,
   THAI_DOW_SHORT,
   DUTY_ROLE_LABELS,
@@ -18,6 +19,7 @@ const {
   ICONS,
   syncRuntimePolicy,
   getRuntimePolicy,
+  formatShiftHoursRange,
   isAutoFillNote,
   stripAutoFillPrefix,
   isAutoApproveRecord,
@@ -172,10 +174,12 @@ async function refreshHorizonAt0800IfNeeded() {
 
 function updateLiveClock() {
   const now = new Date();
-  const h = now.getHours();
-  const shiftNow = (h >= 7 && h < 19)
-    ? `${DAY_ICON_SVG} D (07:00 - 19:00 น.)`
-    : `${NIGHT_ICON_SVG} N (19:00 - 07:00 น.)`;
+  const hourNum = now.getHours();
+  const dayClockRange = formatShiftHoursRange('D', state.shifts, { separator: ' - ', suffix: ' น.' });
+  const nightClockRange = formatShiftHoursRange('N', state.shifts, { separator: ' - ', suffix: ' น.' });
+  const shiftNow = (hourNum >= 7 && hourNum < 19)
+    ? `${DAY_ICON_SVG} D (${dayClockRange})`
+    : `${NIGHT_ICON_SVG} N (${nightClockRange})`;
   const timeLabel = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const clockHtml = `<div class="clock-line-time">เวลา : ${esc(timeLabel)} น.</div><div class="clock-line-shift">${shiftNow}</div>`;
   document.querySelectorAll('#live-clock-badge, #live-clock-badge-top').forEach(el => {
@@ -249,7 +253,7 @@ async function bootstrapApp() {
   state.storageDriver = boot.storageDriver;
   const allUnitsActive = boot.units || [];
   const allUnitsFull = boot.allUnits || allUnitsActive;
-  const uScope = state.currentUser?.rbac_role === 'HEAD_NURSE' ? (state.currentUser?.abac_unit_scope || []) : [];
+  const uScope = state.currentUser?.rbac_role === RBAC_ROLES.HEAD_NURSE ? (state.currentUser?.abac_unit_scope || []) : [];
   state.units = uScope.length > 0 ? allUnitsActive.filter(u => uScope.includes(u.unit_id)) : allUnitsActive;
   state.allUnits = uScope.length > 0 ? allUnitsFull.filter(u => uScope.includes(u.unit_id)) : allUnitsFull;
   state.unitStaffCounts = boot.unitStaffCounts || {};
@@ -317,28 +321,82 @@ function closeUserAvatarMenu() {
   if (trigger) trigger.setAttribute('aria-expanded', 'false');
 }
 
+function applyAvatarVisual(el, avatarUrl, initialText) {
+  if (!el) return;
+  const cleanUrl = String(avatarUrl || '').trim();
+  const isSafe = Boolean(window.SmartNurseUI?.isValidAvatarDataUrl?.(cleanUrl));
+  if (isSafe) {
+    el.style.backgroundImage = `url("${cleanUrl}")`;
+    el.textContent = '';
+    el.classList.add('has-image');
+  } else {
+    el.style.backgroundImage = '';
+    el.textContent = initialText;
+    el.classList.remove('has-image');
+  }
+}
+
+async function compressAvatarFileToDataUrl(file) {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+      i.src = objectUrl;
+    });
+    const avatarPolicy = window.SmartNurseUI?.AVATAR_POLICY || { CANVAS_SIZE_PX: 160, COMPRESS_QUALITY: 0.84 };
+    const size = avatarPolicy.CANVAS_SIZE_PX;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    const side = Math.min(srcW, srcH);
+    const sx = Math.max(0, (srcW - side) / 2);
+    const sy = Math.max(0, (srcH - side) / 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    let dataUrl = canvas.toDataURL('image/webp', avatarPolicy.COMPRESS_QUALITY);
+    if (!dataUrl.startsWith('data:image/webp;base64,')) {
+      dataUrl = canvas.toDataURL('image/jpeg', avatarPolicy.COMPRESS_QUALITY);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function renderLoggedInUserBadge() {
-  const u = state.currentUser;
-  const name = u?.display_name || u?.full_name || u?.username || '-';
-  const role = u?.rbac_role || '-';
-  const usernameTxt = u?.username ? `@${u.username}` : '-';
-  const initial = computeUserAvatarInitial(u);
+  const userRec = state.currentUser;
+  const name = userRec?.display_name || userRec?.full_name || userRec?.username || '-';
+  const role = userRec?.rbac_role || '-';
+  const usernameTxt = userRec?.username ? `@${userRec.username}` : '-';
+  const initial = computeUserAvatarInitial(userRec);
+  const avatarUrl = String(userRec?.avatar_data_url || '').trim();
+  const hasValidAvatar = Boolean(window.SmartNurseUI?.isValidAvatarDataUrl?.(avatarUrl));
   const drawerNameEl = document.getElementById('drawer-user-name');
   const drawerRoleEl = document.getElementById('drawer-user-role');
   const usernameEl = document.getElementById('user-menu-username');
   const avatarSmEl = document.getElementById('user-avatar-initial');
   const avatarLgEl = document.getElementById('user-avatar-initial-lg');
   const acctBtn = document.getElementById('btn-open-accounts-modal');
+  const removeAvatarBtn = document.getElementById('btn-uam-remove-avatar');
   if (drawerNameEl) drawerNameEl.textContent = name;
   if (drawerRoleEl) drawerRoleEl.textContent = role;
   if (usernameEl) usernameEl.textContent = usernameTxt;
-  if (avatarSmEl) avatarSmEl.textContent = initial;
-  if (avatarLgEl) avatarLgEl.textContent = initial;
-  if (acctBtn) {
-    acctBtn.style.display = u ? 'inline-flex' : 'none';
+  applyAvatarVisual(avatarSmEl, avatarUrl, initial);
+  applyAvatarVisual(avatarLgEl, avatarUrl, initial);
+  if (removeAvatarBtn) {
+    removeAvatarBtn.style.display = (userRec?.auth_id && hasValidAvatar) ? 'inline-flex' : 'none';
   }
-  const canViewAudits = Boolean(window.SmartNurseUI?.isSuperAdminRole?.(u));
-  const isManager = Boolean(window.SmartNurseUI?.isManagerRole?.(u) || window.SmartNurseUI?.isAdminRole?.(u));
+  if (acctBtn) {
+    acctBtn.style.display = userRec ? 'inline-flex' : 'none';
+  }
+  const canViewAudits = Boolean(window.SmartNurseUI?.isSuperAdminRole?.(userRec));
+  const isManager = Boolean(window.SmartNurseUI?.isManagerRole?.(userRec) || window.SmartNurseUI?.isAdminRole?.(userRec));
   document.querySelectorAll('.drawer-cmd-btn[data-tab="audits"]').forEach(btn => {
     btn.style.display = canViewAudits ? '' : 'none';
   });
@@ -364,28 +422,28 @@ async function initAuthGate(forceLoginOnly = false) {
   const loginForm = document.getElementById('form-auth-login');
   const noticeEl = document.getElementById('auth-role-notice');
 
-  const me = await api('/api/auth/me');
-  if (me.hospitalName) {
-    state.hospitalName = me.hospitalName;
+  const meData = await api('/api/auth/me');
+  if (meData.hospitalName) {
+    state.hospitalName = meData.hospitalName;
     const hTitle = document.getElementById('auth-gate-hospital');
-    if (hTitle) hTitle.textContent = me.hospitalName;
+    if (hTitle) hTitle.textContent = meData.hospitalName;
     const setupHosp = document.getElementById('setup-hospital-name');
-    if (setupHosp) setupHosp.value = me.hospitalName;
+    if (setupHosp) setupHosp.value = meData.hospitalName;
   }
 
-  if (!forceLoginOnly && me.authenticated && me.user) {
-    if (SELF_SERVICE_ROLES.has(me.user.rbac_role)) {
+  if (!forceLoginOnly && meData.authenticated && meData.user) {
+    if (SELF_SERVICE_ROLES.has(meData.user.rbac_role)) {
       if (shell) shell.style.display = 'none';
       if (gate) gate.style.display = 'flex';
       if (setupForm) setupForm.style.display = 'none';
       if (loginForm) loginForm.style.display = 'flex';
       if (noticeEl) {
         noticeEl.style.display = 'block';
-        noticeEl.innerHTML = `บัญชี <strong>${esc(me.user.display_name)}</strong> มีสิทธิ์ระดับบุคลากรหน้างาน (<strong>${esc(me.user.rbac_role)}</strong>) — สามารถใช้งานได้ที่ <a href="/nurse">หน้าจองกะพยาบาล (/nurse)</a> หรือเข้าสู่ระบบด้วยบัญชีหัวหน้าพยาบาล/ผู้ดูแลระบบด้านล่าง`;
+        noticeEl.innerHTML = `บัญชี <strong>${esc(meData.user.display_name)}</strong> มีสิทธิ์ระดับบุคลากรหน้างาน (<strong>${esc(meData.user.rbac_role)}</strong>) — สามารถใช้งานได้ที่ <a href="/nurse">หน้าจองกะพยาบาล (/nurse)</a> หรือเข้าสู่ระบบด้วยบัญชีหัวหน้าพยาบาล/ผู้ดูแลระบบด้านล่าง`;
       }
       return;
     }
-    state.currentUser = me.user;
+    state.currentUser = meData.user;
     applyUnitsDrawerCollapsed(state.unitsCollapsed, false);
     if (gate) gate.style.display = 'none';
     if (shell) shell.style.display = '';
@@ -398,7 +456,7 @@ async function initAuthGate(forceLoginOnly = false) {
   if (gate) gate.style.display = 'flex';
   if (noticeEl) noticeEl.style.display = 'none';
 
-  if (me.needsSetup) {
+  if (meData.needsSetup) {
     if (setupForm) setupForm.style.display = 'flex';
     if (loginForm) loginForm.style.display = 'none';
   } else {
@@ -556,9 +614,9 @@ function updateStageUnitHeader() {
     titleEl.textContent = activeUnit.unit_name;
   }
   if (subEl) {
-    const d = state.rosterData;
-    const staffTotal = (d && d.unit?.unit_id === activeUnit.unit_id)
-      ? d.staff.length
+    const rosterPayload = state.rosterData;
+    const staffTotal = (rosterPayload && rosterPayload.unit?.unit_id === activeUnit.unit_id)
+      ? rosterPayload.staff.length
       : (state.unitStaffCounts[activeUnit.unit_id] ?? 0);
     const monthLbl = state.currentMonth ? formatThaiMonthLabel(state.currentMonth) : '';
     subEl.textContent = `${activeUnit.unit_code} • ${staffTotal} บุคลากรในแผนก${monthLbl ? ` • ประจำเดือน ${monthLbl}` : ''}`;
@@ -589,11 +647,11 @@ const UNIT_TYPE_GROUP_LABELS = {
 };
 
 function saveDrawerGroupState() {
-  try { localStorage.setItem('snr_drawer_groups_v1', JSON.stringify(state.drawerGroupCollapsed || {})); } catch (e) { }
+  try { localStorage.setItem('snr_drawer_groups_v1', JSON.stringify(state.drawerGroupCollapsed || {})); } catch (storageErr) { /* ignore quota/private-mode storage error */ }
 }
 
 function saveUnitGroupState() {
-  try { localStorage.setItem('snr_drawer_unit_groups_v1', JSON.stringify(state.unitGroupCollapsed || {})); } catch (e) { }
+  try { localStorage.setItem('snr_drawer_unit_groups_v1', JSON.stringify(state.unitGroupCollapsed || {})); } catch (storageErr) { /* ignore quota/private-mode storage error */ }
 }
 
 function applyDrawerNavGroupsState() {
@@ -705,24 +763,18 @@ function renderUnitSelectors() {
     ? state.ruleSelectedUnitId
     : state.currentUnitId;
   if (drawerList) {
-    const q = String(state.unitSearchQuery || '').trim().toLowerCase();
-    const filteredUnits = (q
+    const searchQuery = String(state.unitSearchQuery || '').trim().toLowerCase();
+    const filteredUnits = (searchQuery
       ? state.units.filter(u =>
-        String(u.unit_name || '').toLowerCase().includes(q) ||
-        String(u.unit_code || '').toLowerCase().includes(q) ||
-        String(u.unit_id || '').toLowerCase().includes(q)
+        String(u.unit_name || '').toLowerCase().includes(searchQuery) ||
+        String(u.unit_code || '').toLowerCase().includes(searchQuery) ||
+        String(u.unit_id || '').toLowerCase().includes(searchQuery)
       )
       : [...state.units]
-    ).sort((a, b) => {
-      const nameDiff = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
-      if (nameDiff !== 0) return nameDiff;
-      const codeDiff = String(a.unit_code || '').localeCompare(String(b.unit_code || ''), 'en', { numeric: true, sensitivity: 'base' });
-      if (codeDiff !== 0) return codeDiff;
-      return String(a.unit_id || '').localeCompare(String(b.unit_id || ''), 'en', { numeric: true });
-    });
+    ).sort((a, b) => window.SmartNurseUI.compareUnitsByNameThenCode(a, b));
 
     if (filteredUnits.length === 0) {
-      drawerList.innerHTML = `<div style="text-align:center; color:#94a3b8; font-size:12px; padding:18px 8px;">ไม่พบแผนกที่ค้นหา</div>`;
+      drawerList.innerHTML = `<div class="u-text-align-center-91a8 u-color-hex-94a3b8-5dcd u-font-size-12px-6cb2 u-padding-18px-8px-9b12">ไม่พบแผนกที่ค้นหา</div>`;
     } else {
       const isCommandMode = COMMAND_TABS.has(state.activeTab);
       const renderUnitItemBtn = (u) => {
@@ -753,9 +805,9 @@ function renderUnitSelectors() {
         groupedMap.get(typeKey).push(u);
       }
       const groupKeys = [...groupedMap.keys()].sort((a, b) => {
-        const ia = UNIT_TYPE_GROUP_ORDER.indexOf(a);
-        const ib = UNIT_TYPE_GROUP_ORDER.indexOf(b);
-        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        const indexA = UNIT_TYPE_GROUP_ORDER.indexOf(a);
+        const indexB = UNIT_TYPE_GROUP_ORDER.indexOf(b);
+        return (indexA === -1 ? 99 : indexA) - (indexB === -1 ? 99 : indexB);
       });
 
       if (groupKeys.length <= 1) {
@@ -764,7 +816,7 @@ function renderUnitSelectors() {
         drawerList.innerHTML = groupKeys.map(typeKey => {
           const items = groupedMap.get(typeKey) || [];
           const hasActiveUnit = !isCommandMode && items.some(u => u.unit_id === state.currentUnitId);
-          const isCollapsed = !q && !hasActiveUnit && Boolean(state.unitGroupCollapsed?.[typeKey]);
+          const isCollapsed = !searchQuery && !hasActiveUnit && Boolean(state.unitGroupCollapsed?.[typeKey]);
           const label = UNIT_TYPE_GROUP_LABELS[typeKey] || typeKey;
           return `
             <div class="drawer-unit-group ${isCollapsed ? 'is-collapsed' : ''}" data-unit-group="${esc(typeKey)}">
@@ -826,9 +878,9 @@ function renderEmptyUnitsGuide() {
   if (tbody) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="10" style="padding:36px 20px; text-align:center; background:#ffffff;">
-          <div style="font-size:15px; font-weight:700; color:#0f172a; margin-bottom:6px;">เริ่มต้นตั้งค่าระบบจัดตารางเวรพยาบาล</div>
-          <div style="font-size:13.5px; color:#64748b; margin-bottom:14px;">ยังไม่มีข้อมูลแผนกและบุคลากรในฐานข้อมูล สามารถสร้างหอผู้ป่วยแรกได้ทันที</div>
+        <td colspan="10" class="u-padding-36px-20px-1345 u-text-align-center-91a8 u-background-hex-ffffff-60b3">
+          <div class="u-font-size-15px-de00 u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-margin-bottom-6px-4e42">เริ่มต้นตั้งค่าระบบจัดตารางเวรพยาบาล</div>
+          <div class="u-font-size-13-5px-e785 u-color-hex-64748b-0640 u-margin-bottom-14px-2b58">ยังไม่มีข้อมูลแผนกและบุคลากรในฐานข้อมูล สามารถสร้างหอผู้ป่วยแรกได้ทันที</div>
           <button type="button" class="btn btn-success btn-float-green" onclick="openUnitMasterModal(null)">+ สร้างหอผู้ป่วย / แผนกแรก</button>
         </td>
       </tr>
@@ -863,8 +915,10 @@ async function loadMonthlyRoster() {
   renderUnitSelectors();
   renderUnitMasterTable();
 
+  const printDayRange = formatShiftHoursRange('D', state.shifts, { separator: '-' });
+  const printNightRange = formatShiftHoursRange('N', state.shifts, { separator: '-' });
   document.getElementById('print-roster-subtitle').textContent =
-    `ตารางปฏิบัติงานบุคลากรทางการพยาบาล (RN & PN) — ${data.unit.unit_name} | ประจำเดือน ${formatThaiMonthLabel(state.currentMonth)} | เวร D (07:00-19:00) & เวร N (19:00-07:00)`;
+    `ตารางปฏิบัติงานบุคลากรทางการพยาบาล (RN & PN) — ${data.unit.unit_name} | ประจำเดือน ${formatThaiMonthLabel(state.currentMonth)} | เวร D (${printDayRange}) & เวร N (${printNightRange})`;
 
   renderTopKpis();
   renderSafetyBanner();
@@ -892,9 +946,9 @@ window.adjustStaffOffQuota = async function (staffId, delta) {
     renderRequesterInlineQuota();
     renderDateShiftQuotaBar();
     loadAuditLogs();
-    const q = res.quotaResult;
-    if (q) {
-      showToast(`ปรับโควตาวันหยุด (${q.staff_id}): ${q.previous_quota} ➔ ${q.off_quota} วัน`, 'success');
+    const quotaRes = res.quotaResult;
+    if (quotaRes) {
+      showToast(`ปรับโควตาวันหยุด (${quotaRes.staff_id}): ${quotaRes.previous_quota} ➔ ${quotaRes.off_quota} วัน`, 'success');
     }
   } catch (err) {
     showToast(`⛔ ${err.message}`, 'error');
@@ -902,9 +956,9 @@ window.adjustStaffOffQuota = async function (staffId, delta) {
 };
 
 function fmtRange(minVal, maxVal) {
-  const mn = Number(minVal ?? 0);
-  const mx = Number(maxVal ?? mn);
-  return mn === mx ? `${mn}` : `${mn}-${mx}`;
+  const minCount = Number(minVal ?? 0);
+  const maxCount = Number(maxVal ?? minCount);
+  return minCount === maxCount ? `${minCount}` : `${minCount}-${maxCount}`;
 }
 
 window.adjustUnitShiftQuota = async function (targetCode, delta) {
@@ -930,9 +984,9 @@ window.adjustUnitShiftQuota = async function (targetCode, delta) {
     renderRequesterInlineQuota();
     renderDateShiftQuotaBar();
     loadAuditLogs();
-    const sq = res.shiftQuotaResult;
-    if (sq) {
-      showToast(`ปรับโควตากะ [${sq.target || sq.shift_code}] มาตรฐานแผนก: ${sq.previous_quota} ➔ ${sq.shift_quota} คน`, 'success');
+    const shiftQuotaRes = res.shiftQuotaResult;
+    if (shiftQuotaRes) {
+      showToast(`ปรับโควตากะ [${shiftQuotaRes.target || shiftQuotaRes.shift_code}] มาตรฐานแผนก: ${shiftQuotaRes.previous_quota} ➔ ${shiftQuotaRes.shift_quota} คน`, 'success');
     }
   } catch (err) {
     showToast(`⛔ ${err.message}`, 'error');
@@ -975,44 +1029,46 @@ window.openDailyQuotaModal = function (workDate) {
 };
 
 function renderDailyQuotaModalContent() {
-  const d = state.rosterData;
+  const rosterPayload = state.rosterData;
   const workDate = state.editingDailyQuotaDate;
   const bodyEl = document.getElementById('modal-daily-quota-body');
-  if (!d || !workDate || !bodyEl) return;
+  if (!rosterPayload || !workDate || !bodyEl) return;
 
   document.getElementById('modal-daily-quota-title').textContent = `⚙️ ปรับโควตากะ RN / PN & โควตาหยุด • วันที่ ${formatDMY(workDate)}`;
-  const hm = d.evaluation.dailyHeatmap[workDate];
-  if (!hm) {
-    bodyEl.innerHTML = `<div style="color:#64748b;">กรุณาเลือกวันที่ภายในเดือน ${esc(formatMonthMMYYYY(state.currentMonth))}</div>`;
+  const dayHeatmap = rosterPayload.evaluation.dailyHeatmap[workDate];
+  if (!dayHeatmap) {
+    bodyEl.innerHTML = `<div class="u-color-hex-64748b-0640">กรุณาเลือกวันที่ภายในเดือน ${esc(formatMonthMMYYYY(state.currentMonth))}</div>`;
     return;
   }
 
-  const dq = hm.dailyQuotaMeta;
+  const dailyQuota = dayHeatmap.dailyQuotaMeta;
+  const modalDayRange = formatShiftHoursRange('D', state.shifts, { separator: '-' });
+  const modalNightRange = formatShiftHoursRange('N', state.shifts, { separator: '-' });
   bodyEl.innerHTML = `
-    <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px 12px; font-size:12px;">
-      <div><strong>บุคลากรในแผนก:</strong> รวม ${dq.totalActiveStaff} คน (👩‍⚕️ RN ${dq.totalActiveRn} คน | 🧑‍⚕️ PN ${dq.totalActivePn} คน)</div>
-      <div style="color:#0369a1; margin-top:3px;">
-        • <strong>RN:</strong> ใช้ขึ้นเวร ${dq.requiredRnWorkTotal}–${dq.targetMaxRnWork} คน/วัน ➔ <strong>RN หยุดได้สูงสุด ${dq.maxRnOffToday} คน</strong> (หยุดปกติ ${dq.normalRnOffToday} คน)<br/>
-        • <strong>PN:</strong> ใช้ขึ้นเวร ${dq.requiredPnWorkTotal} คน/วัน ➔ <strong>PN หยุดได้สูงสุด ${dq.maxPnOffToday} คน</strong>
+    <div class="u-background-hex-f0f9ff-bab2 u-border-1px-solid-bae6fd-776f u-border-radius-8px-28a5 u-padding-10px-12px-2285 u-font-size-12px-6cb2">
+      <div><strong>บุคลากรในแผนก:</strong> รวม ${dailyQuota.totalActiveStaff} คน (👩‍⚕️ RN ${dailyQuota.totalActiveRn} คน | 🧑‍⚕️ PN ${dailyQuota.totalActivePn} คน)</div>
+      <div class="u-color-hex-0369a1-15cd u-margin-top-3px-c00d">
+        • <strong>RN:</strong> ใช้ขึ้นเวร ${dailyQuota.requiredRnWorkTotal}–${dailyQuota.targetMaxRnWork} คน/วัน ➔ <strong>RN หยุดได้สูงสุด ${dailyQuota.maxRnOffToday} คน</strong> (หยุดปกติ ${dailyQuota.normalRnOffToday} คน)<br/>
+        • <strong>PN:</strong> ใช้ขึ้นเวร ${dailyQuota.requiredPnWorkTotal} คน/วัน ➔ <strong>PN หยุดได้สูงสุด ${dailyQuota.maxPnOffToday} คน</strong>
       </div>
     </div>
 
     <div class="duty-member-row">
       <div>
-        <div style="font-weight:700;">${DAY_ICON_SVG}RN Day (07:00-19:00) • โควตา ${esc(dq.rnDayLabel)} คน</div>
-        <div style="font-size:11.5px; color:#64748b;">จัดแล้ว: <strong>${hm.D.regularRn}</strong> คนปกติ (ปรับขั้นต่ำ Min / เพดาน Max)</div>
+        <div class="u-font-weight-700-e3ec">${DAY_ICON_SVG}RN Day (${esc(modalDayRange)}) • โควตา ${esc(dailyQuota.rnDayLabel)} คน</div>
+        <div class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">จัดแล้ว: <strong>${dayHeatmap.D.regularRn}</strong> คนปกติ (ปรับขั้นต่ำ Min / เพดาน Max)</div>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
+      <div class="u-gap-6px-f0ab u-align-items-center-7c61" style="display:flex;">
         <div class="quota-stepper" title="ปรับขั้นต่ำ Min ของ RN Day">
-          <small style="font-size:10px;color:#64748b;">Min</small>
+          <small class="u-font-size-10px-0d5b u-color-hex-64748b-0640">Min</small>
           <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('RN_D_MIN', -1)">-</button>
-          <strong>${dq.effectiveMinRnD}</strong>
+          <strong>${dailyQuota.effectiveMinRnD}</strong>
           <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('RN_D_MIN', 1)">+</button>
         </div>
         <div class="quota-stepper" title="ปรับเพดานสูงสุด Max ของ RN Day">
-          <small style="font-size:10px;color:#64748b;">Max</small>
+          <small class="u-font-size-10px-0d5b u-color-hex-64748b-0640">Max</small>
           <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('RN_D_MAX', -1)">-</button>
-          <strong>${dq.effectiveMaxRnD}</strong>
+          <strong>${dailyQuota.effectiveMaxRnD}</strong>
           <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('RN_D_MAX', 1)">+</button>
         </div>
       </div>
@@ -1020,63 +1076,63 @@ function renderDailyQuotaModalContent() {
 
     <div class="duty-member-row">
       <div>
-        <div style="font-weight:700;">${DAY_ICON_SVG}PN Day (07:00-19:00) • โควตา ${esc(dq.pnDayLabel)} คน</div>
-        <div style="font-size:11.5px; color:#64748b;">จัดแล้ว: <strong>${hm.D.regularPn}</strong> คนปกติ</div>
+        <div class="u-font-weight-700-e3ec">${DAY_ICON_SVG}PN Day (${esc(modalDayRange)}) • โควตา ${esc(dailyQuota.pnDayLabel)} คน</div>
+        <div class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">จัดแล้ว: <strong>${dayHeatmap.D.regularPn}</strong> คนปกติ</div>
       </div>
       <div class="quota-stepper">
         <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('PN_D', -1)">-</button>
-        <strong style="min-width:28px; text-align:center;">${dq.effectiveMaxPnD}</strong>
+        <strong class="u-min-width-28px-367b u-text-align-center-91a8">${dailyQuota.effectiveMaxPnD}</strong>
         <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('PN_D', 1)">+</button>
       </div>
     </div>
 
     <div class="duty-member-row">
       <div>
-        <div style="font-weight:700;">${NIGHT_ICON_SVG}RN Night (19:00-07:00) • โควตา ${esc(dq.rnNightLabel)} คน</div>
-        <div style="font-size:11.5px; color:#64748b;">จัดแล้ว: <strong>${hm.N.regularRn}</strong> คนปกติ</div>
+        <div class="u-font-weight-700-e3ec">${NIGHT_ICON_SVG}RN Night (${esc(modalNightRange)}) • โควตา ${esc(dailyQuota.rnNightLabel)} คน</div>
+        <div class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">จัดแล้ว: <strong>${dayHeatmap.N.regularRn}</strong> คนปกติ</div>
       </div>
       <div class="quota-stepper">
         <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('RN_N', -1)">-</button>
-        <strong style="min-width:28px; text-align:center;">${dq.effectiveMaxRnN}</strong>
+        <strong class="u-min-width-28px-367b u-text-align-center-91a8">${dailyQuota.effectiveMaxRnN}</strong>
         <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('RN_N', 1)">+</button>
       </div>
     </div>
 
     <div class="duty-member-row">
       <div>
-        <div style="font-weight:700;">${NIGHT_ICON_SVG}PN Night (19:00-07:00) • โควตา ${esc(dq.pnNightLabel)} คน</div>
-        <div style="font-size:11.5px; color:#64748b;">จัดแล้ว: <strong>${hm.N.regularPn}</strong> คนปกติ</div>
+        <div class="u-font-weight-700-e3ec">${NIGHT_ICON_SVG}PN Night (${esc(modalNightRange)}) • โควตา ${esc(dailyQuota.pnNightLabel)} คน</div>
+        <div class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">จัดแล้ว: <strong>${dayHeatmap.N.regularPn}</strong> คนปกติ</div>
       </div>
       <div class="quota-stepper">
         <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('PN_N', -1)">-</button>
-        <strong style="min-width:28px; text-align:center;">${dq.effectiveMaxPnN}</strong>
+        <strong class="u-min-width-28px-367b u-text-align-center-91a8">${dailyQuota.effectiveMaxPnN}</strong>
         <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('PN_N', 1)">+</button>
       </div>
     </div>
 
     <div class="duty-member-row">
       <div>
-        <div style="font-weight:700;">${VAC_V_ICON_SVG}โควตาคนหยุดสูงสุดวันนี้ (แยก RN / PN)</div>
-        <div style="font-size:11.5px; color:#64748b;">หยุดแล้ว: RN ${hm.OFF.rn}/${dq.maxRnOffToday} คน • PN ${hm.OFF.pn}/${dq.maxPnOffToday} คน</div>
+        <div class="u-font-weight-700-e3ec">${VAC_V_ICON_SVG}โควตาคนหยุดสูงสุดวันนี้ (แยก RN / PN)</div>
+        <div class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">หยุดแล้ว: RN ${dayHeatmap.OFF.rn}/${dailyQuota.maxRnOffToday} คน • PN ${dayHeatmap.OFF.pn}/${dailyQuota.maxPnOffToday} คน</div>
       </div>
-      <div style="display:flex; gap:6px;">
+      <div class="u-gap-6px-f0ab" style="display:flex;">
         <div class="quota-stepper" title="ปรับเพดานหยุด RN วันนี้">
-          <small style="font-size:10px;color:#1d4ed8;">RN</small>
+          <small class="u-font-size-10px-0d5b u-color-hex-1d4ed8-a372">RN</small>
           <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('RN_OFF', -1)">-</button>
-          <strong>${dq.maxRnOffToday}</strong>
+          <strong>${dailyQuota.maxRnOffToday}</strong>
           <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('RN_OFF', 1)">+</button>
         </div>
         <div class="quota-stepper" title="ปรับเพดานหยุด PN วันนี้">
-          <small style="font-size:10px;color:#047857;">PN</small>
+          <small class="u-font-size-10px-0d5b u-color-hex-047857-9740">PN</small>
           <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustDailyQuotaField('PN_OFF', -1)">-</button>
-          <strong>${dq.maxPnOffToday}</strong>
+          <strong>${dailyQuota.maxPnOffToday}</strong>
           <button type="button" class="q-step-btn q-step-plus" onclick="window.adjustDailyQuotaField('PN_OFF', 1)">+</button>
         </div>
       </div>
     </div>
 
     <div class="modal-footer">
-      ${dq.hasAnyOverride ? `<button type="button" class="btn btn-danger-outline btn-sm" onclick="window.resetDailyQuotaOverride()">🔄 รีเซ็ตกลับค่ามาตรฐานแผนก</button>` : ''}
+      ${dailyQuota.hasAnyOverride ? `<button type="button" class="btn btn-danger-outline btn-sm" onclick="window.resetDailyQuotaOverride()">🔄 รีเซ็ตกลับค่ามาตรฐานแผนก</button>` : ''}
       <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('modal-daily-quota').style.display='none'">เสร็จสิ้น</button>
     </div>
   `;
@@ -1140,11 +1196,11 @@ window.resetDailyQuotaOverride = async function () {
 
 function renderTopKpis() {
   const strip = document.getElementById('top-kpi-strip');
-  const d = state.rosterData;
-  if (!strip || !d) return;
+  const rosterPayload = state.rosterData;
+  if (!strip || !rosterPayload) return;
 
-  const rnCount = d.staff.filter(s => s.staff_type === 'RN').length;
-  const pnCount = d.staff.filter(s => s.staff_type === 'PN').length;
+  const rnCount = rosterPayload.staff.filter(s => s.staff_type === 'RN').length;
+  const pnCount = rosterPayload.staff.filter(s => s.staff_type === 'PN').length;
 
   strip.innerHTML = `
     <span class="kpi-pill rn">RN: ${rnCount} คน</span>
@@ -1175,10 +1231,10 @@ function getShiftPillVisual(shiftCode, overrideColor = '') {
     ? String(overrideColor).trim()
     : '';
   const masterColor = state.shiftMap?.[code]?.badge_color || '';
-  const bg = validOverride || masterColor || DEFAULT_SHIFT_BADGE_COLORS[code] || '#0d9488';
+  const bgColor = validOverride || masterColor || DEFAULT_SHIFT_BADGE_COLORS[code] || '#0d9488';
   return {
-    bg,
-    fg: getContrastTextColor(bg)
+    bg: bgColor,
+    fg: getContrastTextColor(bgColor)
   };
 }
 
@@ -1193,10 +1249,10 @@ function isOffOrLeaveShiftCode(code) {
 function getContrastTextColor(hex) {
   const clean = String(hex || '').replace('#', '').trim();
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#ffffff';
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
+  const redVal = parseInt(clean.slice(0, 2), 16);
+  const greenVal = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+  const yiq = (redVal * 299 + greenVal * 587 + b * 114) / 1000;
   return yiq >= 150 ? '#0f172a' : '#ffffff';
 }
 
@@ -1266,9 +1322,9 @@ function getRecommendedBrushForViolation(v) {
 }
 
 window.focusViolation = function (idx) {
-  const d = state.rosterData;
-  const v = d?.evaluation?.violations?.[idx];
-  if (!d || !v) return;
+  const rosterPayload = state.rosterData;
+  const violationRec = rosterPayload?.evaluation?.violations?.[idx];
+  if (!rosterPayload || !violationRec) return;
 
   // ปิดเมนู dropdown แจ้งเตือนก่อนเลื่อนไปไฮไลต์จุดที่เกิดปัญหา
   const safetyWrap = document.getElementById('safety-dropdown-wrap');
@@ -1280,7 +1336,7 @@ window.focusViolation = function (idx) {
   switchMainTab('matrix');
 
   // 2. คำแนะนำการแก้ไขตามประเภทการแจ้งเตือน
-  const recommendedBrush = getRecommendedBrushForViolation(v);
+  const recommendedBrush = getRecommendedBrushForViolation(violationRec);
 
   // 3. ล้างไฮไลต์เก่าและค้นหาตำแหน่งเป้าหมายในตาราง
   clearAlertFocusHighlights();
@@ -1289,93 +1345,93 @@ window.focusViolation = function (idx) {
   const stickyColEl = document.querySelector('#roster-thead .sticky-col-staff');
   const stickyWidth = stickyColEl ? stickyColEl.offsetWidth : 295;
 
-  const th = v.work_date
-    ? document.querySelector(`#roster-thead th[data-th-date="${v.work_date}"]`)
+  const headerThEl = violationRec.work_date
+    ? document.querySelector(`#roster-thead th[data-th-date="${violationRec.work_date}"]`)
     : null;
 
   let verticalScrollEl = null;
 
-  if (th) {
-    document.querySelectorAll(`#roster-matrix-table th[data-th-date="${v.work_date}"]`).forEach(h => {
+  if (headerThEl) {
+    document.querySelectorAll(`#roster-matrix-table th[data-th-date="${violationRec.work_date}"]`).forEach(h => {
       h.classList.add('alert-focus-target');
     });
 
-    const specificCell = v.staff_id
-      ? document.querySelector(`#roster-tbody td.r-cell[data-staff="${v.staff_id}"][data-date="${v.work_date}"]`)
+    const specificCell = violationRec.staff_id
+      ? document.querySelector(`#roster-tbody td.r-cell[data-staff="${violationRec.staff_id}"][data-date="${violationRec.work_date}"]`)
       : null;
 
     if (specificCell) {
       specificCell.classList.add('alert-focus-target');
-      const staffRow = document.querySelector(`#roster-tbody tr[data-row-staff="${v.staff_id}"]`);
+      const staffRow = document.querySelector(`#roster-tbody tr[data-row-staff="${violationRec.staff_id}"]`);
       if (staffRow) staffRow.classList.add('alert-focus-row');
       verticalScrollEl = specificCell;
     } else {
       // แจ้งเตือนระดับวันที่ / กะ (เช่น MISSING_IN_CHARGE, โควตากะขาด/เกิน, หยุดเกินเพดานรายวัน)
-      const hmShift = (v.shift_code === 'D' || v.shift_code === 'N') ? v.shift_code : 'OFF';
+      const hmShift = (violationRec.shift_code === 'D' || violationRec.shift_code === 'N') ? violationRec.shift_code : 'OFF';
       const hmCell = document.querySelector(
-        `#roster-tfoot td.hm-cell[data-hm-date="${v.work_date}"][data-hm-shift="${hmShift}"]`
+        `#roster-tfoot td.hm-cell[data-hm-date="${violationRec.work_date}"][data-hm-shift="${hmShift}"]`
       );
       if (hmCell) hmCell.classList.add('alert-focus-target');
 
-      document.querySelectorAll(`#roster-tbody td.r-cell[data-date="${v.work_date}"]`).forEach(td => {
+      document.querySelectorAll(`#roster-tbody td.r-cell[data-date="${violationRec.work_date}"]`).forEach(td => {
         td.classList.add('alert-focus-col');
       });
 
-      if (v.code === 'MISSING_IN_CHARGE' && (v.shift_code === 'D' || v.shift_code === 'N')) {
-        const cellMap = d.evaluation?.cellMap || {};
-        const candidateRns = (d.staff || []).filter(
-          st => st.staff_type === 'RN' && cellMap[st.staff_id]?.[v.work_date]?.shift_code === v.shift_code
+      if (violationRec.code === 'MISSING_IN_CHARGE' && (violationRec.shift_code === 'D' || violationRec.shift_code === 'N')) {
+        const cellMap = rosterPayload.evaluation?.cellMap || {};
+        const candidateRns = (rosterPayload.staff || []).filter(
+          st => st.staff_type === 'RN' && cellMap[st.staff_id]?.[violationRec.work_date]?.shift_code === violationRec.shift_code
         );
         candidateRns.forEach((st, cIdx) => {
-          const td = document.querySelector(
-            `#roster-tbody td.r-cell[data-staff="${st.staff_id}"][data-date="${v.work_date}"]`
+          const cellTdEl = document.querySelector(
+            `#roster-tbody td.r-cell[data-staff="${st.staff_id}"][data-date="${violationRec.work_date}"]`
           );
-          if (td) {
-            td.classList.add('alert-focus-candidate');
-            if (cIdx === 0) verticalScrollEl = td;
+          if (cellTdEl) {
+            cellTdEl.classList.add('alert-focus-candidate');
+            if (cIdx === 0) verticalScrollEl = cellTdEl;
           }
         });
-      } else if (v.shift_code === 'D' || v.shift_code === 'N') {
-        const cellMap = d.evaluation?.cellMap || {};
-        const roleFilter = (v.code === 'ZERO_RN_SHIFT' || v.code === 'MIN_RN_SHORTAGE' || v.code === 'MAX_RN_EXCEEDED')
+      } else if (violationRec.shift_code === 'D' || violationRec.shift_code === 'N') {
+        const cellMap = rosterPayload.evaluation?.cellMap || {};
+        const roleFilter = (violationRec.code === 'ZERO_RN_SHIFT' || violationRec.code === 'MIN_RN_SHORTAGE' || violationRec.code === 'MAX_RN_EXCEEDED')
           ? 'RN'
-          : ((v.code === 'MIN_PN_SHORTAGE' || v.code === 'MAX_PN_EXCEEDED') ? 'PN' : null);
-        (d.staff || []).forEach(st => {
+          : ((violationRec.code === 'MIN_PN_SHORTAGE' || violationRec.code === 'MAX_PN_EXCEEDED') ? 'PN' : null);
+        (rosterPayload.staff || []).forEach(st => {
           if (roleFilter && st.staff_type !== roleFilter) return;
-          const sc = cellMap[st.staff_id]?.[v.work_date]?.shift_code || '';
-          if (sc === v.shift_code) {
-            const td = document.querySelector(
-              `#roster-tbody td.r-cell[data-staff="${st.staff_id}"][data-date="${v.work_date}"]`
+          const shiftCodeVal = cellMap[st.staff_id]?.[violationRec.work_date]?.shift_code || '';
+          if (shiftCodeVal === violationRec.shift_code) {
+            const cellTdEl = document.querySelector(
+              `#roster-tbody td.r-cell[data-staff="${st.staff_id}"][data-date="${violationRec.work_date}"]`
             );
-            if (td) {
-              td.classList.add('alert-focus-candidate');
-              if (!verticalScrollEl) verticalScrollEl = td;
+            if (cellTdEl) {
+              cellTdEl.classList.add('alert-focus-candidate');
+              if (!verticalScrollEl) verticalScrollEl = cellTdEl;
             }
           }
         });
       }
 
-      if (!verticalScrollEl) verticalScrollEl = th;
+      if (!verticalScrollEl) verticalScrollEl = headerThEl;
     }
 
     if (wrap) {
       const visibleCalendarWidth = Math.max(120, wrap.clientWidth - stickyWidth);
       const targetLeft = Math.max(
         0,
-        th.offsetLeft - stickyWidth - (visibleCalendarWidth / 2) + (th.offsetWidth / 2)
+        headerThEl.offsetLeft - stickyWidth - (visibleCalendarWidth / 2) + (headerThEl.offsetWidth / 2)
       );
       wrap.scrollTo({ left: targetLeft, behavior: 'smooth' });
     }
-  } else if (v.staff_id) {
-    const staffRow = document.querySelector(`#roster-tbody tr[data-row-staff="${v.staff_id}"]`);
-    const quotaTd = document.querySelector(`#roster-tbody td[data-quota-staff="${v.staff_id}"]`);
+  } else if (violationRec.staff_id) {
+    const staffRow = document.querySelector(`#roster-tbody tr[data-row-staff="${violationRec.staff_id}"]`);
+    const quotaTd = document.querySelector(`#roster-tbody td[data-quota-staff="${violationRec.staff_id}"]`);
     if (staffRow) {
       staffRow.classList.add('alert-focus-row');
       verticalScrollEl = staffRow;
     }
     if (quotaTd) {
       quotaTd.classList.add('alert-focus-target');
-      if (wrap && v.code === 'OFF_QUOTA_EXCEEDED') {
+      if (wrap && violationRec.code === 'OFF_QUOTA_EXCEEDED') {
         wrap.scrollTo({ left: wrap.scrollWidth, behavior: 'smooth' });
       }
     }
@@ -1394,14 +1450,14 @@ window.focusViolation = function (idx) {
   }, 4200);
 
   const brushLabel = recommendedBrush ? BRUSH_DISPLAY_LABELS[recommendedBrush] : null;
-  if (v.code === 'MISSING_IN_CHARGE') {
+  if (violationRec.code === 'MISSING_IN_CHARGE') {
     showToast(
-      `🎯 โฟกัสวันที่ ${v.work_date} เวร ${v.shift_code} — ดับเบิลคลิกช่อง RN ที่ไฮไลต์ แล้วเลือก "${brushLabel}" ได้ทันที`,
+      `🎯 โฟกัสวันที่ ${violationRec.work_date} เวร ${violationRec.shift_code} — ดับเบิลคลิกช่อง RN ที่ไฮไลต์ แล้วเลือก "${brushLabel}" ได้ทันที`,
       'success'
     );
   } else if (brushLabel) {
     showToast(
-      `🎯 โฟกัสจุดแจ้งเตือน${v.work_date ? ` วันที่ ${v.work_date}` : ''} — ดับเบิลคลิกที่ช่องเพื่อปรับเป็น "${brushLabel}"`,
+      `🎯 โฟกัสจุดแจ้งเตือน${violationRec.work_date ? ` วันที่ ${violationRec.work_date}` : ''} — ดับเบิลคลิกที่ช่องเพื่อปรับเป็น "${brushLabel}"`,
       'info'
     );
   }
@@ -1426,10 +1482,10 @@ function setSafetyButtonVisual(status, countText, titleText) {
 
 function renderSafetyBanner() {
   const el = document.getElementById('safety-summary-banner');
-  const d = state.rosterData;
-  if (!el || !d) return;
+  const rosterPayload = state.rosterData;
+  if (!el || !rosterPayload) return;
 
-  if (d.isBeyondAdvanceLimit) {
+  if (rosterPayload.isBeyondAdvanceLimit) {
     setSafetyButtonVisual('crit', '!', 'เกินขอบเขตเวลาจองเวรล่วงหน้า 2 เดือน');
     el.className = 'safety-banner crit no-print';
     el.innerHTML = `
@@ -1438,14 +1494,14 @@ function renderSafetyBanner() {
           <img src="/assets/warning.png" alt="" width="22" height="22" />
         </span>
         <span class="safety-menu-title">
-          <strong>${esc(formatDisplayTextDates(d.advanceLimitMessage))}</strong>
+          <strong>${esc(formatDisplayTextDates(rosterPayload.advanceLimitMessage))}</strong>
           <small>เปิดดูได้เท่านั้น ไม่สามารถจองหรือจัดเวรล่วงหน้าเกิน 2 เดือนได้</small>
         </span>
       </div>`;
     return;
   }
 
-  const { violations, summary } = d.evaluation;
+  const { violations, summary } = rosterPayload.evaluation;
   const totalIssues = (summary?.criticalCount || 0) + (summary?.warningCount || 0);
   if (violations.length === 0) {
     setSafetyButtonVisual('ok', '0', 'ตารางเวรผ่านเกณฑ์ความปลอดภัยครบทุกข้อ');
@@ -1457,7 +1513,7 @@ function renderSafetyBanner() {
         </span>
         <span class="safety-menu-title">
           <strong>ตารางเวรผ่านเกณฑ์ความปลอดภัยครบทุกข้อ</strong>
-          <small>รองรับ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN, N_D (ระบบจัดได้) • ไม่มี ND ชน 24 ชม. • ไม่เกิน D/N 3 วันติด • ไม่มี 6 เวรติด (DDDNNN) • หยุดไม่เกิน ${d.unit.max_consecutive_off_days || 9} วัน</small>
+          <small>รองรับ DN, DDN, DDDNN, DNN, DNNN, D_N, D_NN, NNN, N_D (ระบบจัดได้) • ไม่มี ND ชน 24 ชม. • ไม่เกิน D/N 3 วันติด • ไม่มี 6 เวรติด (DDDNNN) • หยุดไม่เกิน ${rosterPayload.unit.max_consecutive_off_days || 9} วัน</small>
         </span>
       </div>`;
     return;
@@ -1516,15 +1572,15 @@ function applyRowGreenHighlight() {
   document.querySelectorAll('#roster-tbody .cell-green-match').forEach(el => el.classList.remove('cell-green-match'));
   document.querySelectorAll('#roster-tbody .sum-green-active').forEach(el => el.classList.remove('sum-green-active'));
 
-  const hl = state.rowHighlight;
-  if (!hl || !hl.staffId) return;
+  const rowHighlight2 = state.rowHighlight;
+  if (!rowHighlight2 || !rowHighlight2.staffId) return;
 
-  const rowEl = document.querySelector(`#roster-tbody tr[data-row-staff="${hl.staffId}"]`);
+  const rowEl = document.querySelector(`#roster-tbody tr[data-row-staff="${rowHighlight2.staffId}"]`);
   if (!rowEl) return;
 
   rowEl.classList.add('row-green-hl');
 
-  const activeSumCell = rowEl.querySelector(`td.sum-filter-cell[data-sum-filter="${hl.filter}"]`);
+  const activeSumCell = rowEl.querySelector(`td.sum-filter-cell[data-sum-filter="${rowHighlight2.filter}"]`);
   if (activeSumCell) {
     activeSumCell.classList.add('sum-green-active');
   }
@@ -1533,12 +1589,12 @@ function applyRowGreenHighlight() {
     const code = td.dataset.shift || '';
     const isOt = td.dataset.ot === '1';
     let isMatch = false;
-    if (hl.filter === 'CELL') isMatch = Boolean(hl.dateStr && td.dataset.date === hl.dateStr);
-    else if (hl.filter === 'D') isMatch = code === 'D';
-    else if (hl.filter === 'N') isMatch = code === 'N';
-    else if (hl.filter === 'OT') isMatch = isOt && (code === 'D' || code === 'N');
-    else if (hl.filter === 'OFF') isMatch = isOffOrLeaveShiftCode(code);
-    else if (hl.filter === 'HOURS') isMatch = code === 'D' || code === 'N';
+    if (rowHighlight2.filter === 'CELL') isMatch = Boolean(rowHighlight2.dateStr && td.dataset.date === rowHighlight2.dateStr);
+    else if (rowHighlight2.filter === 'D') isMatch = code === 'D';
+    else if (rowHighlight2.filter === 'N') isMatch = code === 'N';
+    else if (rowHighlight2.filter === 'OT') isMatch = isOt && (code === 'D' || code === 'N');
+    else if (rowHighlight2.filter === 'OFF') isMatch = isOffOrLeaveShiftCode(code);
+    else if (rowHighlight2.filter === 'HOURS') isMatch = code === 'D' || code === 'N';
 
     if (isMatch) {
       td.classList.add('cell-green-match');
@@ -1634,9 +1690,9 @@ function getContextMenuShiftList() {
 }
 
 function openCellContextMenu(td, clientX, clientY) {
-  const d = state.rosterData;
+  const rosterPayload = state.rosterData;
   const menuEl = document.getElementById('cell-context-menu');
-  if (!d || !td || !menuEl) return;
+  if (!rosterPayload || !td || !menuEl) return;
 
   const staffId = td.dataset.staff;
   const dateStr = td.dataset.date;
@@ -1647,16 +1703,16 @@ function openCellContextMenu(td, clientX, clientY) {
     return;
   }
 
-  const staff = d.staff.find(s => s.staff_id === staffId);
+  const staff = rosterPayload.staff.find(s => s.staff_id === staffId);
   if (!staff) return;
 
   closeCellContextMenu();
 
-  const existing = d.evaluation?.cellMap?.[staffId]?.[dateStr] || null;
+  const existing = rosterPayload.evaluation?.cellMap?.[staffId]?.[dateStr] || null;
   const currentCode = String(existing?.shift_code || '').toUpperCase();
   const dt = new Date(`${dateStr}T00:00:00`);
   const dowLabel = Number.isNaN(dt.getTime()) ? '' : `${THAI_DOW_SHORT[dt.getDay()]}. `;
-  const holidayMap = d.holidayMap || state.allHolidaysMap || {};
+  const holidayMap = rosterPayload.holidayMap || state.allHolidaysMap || {};
   const hol = holidayMap[dateStr] || null;
 
   const allShifts = getContextMenuShiftList();
@@ -1717,7 +1773,7 @@ function openCellContextMenu(td, clientX, clientY) {
   const clearHtml = existing
     ? `
       <button type="button" class="cell-ctx-item is-danger" role="menuitem" data-ctx-action="CLEAR">
-        <span class="cell-ctx-icon" aria-hidden="true"><img src="/assets/trash.png" alt="" width="16" height="16" style="object-fit:contain; display:block;"></span>
+        <span class="cell-ctx-icon" aria-hidden="true"><img src="/assets/trash.png" alt="" width="16" height="16" class="u-object-fit-contain-d3c7" style="display:block;"></span>
         <span class="cell-ctx-label">
           <strong>ล้างช่องให้ว่าง</strong>
           <small>ลบกะ/วันหยุดของช่องนี้ออก</small>
@@ -1750,7 +1806,7 @@ function openCellContextMenu(td, clientX, clientY) {
     ${extrasHtml}
     <div class="cell-ctx-divider"></div>
     <button type="button" class="cell-ctx-item" role="menuitem" data-ctx-action="INSPECT">
-      <span class="cell-ctx-icon" aria-hidden="true"><img src="/assets/to-do-list.png" alt="" width="16" height="16" style="object-fit:contain; display:block;"></span>
+      <span class="cell-ctx-icon" aria-hidden="true"><img src="/assets/to-do-list.png" alt="" width="16" height="16" class="u-object-fit-contain-d3c7" style="display:block;"></span>
       <span class="cell-ctx-label">
         <strong>รายละเอียด / งานเฉพาะกิจ</strong>
         <small>แก้ไขเวลา ชื่อกิจกรรม สีป้าย และหมายเหตุ</small>
@@ -1794,8 +1850,8 @@ function openCellContextMenu(td, clientX, clientY) {
 const DOUBLE_CLICK_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="flex-shrink:0;"><path d="M2.3 8.4A8.2 8.2 0 0 1 8.9 1.3" stroke="#2563eb" stroke-width="1.65" stroke-linecap="round"></path><path d="M4.8 9.2A5.5 5.5 0 0 1 9.5 3.6" stroke="#2563eb" stroke-width="1.65" stroke-linecap="round"></path><path d="M7.5 12v-.5A5.5 5.5 0 0 1 13 6.5V12H7.5z" fill="#2563eb" fill-opacity="0.22"></path><rect x="7.5" y="6.5" width="11" height="15" rx="5.5" stroke="#0f172a" stroke-width="1.7"></rect><path d="M13 6.5V12M7.5 12h11" stroke="#0f172a" stroke-width="1.5" stroke-linecap="round"></path></svg>`;
 
 async function applyBrushToCell(staffId, dateStr, overrideBrush = null) {
-  const d = state.rosterData;
-  if (!d) return;
+  const rosterPayload = state.rosterData;
+  if (!rosterPayload) return;
 
   const brush = overrideBrush;
   if (!brush) {
@@ -1803,14 +1859,14 @@ async function applyBrushToCell(staffId, dateStr, overrideBrush = null) {
     return;
   }
 
-  const isLookbackOnly = Array.isArray(d.lookbackDays) && d.lookbackDays.includes(dateStr) && !(d.evaluation?.days || []).includes(dateStr);
+  const isLookbackOnly = Array.isArray(rosterPayload.lookbackDays) && rosterPayload.lookbackDays.includes(dateStr) && !(rosterPayload.evaluation?.days || []).includes(dateStr);
   if (isLookbackOnly) {
     showToast('💡 ช่องรอยต่อเดือนก่อนหน้าใช้สำหรับตรวจสอบความต่อเนื่องเท่านั้น กรุณากดปุ่ม ◀ เพื่อย้อนไปแก้ไขในเดือนก่อนหน้า', 'info');
     return;
   }
 
-  const existing = d.evaluation.cellMap[staffId]?.[dateStr] || null;
-  const staff = d.staff.find(s => s.staff_id === staffId);
+  const existing = rosterPayload.evaluation.cellMap[staffId]?.[dateStr] || null;
+  const staff = rosterPayload.staff.find(s => s.staff_id === staffId);
   if (!staff) return;
 
   if (brush === 'INSPECT') {
@@ -1826,7 +1882,7 @@ async function applyBrushToCell(staffId, dateStr, overrideBrush = null) {
     }
     const nextRole = existing.duty_role === 'IN_CHARGE' ? 'BEDSIDE' : 'IN_CHARGE';
     payload = {
-      unit_id: d.unit.unit_id,
+      unit_id: rosterPayload.unit.unit_id,
       staff_id: staffId,
       work_date: dateStr,
       shift_code: existing.shift_code,
@@ -1850,7 +1906,7 @@ async function applyBrushToCell(staffId, dateStr, overrideBrush = null) {
       return;
     }
     payload = {
-      unit_id: d.unit.unit_id,
+      unit_id: rosterPayload.unit.unit_id,
       staff_id: staffId,
       work_date: dateStr,
       shift_code: existing.shift_code,
@@ -1867,7 +1923,7 @@ async function applyBrushToCell(staffId, dateStr, overrideBrush = null) {
     const brushDef = state.shiftMap?.[brush];
     const isWorkBrush = brush === 'D' || brush === 'N' || brushDef?.shift_category === 'WORK';
     payload = {
-      unit_id: d.unit.unit_id,
+      unit_id: rosterPayload.unit.unit_id,
       staff_id: staffId,
       work_date: dateStr,
       shift_code: brush,
@@ -1905,8 +1961,8 @@ function inferShiftCodeFromTimeRange(startVal, endVal) {
   const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (!hmRe.test(startVal) || !hmRe.test(endVal)) return '';
   const toMins = (hm) => {
-    const [h, m] = hm.split(':').map(Number);
-    return h * 60 + m;
+    const [hourNum, minuteNum] = hm.split(':').map(Number);
+    return hourNum * 60 + minuteNum;
   };
   const aStart = toMins(startVal);
   let aEnd = toMins(endVal);
@@ -1933,8 +1989,8 @@ function inferShiftCodeFromTimeRange(startVal, endVal) {
     let overlap = 0;
     let containsStart = false;
     for (const offset of [-1440, 0, 1440]) {
-      const ov = Math.min(aEnd, sEnd + offset) - Math.max(aStart, sStart + offset);
-      if (ov > 0) overlap += ov;
+      const overlapMins = Math.min(aEnd, sEnd + offset) - Math.max(aStart, sStart + offset);
+      if (overlapMins > 0) overlap += overlapMins;
       if (aStart >= sStart + offset && aStart < sEnd + offset) containsStart = true;
     }
     const order = Number(s.sort_order ?? 999);
@@ -1964,12 +2020,12 @@ function syncDefaultCellBadgeColorPreview(shiftCode) {
 
 function computeCustomTimeRangeDuration(startVal, endVal) {
   const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
-  const s = String(startVal || '').trim();
+  const startTimeStr = String(startVal || '').trim();
   const e = String(endVal || '').trim();
-  if (!hmRe.test(s) || !hmRe.test(e)) return null;
-  const [sh, sm] = s.split(':').map(Number);
-  const [eh, em] = e.split(':').map(Number);
-  let mins = (eh * 60 + em) - (sh * 60 + sm);
+  if (!hmRe.test(startTimeStr) || !hmRe.test(e)) return null;
+  const [startHourNum, startMinNum] = startTimeStr.split(':').map(Number);
+  const [endHourNum, endMinNum] = e.split(':').map(Number);
+  let mins = (endHourNum * 60 + endMinNum) - (startHourNum * 60 + startMinNum);
   const overnight = mins <= 0;
   if (overnight) mins += 24 * 60;
   return {
@@ -2043,9 +2099,9 @@ function openInspectCellModal(staff, dateStr, existing) {
   if (endInp) endInp.value = String(existing?.custom_end_time || '');
   updateCellDurationPreview();
 
-  const dl = document.getElementById('unit-zones-datalist');
-  if (dl && state.rosterData?.unit?.zones_list) {
-    dl.innerHTML = state.rosterData.unit.zones_list.map(z => `<option value="${esc(z)}"></option>`).join('');
+  const datalistEl = document.getElementById('unit-zones-datalist');
+  if (datalistEl && state.rosterData?.unit?.zones_list) {
+    datalistEl.innerHTML = state.rosterData.unit.zones_list.map(z => `<option value="${esc(z)}"></option>`).join('');
   }
 
   document.getElementById('modal-cell').style.display = 'flex';
@@ -2069,7 +2125,7 @@ async function loadDailyDutyBoard() {
     ? ` • ข้ามวอร์ด <strong>${live.crossWardCount}</strong> คน`
     : '';
   liveEl.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <div class="u-justify-content-space-between-a562 u-align-items-center-7c61 u-flex-wrap-wrap-62da u-gap-8px-33fc" style="display:flex;">
       <div>
         <strong>สถานะผู้กำลังปฏิบัติงานจริง ณ ขณะนี้ (${esc(live.activeShiftHint)} — รองรับกะ N ข้ามเที่ยงคืน):</strong>
         รวม <strong>${live.onDuty.length}</strong> คน (👩‍⚕️ RN ${live.rnCount} คน | 🧑‍⚕️ PN ${live.pnCount} คน${crossWardSummaryTxt}) • ${inChargeTxt}
@@ -2087,7 +2143,7 @@ async function loadDailyDutyBoard() {
 
     const container = document.getElementById(listElId);
     if (list.length === 0) {
-      container.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:24px;">ยังไม่มีผู้ถูกจัดขึ้นเวรในกะนี้</div>`;
+      container.innerHTML = `<div class="u-text-align-center-91a8 u-color-hex-94a3b8-5dcd u-padding-24px-ddaf">ยังไม่มีผู้ถูกจัดขึ้นเวรในกะนี้</div>`;
       return;
     }
 
@@ -2098,20 +2154,20 @@ async function loadDailyDutyBoard() {
         : '';
       return `
       <div class="duty-member-row ${item.duty_role === 'IN_CHARGE' ? 'in-charge' : ''}${item.is_cross_ward ? ' is-cross-ward' : ''}">
-        <div style="flex:1; min-width:0;">
-          <div style="font-weight:700; font-size:13px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+        <div class="u-flex-1-9744 u-min-width-0-3922">
+          <div class="u-font-weight-700-e3ec u-font-size-13px-5e0f u-align-items-center-7c61 u-gap-5px-e51a u-flex-wrap-wrap-62da" style="display:flex;">
             <span>${item.duty_role === 'IN_CHARGE' ? ICONS.starImg(14, 'vertical-align:-0.18em; margin-right:4px;') : ''}${esc(item.full_name)}</span>
-            <small style="color:#64748b; font-weight:600;">(${esc(item.clinical_ladder)})</small>
+            <small class="u-color-hex-64748b-0640 u-font-weight-600-eed0">(${esc(item.clinical_ladder)})</small>
             ${crossChipHtml}
-            ${item.is_overtime ? '<span style="color:#ffcc00;font-size:11px;font-weight:800;">OT</span>' : ''}
+            ${item.is_overtime ? '<span class="u-color-hex-ffcc00-9448 u-font-size-11px-11a5 u-font-weight-800-2b95">OT</span>' : ''}
           </div>
-          <div style="font-size:11.5px; color:#475569; margin-top:2px;">
+          <div class="u-font-size-11-5px-1ca9 u-color-hex-475569-0c43 u-margin-top-2px-7a21">
             บทบาท: <strong>${esc(item.duty_role)}</strong>
             ${item.assigned_zone ? ` • โซน/ห้อง: <strong>${esc(item.assigned_zone)}</strong>` : ''}
             ${item.skills?.length ? ` • ทักษะ: ${esc(item.skills.join(', '))}` : ''}
           </div>
         </div>
-        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+        <div class="u-align-items-center-7c61 u-gap-8px-33fc u-flex-shrink-0-6ee0" style="display:flex;">
           <span class="role-tag ${item.staff_type.toLowerCase()}">${esc(item.staff_type)}</span>
         </div>
       </div>
@@ -2185,9 +2241,9 @@ function closeSkillsDropdown() {
 }
 
 function exportMonthlyCsv() {
-  const d = state.rosterData;
-  if (!d) return;
-  const { days, cellMap, staffStats, dailyHeatmap } = d.evaluation;
+  const rosterPayload = state.rosterData;
+  if (!rosterPayload) return;
+  const { days, cellMap, staffStats, dailyHeatmap } = rosterPayload.evaluation;
   const statsMap = {};
   for (const s of staffStats) statsMap[s.staff_id] = s;
 
@@ -2209,15 +2265,15 @@ function exportMonthlyCsv() {
   ];
 
   const rows = [header];
-  for (const st of d.staff) {
+  for (const st of rosterPayload.staff) {
     const sCells = cellMap[st.staff_id] || {};
     const stat = statsMap[st.staff_id] || { count_d: 0, count_n: 0, count_holiday_work: 0, count_ot: 0, used_off_total: 0, off_quota: 15, total_hours: 0, total_allowance: 0 };
     const dayVals = days.map(iso => {
-      const c = sCells[iso];
-      if (!c) return '';
-      let txt = c.shift_code;
-      if (c.duty_role === 'IN_CHARGE') txt += '*';
-      if (c.is_overtime) txt += '(OT)';
+      const cellRec = sCells[iso];
+      if (!cellRec) return '';
+      let txt = cellRec.shift_code;
+      if (cellRec.duty_role === 'IN_CHARGE') txt += '*';
+      if (cellRec.is_overtime) txt += '(OT)';
       return txt;
     });
     rows.push([
@@ -2236,12 +2292,14 @@ function exportMonthlyCsv() {
       stat.total_allowance,
       st.is_cross_ward_staff
         ? `ข้ามวอร์ด (จาก ${st.home_unit_name || st.home_unit_code || 'ไม่ระบุสังกัด'})`
-        : `ประจำวอร์ด (${d.unit?.unit_name || ''})`
+        : `ประจำวอร์ด (${rosterPayload.unit?.unit_name || ''})`
     ]);
   }
 
-  rows.push(['', '', '', 'สรุปเวร D (07:00-19:00) RN/PN', ...days.map(iso => `RN:${dailyHeatmap[iso].D.rn}/PN:${dailyHeatmap[iso].D.pn}`)]);
-  rows.push(['', '', '', 'สรุปเวร N (19:00-07:00) RN/PN', ...days.map(iso => `RN:${dailyHeatmap[iso].N.rn}/PN:${dailyHeatmap[iso].N.pn}`)]);
+  const csvDayRange = formatShiftHoursRange('D', state.shifts, { separator: '-' });
+  const csvNightRange = formatShiftHoursRange('N', state.shifts, { separator: '-' });
+  rows.push(['', '', '', `สรุปเวร D (${csvDayRange}) RN/PN`, ...days.map(iso => `RN:${dailyHeatmap[iso].D.rn}/PN:${dailyHeatmap[iso].D.pn}`)]);
+  rows.push(['', '', '', `สรุปเวร N (${csvNightRange}) RN/PN`, ...days.map(iso => `RN:${dailyHeatmap[iso].N.rn}/PN:${dailyHeatmap[iso].N.pn}`)]);
 
   const csvContent = '\uFEFF' + rows.map(r =>
     r.map(cell => `"${String(window.SmartNurseUI.sanitizeCsvCell(cell)).replace(/"/g, '""')}"`).join(',')
@@ -2251,7 +2309,7 @@ function exportMonthlyCsv() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Nurse_Roster_${d.unit.unit_code}_${state.currentMonth}.csv`;
+  a.download = `Nurse_Roster_${rosterPayload.unit.unit_code}_${state.currentMonth}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -2308,8 +2366,8 @@ function setRosterFullscreenMode(enable, opts = {}) {
 
 function hasVisibleModalOrPopoverForEsc() {
   const openModal = Array.from(document.querySelectorAll('.modal-backdrop')).some(el => {
-    const cs = window.getComputedStyle(el);
-    return cs.display !== 'none' && cs.visibility !== 'hidden';
+    const computedStyle = window.getComputedStyle(el);
+    return computedStyle.display !== 'none' && computedStyle.visibility !== 'hidden';
   });
   if (openModal) return true;
   const rulesPop = document.getElementById('roster-rules-popover');
@@ -2418,8 +2476,8 @@ function bindNavigationAndMonthEvents() {
   });
 
   const shiftMonth = async (delta) => {
-    const [y, m] = state.currentMonth.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
+    const [yearNum, monthVal] = state.currentMonth.split('-').map(Number);
+    const dt = new Date(Date.UTC(yearNum, monthVal - 1 + delta, 1));
     const nextMonthStr = dt.toISOString().slice(0, 7);
     if (delta > 0 && state.advanceBookingLimitEnabled !== false && state.maxAllowedMonth && nextMonthStr > state.maxAllowedMonth) {
       showToast(buildAdvanceLimitToastMessage(nextMonthStr), 'error');
@@ -2549,7 +2607,7 @@ function bindViewFilterAndSimEvents() {
       kpiEl.innerHTML = `
         <div class="publish-kpi-box is-ok">
           <div class="publish-kpi-label">พร้อมอนุมัติลงตาราง (ในโควตา)</div>
-          <div class="publish-kpi-val" style="color:#047857;">${inQ} รายการ</div>
+          <div class="publish-kpi-val u-color-hex-047857-9740">${inQ} รายการ</div>
           <div class="publish-kpi-sub">เรียงตามคิว FIFO (${Number(sim.totalPendingCells || 0)} ช่องบนตาราง)</div>
         </div>
         <div class="publish-kpi-box ${waitQ > 0 ? 'is-warn' : ''}">
@@ -2607,10 +2665,10 @@ function bindMatrixCellInteractionEvents() {
       toggleRowGreenHighlight(sumTd.dataset.sumStaff, sumTd.dataset.sumFilter);
       return;
     }
-    const td = e.target.closest('.r-cell');
-    if (!td) return;
+    const cellTdEl = e.target.closest('.r-cell');
+    if (!cellTdEl) return;
 
-    toggleRowGreenHighlight(td.dataset.staff, 'CELL', td.dataset.date);
+    toggleRowGreenHighlight(cellTdEl.dataset.staff, 'CELL', cellTdEl.dataset.date);
 
     clearEmptyBrushHintTimer();
     emptyBrushHintTimer = setTimeout(() => {
@@ -2636,10 +2694,10 @@ function bindMatrixCellInteractionEvents() {
       }
       return;
     }
-    const td = e.target.closest('.r-cell');
-    if (!td) return;
+    const cellTdEl = e.target.closest('.r-cell');
+    if (!cellTdEl) return;
     clearEmptyBrushHintTimer();
-    openCellContextMenu(td, e.clientX, e.clientY);
+    openCellContextMenu(cellTdEl, e.clientX, e.clientY);
   });
 
   const cellContextMenu = document.getElementById('cell-context-menu');
@@ -2778,10 +2836,10 @@ function renderPublishModalBody(preview, publishModalState) {
   if (reasonWrap) reasonWrap.style.display = actionVal === 'REJECT_WITH_REASON' ? 'block' : 'none';
 
   const formatDateSpan = (item) => {
-    const s = window.SmartNurseUI?.formatDMY ? window.SmartNurseUI.formatDMY(item.requester_date) : item.requester_date;
-    if (!item.requester_end_date || item.requester_end_date === item.requester_date) return s;
+    const startDateText = window.SmartNurseUI?.formatDMY ? window.SmartNurseUI.formatDMY(item.requester_date) : item.requester_date;
+    if (!item.requester_end_date || item.requester_end_date === item.requester_date) return startDateText;
     const e = window.SmartNurseUI?.formatDMY ? window.SmartNurseUI.formatDMY(item.requester_end_date) : item.requester_end_date;
-    return `${s} – ${e}`;
+    return `${startDateText} – ${e}`;
   };
   const typeLabel = (item) => {
     if (item.request_type === 'SHIFT_BOOKING') return `จองเวร ${esc(item.requester_shift_code || '')}`;
@@ -2799,23 +2857,23 @@ function renderPublishModalBody(preview, publishModalState) {
       const checked = publishModalState.selectedEligibleIds.has(item.swap_id);
       return `
         <tr>
-          <td style="text-align:center;">
+          <td class="u-text-align-center-91a8">
             <input type="checkbox" class="pub-eligible-item-check" data-swap-id="${esc(item.swap_id)}" ${checked ? 'checked' : ''} ${autoCheck?.checked ? '' : 'disabled'} />
           </td>
-          <td><strong>${esc(item.requester_name)}</strong>${item.requester_staff_type ? `<small style="color:#64748b;"> (${esc(item.requester_staff_type)})</small>` : ''}</td>
+          <td><strong>${esc(item.requester_name)}</strong>${item.requester_staff_type ? `<small class="u-color-hex-64748b-0640"> (${esc(item.requester_staff_type)})</small>` : ''}</td>
           <td>${esc(formatDateSpan(item))}</td>
-          <td style="text-align:center;"><strong>${typeLabel(item)}</strong></td>
-          <td><span class="publish-badge is-ok">พร้อมอนุมัติ</span><div style="font-size:11.5px; color:#475569; margin-top:2px;">${esc(item.note_th || '')}</div></td>
+          <td class="u-text-align-center-91a8"><strong>${typeLabel(item)}</strong></td>
+          <td><span class="publish-badge is-ok">พร้อมอนุมัติ</span><div class="u-font-size-11-5px-1ca9 u-color-hex-475569-0c43 u-margin-top-2px-7a21">${esc(item.note_th || '')}</div></td>
         </tr>`;
     }).join('');
 
     const blockedRows = (preview.blockedItems || []).map(item => `
       <tr class="is-blocked">
-        <td style="text-align:center; color:#94a3b8;">—</td>
-        <td><strong>${esc(item.requester_name)}</strong>${item.requester_staff_type ? `<small style="color:#64748b;"> (${esc(item.requester_staff_type)})</small>` : ''}</td>
+        <td class="u-text-align-center-91a8 u-color-hex-94a3b8-5dcd">—</td>
+        <td><strong>${esc(item.requester_name)}</strong>${item.requester_staff_type ? `<small class="u-color-hex-64748b-0640"> (${esc(item.requester_staff_type)})</small>` : ''}</td>
         <td>${esc(formatDateSpan(item))}</td>
-        <td style="text-align:center;"><strong>${typeLabel(item)}</strong></td>
-        <td>${badgeForBlocked(item)}<div style="font-size:11.5px; color:#78350f; margin-top:2px;">${esc(item.reason_th || '')}</div></td>
+        <td class="u-text-align-center-91a8"><strong>${typeLabel(item)}</strong></td>
+        <td>${badgeForBlocked(item)}<div class="u-font-size-11-5px-1ca9 u-color-hex-78350f-f02f u-margin-top-2px-7a21">${esc(item.reason_th || '')}</div></td>
       </tr>`).join('');
 
     tbody.innerHTML = eligibleRows + blockedRows;
@@ -2887,10 +2945,10 @@ function bindPublishRosterModalEvents() {
     renderPublishModalBody(preview, publishModalState);
   });
   document.getElementById('publish-preview-tbody')?.addEventListener('change', (e) => {
-    const cb = e.target.closest('.pub-eligible-item-check');
-    if (!cb || !publishModalState.preview) return;
-    if (cb.checked) publishModalState.selectedEligibleIds.add(cb.dataset.swapId);
-    else publishModalState.selectedEligibleIds.delete(cb.dataset.swapId);
+    const checkboxEl = e.target.closest('.pub-eligible-item-check');
+    if (!checkboxEl || !publishModalState.preview) return;
+    if (checkboxEl.checked) publishModalState.selectedEligibleIds.add(checkboxEl.dataset.swapId);
+    else publishModalState.selectedEligibleIds.delete(checkboxEl.dataset.swapId);
     renderPublishModalBody(publishModalState.preview, publishModalState);
   });
   document.querySelectorAll('input[name="pub-unapproved-action"]').forEach(r => {
@@ -2978,14 +3036,7 @@ async function downloadPayrollDocxReport({ scope = 'unit' } = {}) {
     const unitSlug = scope === 'all' ? 'รวมทุกแผนก' : (unitObj?.unit_name || unitObj?.unit_code || unitId || 'ward');
     const fileName = `สรุปการเข้ากะและค่าตอบแทน_${unitSlug}_${monthStr || 'monthly'}.docx`;
 
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    window.SmartNurseUI.triggerBlobDownloadWithRevoke(blob, fileName);
     showToast(`📄 ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
   } catch (err) {
     showToast(`⛔ ${err.message}`, 'error');
@@ -3133,9 +3184,9 @@ function bindCellAdhocModalEvents() {
   document.getElementById('cell-end-time')?.addEventListener('input', updateCellDurationPreview);
   document.getElementById('cell-end-time')?.addEventListener('change', updateCellDurationPreview);
   document.getElementById('btn-clear-cell-time')?.addEventListener('click', () => {
-    const s = document.getElementById('cell-start-time');
+    const startInputEl = document.getElementById('cell-start-time');
     const e = document.getElementById('cell-end-time');
-    if (s) s.value = '';
+    if (startInputEl) startInputEl.value = '';
     if (e) e.value = '';
     updateCellDurationPreview();
   });
@@ -3253,7 +3304,7 @@ function openConfirmPasswordModal({ title, warnText, targetInfo, submitLabel, on
     errEl.textContent = '';
   }
   document.getElementById('modal-clear-roster').style.display = 'flex';
-  setTimeout(() => pwdEl?.focus(), 40);
+  setTimeout(() => pwdEl?.focus(), window.SmartNurseUI.UI_TIMINGS.FOCUS_DELAY_MS);
 }
 
 async function openAssignUnitStaffModal() {
@@ -3395,6 +3446,57 @@ function bindAuthGateEvents() {
     closeUserAvatarMenu();
   });
 
+  document.getElementById('btn-uam-upload-avatar')?.addEventListener('click', () => {
+    if (!state.currentUser?.auth_id) {
+      showToast('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ใช้งานรายบุคคลเพื่อเปลี่ยนรูปโปรไฟล์', 'error');
+      return;
+    }
+    const fileInp = document.getElementById('uam-avatar-file-input');
+    if (fileInp) {
+      fileInp.value = '';
+      fileInp.click();
+    }
+  });
+
+  document.getElementById('uam-avatar-file-input')?.addEventListener('change', async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      showToast('รองรับเฉพาะไฟล์รูปภาพ PNG, JPEG หรือ WebP เท่านั้น', 'error');
+      return;
+    }
+    const maxBytes = window.SmartNurseUI?.AVATAR_POLICY?.MAX_UPLOAD_FILE_BYTES || (5 * 1024 * 1024);
+    if (file.size > maxBytes) {
+      showToast('ไฟล์รูปภาพใหญ่เกินไป (สูงสุด 5 MB)', 'error');
+      return;
+    }
+    try {
+      const dataUrl = await compressAvatarFileToDataUrl(file);
+      const res = await api('/api/auth/me/avatar', {
+        method: 'PUT',
+        body: JSON.stringify({ avatar_data_url: dataUrl })
+      });
+      if (state.currentUser) {
+        state.currentUser.avatar_data_url = res?.avatar_data_url || dataUrl;
+      }
+      renderLoggedInUserBadge();
+      showToast('อัปเดตรูปโปรไฟล์เรียบร้อยแล้ว', 'success');
+    } catch (err) {
+      showToast(`อัปโหลดรูปโปรไฟล์ไม่สำเร็จ: ${err.message}`, 'error');
+    }
+  });
+
+  document.getElementById('btn-uam-remove-avatar')?.addEventListener('click', async () => {
+    try {
+      await api('/api/auth/me/avatar', { method: 'DELETE' });
+      if (state.currentUser) state.currentUser.avatar_data_url = '';
+      renderLoggedInUserBadge();
+      showToast('ลบรูปโปรไฟล์เรียบร้อยแล้ว', 'success');
+    } catch (err) {
+      showToast(`ลบรูปโปรไฟล์ไม่สำเร็จ: ${err.message}`, 'error');
+    }
+  });
+
   document.getElementById('uam-btn-login-alerts')?.addEventListener('click', () => {
     closeUserAvatarMenu();
     switchMainTab('attendance-master');
@@ -3408,7 +3510,7 @@ function bindAuthGateEvents() {
         if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
         card.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    }, 80);
+    }, window.SmartNurseUI.UI_TIMINGS.MENU_SCROLL_DELAY_MS);
   });
 
   document.getElementById('uam-btn-audits')?.addEventListener('click', () => {

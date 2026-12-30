@@ -5,6 +5,11 @@
  */
 (function () {
   const {
+    RBAC_ROLES,
+    isSuperAdminRole,
+    isAdminRole,
+    parseContentDispositionFilename,
+    readFileAsDataUrl,
     POLICY_DEFAULTS,
     syncRuntimePolicy,
     esc,
@@ -112,19 +117,19 @@
       document.getElementById('rate-n-pn-ot').value = shiftN.pn_ot_rate;
     }
     const defComp = POLICY_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
-    const cp = state.compensationPolicy || {};
+    const compPolicy = state.compensationPolicy || {};
     const rnIcEl = document.getElementById('comp-rn-incharge');
     const pnIcEl = document.getElementById('comp-pn-incharge');
     const stdHrsEl = document.getElementById('comp-std-hours');
     const otStackEl = document.getElementById('comp-ot-stack-mode');
     const holModeEl = document.getElementById('comp-holiday-pay-mode');
     const otCalcModeEl = document.getElementById('comp-ot-calc-mode');
-    if (rnIcEl) rnIcEl.value = Number(cp.rn_in_charge_rate ?? defComp.rn_in_charge_rate);
-    if (pnIcEl) pnIcEl.value = Number(cp.pn_in_charge_rate ?? defComp.pn_in_charge_rate);
-    if (stdHrsEl) stdHrsEl.value = Number(cp.std_hours_per_day ?? defComp.std_hours_per_day);
-    if (otStackEl) otStackEl.value = (cp.ot_stack_shift_allowance ?? defComp.ot_stack_shift_allowance) ? '1' : '0';
-    if (holModeEl) holModeEl.value = (cp.holiday_pay_mode || defComp.holiday_pay_mode) === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
-    if (otCalcModeEl) otCalcModeEl.value = (cp.ot_calc_mode || defComp.ot_calc_mode) === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG';
+    if (rnIcEl) rnIcEl.value = Number(compPolicy.rn_in_charge_rate ?? defComp.rn_in_charge_rate);
+    if (pnIcEl) pnIcEl.value = Number(compPolicy.pn_in_charge_rate ?? defComp.pn_in_charge_rate);
+    if (stdHrsEl) stdHrsEl.value = Number(compPolicy.std_hours_per_day ?? defComp.std_hours_per_day);
+    if (otStackEl) otStackEl.value = (compPolicy.ot_stack_shift_allowance ?? defComp.ot_stack_shift_allowance) ? '1' : '0';
+    if (holModeEl) holModeEl.value = (compPolicy.holiday_pay_mode || defComp.holiday_pay_mode) === 'EXPLICIT_OT_ONLY' ? 'EXPLICIT_OT_ONLY' : 'AUTO_HOLIDAY_OT';
+    if (otCalcModeEl) otCalcModeEl.value = (compPolicy.ot_calc_mode || defComp.ot_calc_mode) === 'HOURLY_NET_EXCESS' ? 'HOURLY_NET_EXCESS' : 'SHIFT_FLAG';
 
     deps.renderExtraWorkShiftRateInputs?.();
     deps.renderCompensationFormulaGuides?.(false);
@@ -247,7 +252,7 @@
           : (staffRowsSource.length === 0
             ? 'ยังไม่มีรายชื่อพยาบาลในระบบ — กดปุ่ม <strong>+ เพิ่มพยาบาล RN / ผู้ช่วย PN</strong> เพื่อเพิ่มบุคลากรเข้าทะเบียนกลาง'
             : `ไม่พบบุคลากรสายวิชาชีพ <strong>${esc(activeFilter)}</strong>`));
-      tbody.innerHTML = `<tr><td colspan="12" class="text-center" style="color:#64748b; padding:20px;">${emptyMsg}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="12" class="text-center u-color-hex-64748b-0640 u-padding-20px-769f">${emptyMsg}</td></tr>`;
     } else {
       tbody.innerHTML = filteredStaffRows.map(staffItem => {
         const stat = statsMap[staffItem.staff_id] || {
@@ -262,23 +267,23 @@
         sumHours += stat.total_hours;
 
         const licText = staffItem.staff_type === 'RN'
-          ? `${esc(staffItem.license_no || '-')}${staffItem.license_expiry_date ? ` <small style="color:#64748b;">(หมดอายุ ${esc(formatDMY(staffItem.license_expiry_date))})</small>` : ''}`
-          : '<span style="color:#94a3b8;">- (สายสนับสนุน PN)</span>';
+          ? `${esc(staffItem.license_no || '-')}${staffItem.license_expiry_date ? ` <small class="u-color-hex-64748b-0640">(หมดอายุ ${esc(formatDMY(staffItem.license_expiry_date))})</small>` : ''}`
+          : '<span class="u-color-hex-94a3b8-5dcd">- (สายสนับสนุน PN)</span>';
 
         const overQ = stat.used_off_total > stat.off_quota;
 
         const holDatesDmy = (stat.holiday_work_dates || []).map(formatDMY).join(', ');
         const holCellHtml = holCount > 0
           ? `<span class="holiday-work-pill" title="ขึ้นเวรตรงวันหยุดไทย ${holCount} กะ (${esc(holDatesDmy)})">${holCount}</span>`
-          : '<span style="color:#94a3b8;">0</span>';
+          : '<span class="u-color-hex-94a3b8-5dcd">0</span>';
 
         const assignedUnitId = (Array.isArray(staffItem.assigned_units) && staffItem.assigned_units.length > 0)
           ? staffItem.assigned_units[0]
           : (staffItem.primary_unit_id || '');
         const assignedUnitName = assignedUnitId ? (unitNameMap[assignedUnitId] || assignedUnitId) : '';
         const wardBadgeHtml = assignedUnitName
-          ? `<div style="font-size:11px; color:#0369a1; margin-top:2px;">Ward: ${esc(assignedUnitName)}</div>`
-          : `<div style="font-size:11px; color:#94a3b8; margin-top:2px;">ยังไม่สังกัด Ward</div>`;
+          ? `<div class="u-font-size-11px-11a5 u-color-hex-0369a1-15cd u-margin-top-2px-7a21">Ward: ${esc(assignedUnitName)}</div>`
+          : `<div class="u-font-size-11px-11a5 u-color-hex-94a3b8-5dcd u-margin-top-2px-7a21">ยังไม่สังกัด Ward</div>`;
 
         const inactiveBadgeHtml = String(staffItem.status || '').toUpperCase() === 'INACTIVE'
           ? '<span class="staff-inactive-badge">Inactive</span>'
@@ -289,13 +294,13 @@
         <tr>
           <td title="รหัสอ้างอิงระบบ: ${esc(staffItem.staff_id)}"><strong>${esc(sapIdText)}</strong></td>
           <td class="text-center" style="color:${staffItem.staff_type === 'RN' ? '#3730a3' : '#047857'}; font-weight:700; text-align:center;">${esc(staffItem.staff_type)}</td>
-          <td><strong>${esc(staffItem.full_name)}</strong>${ladderIconInlineHtml}${staffItem.nickname ? ` <span style="color:#64748b; font-size:11.5px;">(${esc(staffItem.nickname)})</span>` : ''}${inactiveBadgeHtml}${wardBadgeHtml}</td>
+          <td><strong>${esc(staffItem.full_name)}</strong>${ladderIconInlineHtml}${staffItem.nickname ? ` <span class="u-color-hex-64748b-0640 u-font-size-11-5px-1ca9">(${esc(staffItem.nickname)})</span>` : ''}${inactiveBadgeHtml}${wardBadgeHtml}</td>
           <td>${esc(window.SmartNurseUI?.getClinicalLadderShortLabel?.(staffItem.clinical_ladder) || staffItem.clinical_ladder)}</td>
           <td>${licText}</td>
           <td class="text-center">${stat.count_d}</td>
           <td class="text-center">${stat.count_n}</td>
           <td class="text-center">${holCellHtml}</td>
-          <td class="text-center" style="color:#ffcc00; font-weight:700;">${stat.count_ot}</td>
+          <td class="text-center u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">${stat.count_ot}</td>
           <td class="text-center">
             <div class="quota-stepper">
               <button type="button" class="q-step-btn q-step-minus" onclick="window.adjustStaffOffQuota('${esc(staffItem.staff_id)}', -1)">-</button>
@@ -318,7 +323,7 @@
         <td class="text-center">${sumD}</td>
         <td class="text-center">${sumN}</td>
         <td class="text-center">${sumHolWork}</td>
-        <td class="text-center" style="color:#ffcc00;">${sumOT}</td>
+        <td class="text-center u-color-hex-ffcc00-9448">${sumOT}</td>
         <td class="text-center">-</td>
         <td class="text-right">${sumHours.toLocaleString()} ชม.</td>
         <td></td>
@@ -362,23 +367,23 @@
 
   function openSkillsDropdown() {
     const wrap = document.getElementById('st-skills-multiselect');
-    const dd = document.getElementById('st-skills-dropdown');
+    const dropdownEl = document.getElementById('st-skills-dropdown');
     const searchEl = document.getElementById('st-skills-search');
-    if (!wrap || !dd) return;
+    if (!wrap || !dropdownEl) return;
     wrap.classList.add('open');
-    dd.style.display = 'block';
+    dropdownEl.style.display = 'block';
     renderSkillsMultiSelect();
     if (searchEl) {
-      setTimeout(() => searchEl.focus(), 10);
+      setTimeout(() => searchEl.focus(), window.SmartNurseUI.UI_TIMINGS.SEARCH_FOCUS_DELAY_MS);
     }
   }
 
   function closeSkillsDropdown() {
     const wrap = document.getElementById('st-skills-multiselect');
-    const dd = document.getElementById('st-skills-dropdown');
+    const dropdownEl = document.getElementById('st-skills-dropdown');
     const searchEl = document.getElementById('st-skills-search');
     if (wrap) wrap.classList.remove('open');
-    if (dd) dd.style.display = 'none';
+    if (dropdownEl) dropdownEl.style.display = 'none';
     if (searchEl && searchEl.value) {
       searchEl.value = '';
     }
@@ -550,11 +555,11 @@
     const selectedSet = new Set(Array.isArray(selectedUnitIds) ? selectedUnitIds : []);
     const units = state.units || [];
     if (units.length === 0) {
-      wrap.innerHTML = '<small style="color:#94a3b8;">ยังไม่มีหอผู้ป่วยในระบบ</small>';
+      wrap.innerHTML = '<small class="u-color-hex-94a3b8-5dcd">ยังไม่มีหอผู้ป่วยในระบบ</small>';
       return;
     }
     wrap.innerHTML = units.map(unitItem => `
-      <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; cursor:pointer; padding:2px 6px; border-radius:6px; background:#f8fafc; border:1px solid #e2e8f0;">
+      <label class="u-align-items-center-7c61 u-gap-5px-e51a u-font-size-12px-6cb2 u-cursor-pointer-3b6a u-padding-2px-6px-fe9a u-border-radius-6px-0dc8 u-background-hex-f8fafc-238a u-border-1px-solid-e2e8f0-83bb" style="display:inline-flex;">
         <input type="checkbox" class="st-abac-unit-chk" value="${esc(unitItem.unit_id)}" ${selectedSet.has(unitItem.unit_id) ? 'checked' : ''} />
         <span>${esc(unitItem.unit_name)}</span>
       </label>
@@ -575,8 +580,8 @@
 
     const currentRole = String(state.currentUser?.rbac_role || '').toUpperCase();
     const userScope = Array.isArray(state.currentUser?.abac_unit_scope) ? state.currentUser.abac_unit_scope : [];
-    const isScopedHead = currentRole === 'HEAD_NURSE' && userScope.length > 0;
-    const isAdmin = currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN';
+    const isScopedHead = currentRole === RBAC_ROLES.HEAD_NURSE && userScope.length > 0;
+    const isAdmin = isAdminRole(currentRole);
 
     const activeUnits = (state.units || []).filter(u => !isScopedHead || userScope.includes(u.unit_id));
     const opts = [`<option value="">-- ยังไม่สังกัดแผนก / ส่วนกลาง --</option>`];
@@ -647,11 +652,11 @@
     const roleSel = document.getElementById('st-rbac-role');
     if (!roleSel) return;
     const myRole = state.currentUser?.rbac_role || '';
-    const isSuper = myRole === 'SUPER_ADMIN';
-    const isAdmin = isSuper || myRole === 'ADMIN';
+    const isSuper = isSuperAdminRole(myRole);
+    const isAdmin = isAdminRole(myRole);
     [...roleSel.options].forEach(opt => {
-      if (opt.value === 'SUPER_ADMIN') opt.hidden = !isSuper;
-      else if (opt.value === 'ADMIN') opt.hidden = !isAdmin;
+      if (opt.value === RBAC_ROLES.SUPER_ADMIN) opt.hidden = !isSuper;
+      else if (opt.value === RBAC_ROLES.ADMIN) opt.hidden = !isAdmin;
       else opt.hidden = false;
     });
   }
@@ -678,8 +683,8 @@
 
   function syncUnifiedStaffModalUi(fromRoleChange = false) {
     const roleSel = document.getElementById('st-rbac-role');
-    const role = String(roleSel?.value || 'RN').toUpperCase();
-    const isPureAdmin = (role === 'ADMIN' || role === 'SUPER_ADMIN') && !document.getElementById('st-id')?.value.trim();
+    const role = String(roleSel?.value || RBAC_ROLES.RN).toUpperCase();
+    const isPureAdmin = isAdminRole(role) && !document.getElementById('st-id')?.value.trim();
     const clinicalSec = document.getElementById('st-clinical-section');
     const abacWrap = document.getElementById('st-abac-scope-wrap');
     const lnameEl = document.getElementById('st-lname');
@@ -689,7 +694,7 @@
     const prefixEl = document.getElementById('st-prefix');
 
     if (clinicalSec) clinicalSec.style.display = isPureAdmin ? 'none' : 'flex';
-    if (abacWrap) abacWrap.style.display = role === 'HEAD_NURSE' ? 'flex' : 'none';
+    if (abacWrap) abacWrap.style.display = role === RBAC_ROLES.HEAD_NURSE ? 'flex' : 'none';
     if (lnameEl) lnameEl.required = !isPureAdmin;
     if (lnameReq) lnameReq.style.display = isPureAdmin ? 'none' : '';
 
@@ -701,11 +706,11 @@
     }
 
     if (fromRoleChange && typeEl) {
-      if (role === 'PN') {
+      if (role === RBAC_ROLES.PN) {
         typeEl.value = 'PN';
         if (ladderEl && !['SR_PN', 'PN', 'NEW_PN'].includes(ladderEl.value)) ladderEl.value = 'PN';
         if (prefixEl && (prefixEl.value === 'พว.' || !prefixEl.value)) prefixEl.value = 'ผช.';
-      } else if (role === 'HEAD_NURSE') {
+      } else if (role === RBAC_ROLES.HEAD_NURSE) {
         typeEl.value = 'RN';
         if (ladderEl) ladderEl.value = 'HEAD';
         if (prefixEl && (prefixEl.value === 'ผช.' || !prefixEl.value)) prefixEl.value = 'พว.';
@@ -805,7 +810,7 @@
       : (staff?.auth_is_active !== undefined
         ? Boolean(staff.auth_is_active)
         : (staff?.status ? String(staff.status).toUpperCase() === 'ACTIVE' : true));
-    const cannotToggleTarget = isSelfAccount || (normalizedRole === 'SUPER_ADMIN' && state.currentUser?.rbac_role !== 'SUPER_ADMIN');
+    const cannotToggleTarget = isSelfAccount || (isSuperAdminRole(normalizedRole) && !isSuperAdminRole(state.currentUser));
     setUnifiedStaffStatusToggle(initialIsActive, {
       disabled: cannotToggleTarget,
       title: isSelfAccount
@@ -870,10 +875,10 @@
       populatePrimaryUnitSelect(prevPrimaryUnitId, { prevAssignedUnits, isSelfProfile });
       setStaffModalSkills(staff.skills || []);
     } else if (authUser) {
-      const isAdminOnly = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
+      const isAdminOnly = isAdminRole(normalizedRole);
       const parts = splitDisplayNameParts(authUser.display_name || authUser.username, isAdminOnly ? '' : (normalizedRole === 'PN' ? 'ผช.' : 'พว.'));
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN' : 'RN');
+      document.getElementById('st-ladder').value = normalizedRole === RBAC_ROLES.HEAD_NURSE ? 'HEAD' : (normalizedRole === 'PN' ? 'PN' : 'RN');
       document.getElementById('st-prefix').value = parts.prefix;
       document.getElementById('st-fname').value = parts.first_name;
       document.getElementById('st-lname').value = parts.last_name;
@@ -889,8 +894,8 @@
       setStaffModalSkills([]);
     } else {
       document.getElementById('st-type').value = normalizedRole === 'PN' ? 'PN' : 'RN';
-      document.getElementById('st-ladder').value = normalizedRole === 'HEAD_NURSE' ? 'HEAD' : (normalizedRole === 'PN' ? 'PN' : 'RN');
-      document.getElementById('st-prefix').value = normalizedRole === 'PN' ? 'ผช.' : (normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN' ? '' : 'พว.');
+      document.getElementById('st-ladder').value = normalizedRole === RBAC_ROLES.HEAD_NURSE ? 'HEAD' : (normalizedRole === 'PN' ? 'PN' : 'RN');
+      document.getElementById('st-prefix').value = normalizedRole === 'PN' ? 'ผช.' : (isAdminRole(normalizedRole) ? '' : 'พว.');
       document.getElementById('st-fname').value = '';
       document.getElementById('st-lname').value = '';
       const nickEl = document.getElementById('st-nickname');
@@ -903,7 +908,7 @@
       if (countInQuotaEl) countInQuotaEl.value = 'AUTO';
       const curRole = String(state.currentUser?.rbac_role || '').toUpperCase();
       const curScope = Array.isArray(state.currentUser?.abac_unit_scope) ? state.currentUser.abac_unit_scope : [];
-      const canUseCurrentUnit = state.currentUnitId && (curRole !== 'HEAD_NURSE' || curScope.length === 0 || curScope.includes(state.currentUnitId));
+      const canUseCurrentUnit = state.currentUnitId && (curRole !== RBAC_ROLES.HEAD_NURSE || curScope.length === 0 || curScope.includes(state.currentUnitId));
       populatePrimaryUnitSelect(canUseCurrentUnit ? state.currentUnitId : '', { prevAssignedUnits: [], isSelfProfile });
       setStaffModalSkills([]);
     }
@@ -975,7 +980,7 @@
     });
 
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div style="text-align:center; color:#64748b; padding:24px;">ยังไม่มีรายชื่อพยาบาลในทะเบียนกลาง (สามารถเพิ่มได้ที่ปุ่ม "+ เพิ่มพยาบาล RN / ผู้ช่วย PN" หรือในเมนูจัดการบัญชีผู้ใช้งาน)</div>`;
+      listEl.innerHTML = `<div class="u-text-align-center-91a8 u-color-hex-64748b-0640 u-padding-24px-ddaf">ยังไม่มีรายชื่อพยาบาลในทะเบียนกลาง (สามารถเพิ่มได้ที่ปุ่ม "+ เพิ่มพยาบาล RN / ผู้ช่วย PN" หรือในเมนูจัดการบัญชีผู้ใช้งาน)</div>`;
       updateAssignSelectedCount();
       return;
     }
@@ -1053,7 +1058,7 @@
     const state = getState();
     const userObj = (state.adminUsersList || []).find(x => x.auth_id === authId);
     if (!userObj) return;
-    if (userObj.rbac_role === 'SUPER_ADMIN' && state.currentUser?.rbac_role !== 'SUPER_ADMIN') {
+    if (isSuperAdminRole(userObj) && !isSuperAdminRole(state.currentUser)) {
       deps.showToast('เฉพาะ SUPER_ADMIN เท่านั้นที่แก้ไขบัญชีนี้ได้', 'error');
       return;
     }
@@ -1264,10 +1269,10 @@
     const tbody = document.getElementById('admin-users-tbody');
     if (!tbody) return;
     if (!users || users.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="color:#94a3b8; padding:16px;">ยังไม่มีบัญชีผู้ใช้งาน</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="text-center u-color-hex-94a3b8-5dcd u-padding-16px-287f">ยังไม่มีบัญชีผู้ใช้งาน</td></tr>`;
       return;
     }
-    const isSuperAdmin = state.currentUser?.rbac_role === 'SUPER_ADMIN';
+    const isSuperAdmin = isSuperAdminRole(state.currentUser);
     tbody.innerHTML = users.map(userObj => {
       let lastTxt = '-';
       if (userObj.last_login_at) {
@@ -1280,9 +1285,9 @@
           lastTxt = formatDateTimeDMY(userObj.last_login_at);
         }
       }
-      const roleTagCls = (userObj.rbac_role === 'SUPER_ADMIN' || userObj.rbac_role === 'ADMIN' || userObj.rbac_role === 'RN')
+      const roleTagCls = (isAdminRole(userObj) || userObj.rbac_role === RBAC_ROLES.RN)
         ? 'rn'
-        : ((userObj.rbac_role === 'HEAD_NURSE' || userObj.rbac_role === 'PN') ? 'pn' : '');
+        : ((userObj.rbac_role === RBAC_ROLES.HEAD_NURSE || userObj.rbac_role === RBAC_ROLES.PN) ? 'pn' : '');
       const isSelf = Boolean(state.currentUser?.auth_id && state.currentUser.auth_id === userObj.auth_id);
       const unlockBtn = userObj.is_locked
         ? `<button type="button" class="btn btn-danger btn-xs" onclick="window.unlockAuthUser('${esc(userObj.auth_id)}')">ปลดล็อก (${userObj.failed_attempts})</button>`
@@ -1302,7 +1307,7 @@
           : `<span class="user-status-badge is-inactive"><span class="status-dot"></span>Inactive</span>`;
       }
       const statusHtml = `<div class="user-status-actions">${unlockBtn}${activeControl}</div>`;
-      const canEdit = isSuperAdmin || userObj.rbac_role !== 'SUPER_ADMIN';
+      const canEdit = isSuperAdmin || !isSuperAdminRole(userObj);
       const editBtnHtml = canEdit
         ? `<button type="button" class="btn btn-sm btn-float-blue" onclick="window.openEditAdminUser('${esc(userObj.auth_id)}')">แก้ไข</button>`
         : `<button type="button" class="btn btn-sm btn-outline" disabled title="เฉพาะ SUPER_ADMIN เท่านั้นที่แก้ไขได้">แก้ไข</button>`;
@@ -1311,7 +1316,7 @@
           <td><strong>${esc(userObj.display_name)}</strong></td>
           <td><code>${esc(userObj.username)}</code></td>
           <td><span class="role-tag ${roleTagCls}">${esc(userObj.rbac_role)}</span></td>
-          <td style="font-size:12.5px;">${esc(lastTxt)}</td>
+          <td class="u-font-size-12-5px-6750">${esc(lastTxt)}</td>
           <td class="text-center">${statusHtml}</td>
           <td class="text-center">${editBtnHtml}</td>
         </tr>
@@ -1369,20 +1374,8 @@
         throw new Error(msg);
       }
       const blob = await res.blob();
-      const disp = res.headers.get('Content-Disposition') || '';
-      const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
-      const asciiMatch = disp.match(/filename="([^"]+)"/i);
-      const filename = utf8Match
-        ? decodeURIComponent(utf8Match[1])
-        : (asciiMatch ? asciiMatch[1] : fallbackFilename);
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallbackFilename);
+      window.SmartNurseUI.triggerBlobDownloadWithRevoke(blob, filename, window.SmartNurseUI.UI_TIMINGS.BLOB_REVOKE_DELAY_LONG_MS);
       deps.showToast(`ดาวน์โหลด ${filename} เรียบร้อยแล้ว`, 'success');
     } catch (err) {
       deps.showToast(`⛔ ${err.message}`, 'error');
@@ -1436,18 +1429,6 @@
     if (modal) modal.style.display = 'none';
   }
 
-  function readFileAsBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        resolve(res.includes(',') ? res.split(',').pop() : res);
-      };
-      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ที่เลือกได้'));
-      reader.readAsDataURL(file);
-    });
-  }
-
   function renderStaffImportPreview(preview) {
     const wrap = document.getElementById('staff-import-preview-wrap');
     const kpiEl = document.getElementById('staff-import-kpi-strip');
@@ -1455,21 +1436,21 @@
     const commitBtn = document.getElementById('btn-staff-import-commit');
     if (!wrap || !kpiEl || !tbody) return;
 
-    const s = preview.summary || {};
+    const staffItem = preview.summary || {};
     kpiEl.innerHTML = `
-      <div class="staff-import-kpi-card"><span>ทั้งหมดในไฟล์</span><strong>${s.total || 0}</strong></div>
-      <div class="staff-import-kpi-card is-create"><span>เพิ่มใหม่ (CREATE)</span><strong>${s.create || 0}</strong></div>
-      <div class="staff-import-kpi-card is-update"><span>อัปเดต (UPDATE)</span><strong>${s.update || 0}</strong></div>
-      <div class="staff-import-kpi-card is-skip"><span>ข้าม (SKIP)</span><strong>${s.skip || 0}</strong></div>
-      <div class="staff-import-kpi-card is-error"><span>ข้อผิดพลาด (ERROR)</span><strong>${s.error || 0}</strong></div>
+      <div class="staff-import-kpi-card"><span>ทั้งหมดในไฟล์</span><strong>${staffItem.total || 0}</strong></div>
+      <div class="staff-import-kpi-card is-create"><span>เพิ่มใหม่ (CREATE)</span><strong>${staffItem.create || 0}</strong></div>
+      <div class="staff-import-kpi-card is-update"><span>อัปเดต (UPDATE)</span><strong>${staffItem.update || 0}</strong></div>
+      <div class="staff-import-kpi-card is-skip"><span>ข้าม (SKIP)</span><strong>${staffItem.skip || 0}</strong></div>
+      <div class="staff-import-kpi-card is-error"><span>ข้อผิดพลาด (ERROR)</span><strong>${staffItem.error || 0}</strong></div>
     `;
 
     const actionLabels = { CREATE: 'เพิ่มใหม่', UPDATE: 'อัปเดต', SKIP: 'ข้าม', ERROR: 'ผิดพลาด' };
     tbody.innerHTML = (preview.items || []).map(item => {
       const notes = [
-        ...(item.errors || []).map(e => `<div style="color:#dc2626; font-weight:600;">• ${esc(e)}</div>`),
-        ...(item.warnings || []).map(w => `<div style="color:#b45309;">• ${esc(w)}</div>`)
-      ].join('') || '<span style="color:#15803d;">พร้อมนำเข้า</span>';
+        ...(item.errors || []).map(e => `<div class="u-color-hex-dc2626-2056 u-font-weight-600-eed0">• ${esc(e)}</div>`),
+        ...(item.warnings || []).map(w => `<div class="u-color-hex-b45309-6ddf">• ${esc(w)}</div>`)
+      ].join('') || '<span class="u-color-hex-15803d-4a12">พร้อมนำเข้า</span>';
       return `
         <tr>
           <td class="text-center">${item.rowNumber}</td>
@@ -1486,7 +1467,7 @@
 
     wrap.style.display = 'block';
     if (commitBtn) {
-      const ready = Number(s.readyToCommit || 0);
+      const ready = Number(staffItem.readyToCommit || 0);
       commitBtn.disabled = ready <= 0;
       commitBtn.textContent = ready > 0
         ? `ยืนยันนำเข้าข้อมูลบุคลากร (${ready} รายการ)`
@@ -1537,9 +1518,9 @@
           defaultPin: document.getElementById('input-staff-import-default-pin')?.value?.trim() || ''
         })
       });
-      const r = res.result || {};
+      const applyResult = res.result || {};
       closeStaffImportModal();
-      deps.showToast(`นำเข้าบุคลากรสำเร็จ: เพิ่มใหม่ ${r.createdCount || 0} คน • อัปเดต ${r.updatedCount || 0} คน${r.skippedCount ? ` • ข้าม ${r.skippedCount} คน` : ''}`, 'success');
+      deps.showToast(`นำเข้าบุคลากรสำเร็จ: เพิ่มใหม่ ${applyResult.createdCount || 0} คน • อัปเดต ${applyResult.updatedCount || 0} คน${applyResult.skippedCount ? ` • ข้าม ${applyResult.skippedCount} คน` : ''}`, 'success');
       await deps.refreshAllCurrentUnitViews?.();
     } catch (err) {
       deps.showToast(`⛔ ${err.message}`, 'error');
@@ -1550,11 +1531,7 @@
     }
   }
 
-  // ==================== EVENT BINDINGS ====================
-  function bindEvents() {
-    if (eventsBound) return;
-    eventsBound = true;
-
+  function bindStaffDirectoryFilterAndQuotaEvents() {
     const staffFilterWrap = document.getElementById('staff-type-filter-group');
     const staffFilterToggleBtn = document.getElementById('btn-staff-filter-toggle');
     const closeStaffFilterMenu = () => {
@@ -1637,12 +1614,7 @@
       try {
         const res = await deps.api('/api/quotas/adjust', {
           method: 'POST',
-          body: JSON.stringify({
-            unit_id: targetRuleUnitId,
-            month: state.currentMonth,
-            apply_all_staff: true,
-            delta
-          })
+          body: JSON.stringify({ unit_id: targetRuleUnitId, month: state.currentMonth, apply_all_staff: true, delta })
         });
         if (targetRuleUnitId === state.currentUnitId) {
           state.rosterData = res;
@@ -1660,17 +1632,17 @@
     document.getElementById('btn-unit-quota-plus')?.addEventListener('click', () => adjustWholeUnitQuota(1));
     document.getElementById('btn-unit-quota-sync')?.addEventListener('click', () => {
       const state = getState();
-      const targetRuleUnitId = state.ruleSelectedUnitId || state.currentUnitId;
-      window.syncUnitOffQuotaFromShifts?.(targetRuleUnitId);
+      window.syncUnitOffQuotaFromShifts?.(state.ruleSelectedUnitId || state.currentUnitId);
     });
     document.getElementById('btn-goto-comp-master')?.addEventListener('click', () => {
       deps?.switchMainTab?.('shift-master');
       setTimeout(() => {
         document.getElementById('card-compensation-master')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
+      }, window.SmartNurseUI?.UI_TIMINGS?.MENU_SCROLL_DELAY_MS || 80);
     });
+  }
 
-    // Multi-Select Dropdown + Tag Chips (#st-skills-multiselect)
+  function bindStaffSkillsAndImportEvents() {
     const skillsWrap = document.getElementById('st-skills-multiselect');
     const skillsControl = document.getElementById('st-skills-control');
     const skillsDropdown = document.getElementById('st-skills-dropdown');
@@ -1698,21 +1670,17 @@
           const isOpen = skillsDropdown && skillsDropdown.style.display !== 'none';
           if (isOpen) closeSkillsDropdown();
           else openSkillsDropdown();
-        } else if (e.key === 'Escape') {
-          closeSkillsDropdown();
-        }
+        } else if (e.key === 'Escape') closeSkillsDropdown();
       });
     }
 
     if (skillsSearch) {
-      skillsSearch.addEventListener('input', () => {
-        renderSkillsMultiSelect();
-      });
+      skillsSearch.addEventListener('input', () => renderSkillsMultiSelect());
       skillsSearch.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          const q = skillsSearch.value.trim();
-          if (q) addOrSelectSkillTag(q);
+          const searchQuery = skillsSearch.value.trim();
+          if (searchQuery) addOrSelectSkillTag(searchQuery);
         } else if (e.key === 'Escape') {
           e.preventDefault();
           closeSkillsDropdown();
@@ -1723,8 +1691,7 @@
     if (skillsOptions) {
       skillsOptions.addEventListener('change', (e) => {
         const chk = e.target.closest('input[data-skill-opt]');
-        if (!chk) return;
-        toggleSkillSelection(chk.dataset.skillOpt, chk.checked);
+        if (chk) toggleSkillSelection(chk.dataset.skillOpt, chk.checked);
       });
       skillsOptions.addEventListener('click', (e) => {
         const addBtn = e.target.closest('[data-add-custom-skill]');
@@ -1734,27 +1701,18 @@
       });
     }
 
-    if (skillsClearBtn) {
-      skillsClearBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const state = getState();
-        state.selectedStaffSkills = [];
-        renderSkillsMultiSelect();
-      });
-    }
-
-    if (skillsDoneBtn) {
-      skillsDoneBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        closeSkillsDropdown();
-      });
-    }
-
+    skillsClearBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      getState().selectedStaffSkills = [];
+      renderSkillsMultiSelect();
+    });
+    skillsDoneBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeSkillsDropdown();
+    });
     document.addEventListener('click', (e) => {
-      if (skillsWrap && skillsDropdown && skillsDropdown.style.display !== 'none') {
-        if (!skillsWrap.contains(e.target)) {
-          closeSkillsDropdown();
-        }
+      if (skillsWrap && skillsDropdown && skillsDropdown.style.display !== 'none' && !skillsWrap.contains(e.target)) {
+        closeSkillsDropdown();
       }
     });
 
@@ -1764,12 +1722,9 @@
     document.getElementById('btn-st-status-toggle')?.addEventListener('click', () => {
       const btn = document.getElementById('btn-st-status-toggle');
       if (btn?.disabled) return;
-      const curActive = document.getElementById('st-is-active')?.value !== 'false';
-      setUnifiedStaffStatusToggle(!curActive);
+      setUnifiedStaffStatusToggle(document.getElementById('st-is-active')?.value === 'false');
     });
-    document.getElementById('btn-open-add-staff')?.addEventListener('click', () => {
-      openUnifiedStaffAccountModal({ defaultRole: 'RN' });
-    });
+    document.getElementById('btn-open-add-staff')?.addEventListener('click', () => openUnifiedStaffAccountModal({ defaultRole: 'RN' }));
     document.getElementById('btn-open-staff-import')?.addEventListener('click', openStaffImportModal);
     document.getElementById('btn-close-staff-import')?.addEventListener('click', closeStaffImportModal);
     document.getElementById('btn-cancel-staff-import')?.addEventListener('click', closeStaffImportModal);
@@ -1788,7 +1743,7 @@
         return;
       }
       try {
-        const b64 = await readFileAsBase64(file);
+        const b64 = await readFileAsDataUrl(file, { stripPrefix: true });
         staffImportState = { filename: file.name, fileBase64: b64, lastPreview: null };
         if (prevBtn) prevBtn.disabled = false;
         if (hint) hint.textContent = `เลือกไฟล์แล้ว: ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB) — กด "ตรวจสอบไฟล์" เพื่อดูตัวอย่าง`;
@@ -1798,10 +1753,10 @@
     });
     document.getElementById('btn-staff-import-preview')?.addEventListener('click', runStaffImportPreview);
     document.getElementById('btn-staff-import-commit')?.addEventListener('click', runStaffImportCommit);
-    document.getElementById('btn-admin-open-unified-create')?.addEventListener('click', () => {
-      openUnifiedStaffAccountModal({ defaultRole: 'RN' });
-    });
+    document.getElementById('btn-admin-open-unified-create')?.addEventListener('click', () => openUnifiedStaffAccountModal({ defaultRole: 'RN' }));
+  }
 
+  function bindStaffModalAndUnitAssignEvents() {
     document.getElementById('form-staff-modal')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!deps) return;
@@ -1817,7 +1772,7 @@
       const lastName = String(document.getElementById('st-lname')?.value || '').trim();
       const nickname = String(document.getElementById('st-nickname')?.value || '').trim();
       const isActiveVal = document.getElementById('st-is-active')?.value !== 'false';
-      const isPureAdmin = (rbacRole === 'ADMIN' || rbacRole === 'SUPER_ADMIN') && !existingStaffId;
+      const isPureAdmin = isAdminRole(rbacRole) && !existingStaffId;
 
       if (!existingStaffId && !existingAuthId && !password) {
         deps.showToast('กรุณากรอกรหัสผ่านสำหรับบัญชีผู้ใช้งานใหม่', 'error');
@@ -1831,53 +1786,34 @@
           const savedRes = await deps.api('/api/auth/users', {
             method: 'POST',
             body: JSON.stringify({
-              auth_id: existingAuthId || undefined,
-              display_name: displayName,
-              username,
-              password: password || undefined,
-              pin: pin || undefined,
-              rbac_role: rbacRole,
-              abac_unit_scope: [],
-              is_active: isActiveVal
+              auth_id: existingAuthId || undefined, display_name: displayName, username,
+              password: password || undefined, pin: pin || undefined, rbac_role: rbacRole,
+              abac_unit_scope: [], is_active: isActiveVal
             })
           });
           savedAuthData = savedRes.data || null;
         } else {
           const staffTypeVal = document.getElementById('st-type').value;
-          const abacScope = rbacRole === 'HEAD_NURSE' ? getSelectedAbacUnitScope() : [];
+          const abacScope = rbacRole === RBAC_ROLES.HEAD_NURSE ? getSelectedAbacUnitScope() : [];
           const licenseNoVal = String(document.getElementById('st-license-no')?.value || '').trim();
           const licenseExpiryVal = String(document.getElementById('st-license-expiry')?.value || '').trim();
+          const quotaVal = document.getElementById('st-count-in-quota')?.value || 'AUTO';
           const payload = {
-            staff_id: existingStaffId || undefined,
-            auth_id: existingAuthId || undefined,
-            username: username || undefined,
-            password: password || undefined,
-            pin: pin || undefined,
-            rbac_role: rbacRole,
-            abac_unit_scope: abacScope,
-            staff_type: staffTypeVal,
-            clinical_ladder: document.getElementById('st-ladder').value,
-            prefix,
-            first_name: firstName,
-            last_name: lastName,
-            nickname,
+            staff_id: existingStaffId || undefined, auth_id: existingAuthId || undefined,
+            username: username || undefined, password: password || undefined, pin: pin || undefined,
+            rbac_role: rbacRole, abac_unit_scope: abacScope, staff_type: staffTypeVal,
+            clinical_ladder: document.getElementById('st-ladder').value, prefix,
+            first_name: firstName, last_name: lastName, nickname,
             employee_code: document.getElementById('st-empcode').value.trim(),
             phone: document.getElementById('st-phone').value.trim(),
             license_expiry_date: staffTypeVal === 'RN' ? (licenseExpiryVal || null) : null,
             skills: Array.isArray(state.selectedStaffSkills) ? [...state.selectedStaffSkills] : [],
             is_float_pool: document.getElementById('st-float').checked,
-            count_in_shift_quota: (() => {
-              const v = document.getElementById('st-count-in-quota')?.value || 'AUTO';
-              return v === '1' ? true : (v === '0' ? false : null);
-            })(),
-            is_active: isActiveVal,
-            status: isActiveVal ? 'ACTIVE' : 'INACTIVE'
+            count_in_shift_quota: quotaVal === '1' ? true : (quotaVal === '0' ? false : null),
+            is_active: isActiveVal, status: isActiveVal ? 'ACTIVE' : 'INACTIVE'
           };
-          if (staffTypeVal === 'PN') {
-            payload.license_no = '';
-          } else if (existingStaffId || licenseNoVal) {
-            payload.license_no = licenseNoVal;
-          }
+          if (staffTypeVal === 'PN') payload.license_no = '';
+          else if (existingStaffId || licenseNoVal) payload.license_no = licenseNoVal;
           const primaryUnitEl = document.getElementById('st-primary-unit');
           if (primaryUnitEl && !primaryUnitEl.disabled) {
             const nextUnitVal = String(primaryUnitEl.value || '').trim();
@@ -1890,8 +1826,7 @@
             }
           }
           const url = existingStaffId ? `/api/staff/${encodeURIComponent(existingStaffId)}` : '/api/staff';
-          const method = existingStaffId ? 'PUT' : 'POST';
-          const savedRes = await deps.api(url, { method, body: JSON.stringify(payload) });
+          const savedRes = await deps.api(url, { method: existingStaffId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
           if (savedRes.data && state.currentUser?.auth_id && savedRes.data.auth_id === state.currentUser.auth_id) {
             savedAuthData = {
               ...state.currentUser,
@@ -1906,7 +1841,6 @@
           state.currentUser = savedAuthData;
           deps.renderLoggedInUserBadge?.();
         }
-
         closeSkillsDropdown();
         document.getElementById('modal-staff').style.display = 'none';
         deps.showToast(
@@ -1915,7 +1849,6 @@
             : '💾 บันทึกข้อมูลบุคลากรและบัญชีผู้ใช้เรียบร้อยแล้ว',
           'success'
         );
-
         const adminModal = document.getElementById('modal-admin-accounts');
         if (adminModal && adminModal.style.display !== 'none') {
           const usersRes = await deps.api('/api/auth/users');
@@ -1931,8 +1864,7 @@
     document.getElementById('assign-staff-search')?.addEventListener('input', renderAssignStaffChecklist);
     document.getElementById('btn-assign-select-all')?.addEventListener('click', () => {
       const state = getState();
-      const checkboxes = document.querySelectorAll('#assign-staff-list input[type="checkbox"]:not(:disabled)');
-      checkboxes.forEach(cb => {
+      document.querySelectorAll('#assign-staff-list input[type="checkbox"]:not(:disabled)').forEach(cb => {
         cb.checked = true;
         state.assignSelectedIds.add(cb.value);
         cb.closest('.assign-staff-item')?.classList.add('is-selected');
@@ -1941,8 +1873,7 @@
     });
     document.getElementById('btn-assign-clear-all')?.addEventListener('click', () => {
       const state = getState();
-      const checkboxes = document.querySelectorAll('#assign-staff-list input[type="checkbox"]:not(:disabled)');
-      checkboxes.forEach(cb => {
+      document.querySelectorAll('#assign-staff-list input[type="checkbox"]:not(:disabled)').forEach(cb => {
         cb.checked = false;
         state.assignSelectedIds.delete(cb.value);
         cb.closest('.assign-staff-item')?.classList.remove('is-selected');
@@ -1957,10 +1888,7 @@
       try {
         await deps.api(`/api/units/${encodeURIComponent(state.currentUnitId)}/staff`, {
           method: 'PUT',
-          body: JSON.stringify({
-            staff_ids: [...state.assignSelectedIds],
-            month: state.currentMonth
-          })
+          body: JSON.stringify({ staff_ids: [...state.assignSelectedIds], month: state.currentMonth })
         });
         document.getElementById('modal-assign-unit-staff').style.display = 'none';
         await deps.refreshAllCurrentUnitViews?.();
@@ -1969,6 +1897,15 @@
         deps.showToast(`⛔ ${err.message}`, 'error');
       }
     });
+  }
+
+  // ==================== EVENT BINDINGS ====================
+  function bindEvents() {
+    if (eventsBound) return;
+    eventsBound = true;
+    bindStaffDirectoryFilterAndQuotaEvents();
+    bindStaffSkillsAndImportEvents();
+    bindStaffModalAndUnitAssignEvents();
   }
 
   function bindAuthAccountEvents() {

@@ -31,9 +31,9 @@ const MODE_LABELS_TH = {
 };
 
 function fmtSigned(val) {
-  const n = Number(val || 0);
-  if (n > 0) return `+${n}`;
-  return String(n);
+  const numVal = Number(val || 0);
+  if (numVal > 0) return `+${numVal}`;
+  return String(numVal);
 }
 
 function generateWorkforceExecutiveDocx({
@@ -234,13 +234,13 @@ function generateWorkforceExecutiveDocx({
 
   // -------------------- SECTION 3: STRATEGIC WHAT-IF SIMULATION (1-3 YEARS) --------------------
   if (simulation) {
-    const sc = simulation.scenario;
-    const hs = simulation.hiring_summary;
-    const bs = simulation.budget_summary;
+    const scenarioCfg = simulation.scenario;
+    const hiringSum = simulation.hiring_summary;
+    const budgetSum = simulation.budget_summary;
     const yRows = simulation.yearly_projections || [];
 
     parts.push(
-      wPara(wRun(`3. ผลจำลองยุทธศาสตร์และประมาณการงบประมาณระยะ ${sc.horizon_years} ปี: ${sc.scenario_name}`, {
+      wPara(wRun(`3. ผลจำลองยุทธศาสตร์และประมาณการงบประมาณระยะ ${scenarioCfg.horizon_years} ปี: ${scenarioCfg.scenario_name}`, {
         bold: true, sizePt: 13.5, color: '0F172A'
       }), { spaceBefore: 140, spaceAfter: 50, keepNext: true })
     );
@@ -249,7 +249,7 @@ function generateWorkforceExecutiveDocx({
       wPara(
         wRun('สมมติฐานแผนยุทธศาสตร์: ', { bold: true, sizePt: 11, color: '1E3A8A' })
         + wRun(
-          `ขยายเตียง IPD +${sc.add_ward_beds} เตียง  •  ขยายเตียง ICU +${sc.add_icu_beds} เตียง (เตียงรวม ${simulation.baseline.total_beds} ➔ ${simulation.projected_target.total_beds} เตียง)  •  BOR เป้าหมาย ${sc.target_bor_pct}%  •  ความซับซ้อน NHPPD ${fmtSigned(sc.nhppd_uplift_pct)}%  •  เป้าลด OT ${sc.target_ot_reduction_pct}%  •  คาดการณ์ Turnover ${sc.expected_turnover_pct}%/ปี  •  เลื่อนขั้นเงินเดือน ${sc.annual_salary_escalation_pct}%/ปี`,
+          `ขยายเตียง IPD +${scenarioCfg.add_ward_beds} เตียง  •  ขยายเตียง ICU +${scenarioCfg.add_icu_beds} เตียง (เตียงรวม ${simulation.baseline.total_beds} ➔ ${simulation.projected_target.total_beds} เตียง)  •  BOR เป้าหมาย ${scenarioCfg.target_bor_pct}%  •  ความซับซ้อน NHPPD ${fmtSigned(scenarioCfg.nhppd_uplift_pct)}%  •  เป้าลด OT ${scenarioCfg.target_ot_reduction_pct}%  •  คาดการณ์ Turnover ${scenarioCfg.expected_turnover_pct}%/ปี  •  เลื่อนขั้นเงินเดือน ${scenarioCfg.annual_salary_escalation_pct}%/ปี`,
           { sizePt: 10.5, color: '334155' }
         ),
         { spaceAfter: 70, shading: 'F0F9FF' }
@@ -278,31 +278,31 @@ function generateWorkforceExecutiveDocx({
     );
 
     const sBodyRows = yRows.map((yr, idx) => {
-      const bg = idx % 2 === 1 ? 'F8FAFC' : 'FFFFFF';
+      const bgColor = idx % 2 === 1 ? 'F8FAFC' : 'FFFFFF';
       const netColor = yr.net_budget_impact <= 0 ? '15803D' : 'B45309';
       return wRow([
-        wCell(wPara(wRun(yr.phase_label, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[0], shading: bg }),
-        wCell(wPara(wRun(`+${yr.new_positions_rn} / +${yr.new_positions_pn}\n(รวม +${yr.new_positions_total})`, { bold: true, sizePt: 10.5, color: '1E3A8A' }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[1], shading: bg }),
-        wCell(wPara(wRun(`${yr.replacement_rn} / ${yr.replacement_pn}`, { sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[2], shading: bg }),
-        wCell(wPara(wRun(`${yr.total_recruitment_rn} / ${yr.total_recruitment_pn}`, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[3], shading: bg }),
-        wCell(wPara(wRun(`${yr.projected_headcount_rn} / ${yr.projected_headcount_pn} (${yr.projected_headcount_total})`, { sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[4], shading: bg }),
-        wCell(wPara(wRun(fmtNum(yr.incremental_salary_budget), { sizePt: 10.5 }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[5], shading: bg }),
-        wCell(wPara(wRun(`-${fmtNum(yr.annual_ot_savings)}`, { bold: true, sizePt: 10.5, color: '15803D' }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[6], shading: bg }),
-        wCell(wPara(wRun(fmtNum(yr.projected_remaining_ot_cost), { sizePt: 10 }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[7], shading: bg }),
-        wCell(wPara(wRun(fmtNum(yr.net_budget_impact), { bold: true, sizePt: 10.5, color: netColor }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[8], shading: bg })
+        wCell(wPara(wRun(yr.phase_label, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[0], shading: bgColor }),
+        wCell(wPara(wRun(`+${yr.new_positions_rn} / +${yr.new_positions_pn}\n(รวม +${yr.new_positions_total})`, { bold: true, sizePt: 10.5, color: '1E3A8A' }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[1], shading: bgColor }),
+        wCell(wPara(wRun(`${yr.replacement_rn} / ${yr.replacement_pn}`, { sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[2], shading: bgColor }),
+        wCell(wPara(wRun(`${yr.total_recruitment_rn} / ${yr.total_recruitment_pn}`, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[3], shading: bgColor }),
+        wCell(wPara(wRun(`${yr.projected_headcount_rn} / ${yr.projected_headcount_pn} (${yr.projected_headcount_total})`, { sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[4], shading: bgColor }),
+        wCell(wPara(wRun(fmtNum(yr.incremental_salary_budget), { sizePt: 10.5 }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[5], shading: bgColor }),
+        wCell(wPara(wRun(`-${fmtNum(yr.annual_ot_savings)}`, { bold: true, sizePt: 10.5, color: '15803D' }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[6], shading: bgColor }),
+        wCell(wPara(wRun(fmtNum(yr.projected_remaining_ot_cost), { sizePt: 10 }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[7], shading: bgColor }),
+        wCell(wPara(wRun(fmtNum(yr.net_budget_impact), { bold: true, sizePt: 10.5, color: netColor }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[8], shading: bgColor })
       ].join(''));
     }).join('');
 
     const sTotalRow = wRow([
-      wCell(wPara(wRun(`รวมตลอด ${sc.horizon_years} ปี`, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[0], shading: 'E2E8F0' }),
-      wCell(wPara(wRun(`+${hs.net_new_rn} / +${hs.net_new_pn}\n(รวม +${hs.net_new_total})`, { bold: true, sizePt: 10.5, color: '1E3A8A' }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[1], shading: 'E2E8F0' }),
-      wCell(wPara(wRun(`${hs.replacement_rn_total} / ${hs.replacement_pn_total}`, { bold: true, sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[2], shading: 'E2E8F0' }),
-      wCell(wPara(wRun(`${hs.grand_recruitment_rn} / ${hs.grand_recruitment_pn}\n(รวม ${hs.grand_recruitment_total})`, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[3], shading: 'E2E8F0' }),
+      wCell(wPara(wRun(`รวมตลอด ${scenarioCfg.horizon_years} ปี`, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[0], shading: 'E2E8F0' }),
+      wCell(wPara(wRun(`+${hiringSum.net_new_rn} / +${hiringSum.net_new_pn}\n(รวม +${hiringSum.net_new_total})`, { bold: true, sizePt: 10.5, color: '1E3A8A' }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[1], shading: 'E2E8F0' }),
+      wCell(wPara(wRun(`${hiringSum.replacement_rn_total} / ${hiringSum.replacement_pn_total}`, { bold: true, sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[2], shading: 'E2E8F0' }),
+      wCell(wPara(wRun(`${hiringSum.grand_recruitment_rn} / ${hiringSum.grand_recruitment_pn}\n(รวม ${hiringSum.grand_recruitment_total})`, { bold: true, sizePt: 10.5 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[3], shading: 'E2E8F0' }),
       wCell(wPara(wRun(`เป้า ${simulation.projected_target.target_rn} / ${simulation.projected_target.target_pn}`, { bold: true, sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[4], shading: 'E2E8F0' }),
-      wCell(wPara(wRun(fmtNum(bs.total_incremental_salary), { bold: true, sizePt: 10.5 }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[5], shading: 'E2E8F0' }),
-      wCell(wPara(wRun(`-${fmtNum(bs.total_ot_savings)}`, { bold: true, sizePt: 10.5, color: '15803D' }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[6], shading: 'E2E8F0' }),
+      wCell(wPara(wRun(fmtNum(budgetSum.total_incremental_salary), { bold: true, sizePt: 10.5 }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[5], shading: 'E2E8F0' }),
+      wCell(wPara(wRun(`-${fmtNum(budgetSum.total_ot_savings)}`, { bold: true, sizePt: 10.5, color: '15803D' }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[6], shading: 'E2E8F0' }),
       wCell(wPara(wRun('-', { bold: true, sizePt: 10 }), { align: 'center', spaceAfter: 0 }), { widthTwips: sCols[7], shading: 'E2E8F0' }),
-      wCell(wPara(wRun(fmtNum(bs.total_net_budget_impact), { bold: true, sizePt: 10.5, color: bs.total_net_budget_impact <= 0 ? '15803D' : 'B45309' }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[8], shading: 'E2E8F0' })
+      wCell(wPara(wRun(fmtNum(budgetSum.total_net_budget_impact), { bold: true, sizePt: 10.5, color: budgetSum.total_net_budget_impact <= 0 ? '15803D' : 'B45309' }), { align: 'right', spaceAfter: 0 }), { widthTwips: sCols[8], shading: 'E2E8F0' })
     ].join(''));
 
     parts.push(wTable(sCols, sHeaderRow + sBodyRows + sTotalRow, { borderColor: 'CBD5E1', borderSize: 4 }));
@@ -325,7 +325,7 @@ function generateWorkforceExecutiveDocx({
     }
     parts.push(
       wPara(
-        wRun(`สรุปงบประมาณสุทธิเฉลี่ย: ${fmtBaht(bs.avg_annual_net_budget)}/ปี (งบเงินเดือนบุคลากรใหม่รวม ${fmtBaht(bs.total_incremental_salary)} หักค่า OT ที่ประหยัดได้ ${fmtBaht(bs.total_ot_savings)})`, {
+        wRun(`สรุปงบประมาณสุทธิเฉลี่ย: ${fmtBaht(budgetSum.avg_annual_net_budget)}/ปี (งบเงินเดือนบุคลากรใหม่รวม ${fmtBaht(budgetSum.total_incremental_salary)} หักค่า OT ที่ประหยัดได้ ${fmtBaht(budgetSum.total_ot_savings)})`, {
           bold: true, sizePt: 11.5, color: '0F766E'
         }),
         { spaceBefore: 30, spaceAfter: 140 }

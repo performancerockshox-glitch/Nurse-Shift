@@ -243,6 +243,7 @@ CREATE TABLE IF NOT EXISTS sys_users_auth (
   failed_attempts       INTEGER NOT NULL DEFAULT 0,
   locked_until          TIMESTAMPTZ,
   last_login_at         TIMESTAMPTZ,
+  avatar_data_url       TEXT NOT NULL DEFAULT '',
   is_active             BOOLEAN NOT NULL DEFAULT TRUE,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()

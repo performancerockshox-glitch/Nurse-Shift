@@ -167,13 +167,13 @@
     let addHours = 0;
     for (const sh of (staffRow.proposed_shifts || [])) {
       const key = `${staffRow.staff_id}_${sh.work_date}`;
-      const st = chipStateMap[key];
-      if (enabledStaff && st && st.enabled) {
+      const chipState = chipStateMap[key];
+      if (enabledStaff && chipState && chipState.enabled) {
         activeCount++;
-        addHours += Number(st.hours || sh.hours || 12);
-        if (st.shift_code === 'D') addD++;
-        else if (st.shift_code === 'N') addN++;
-        if (st.is_overtime) addOt++;
+        addHours += Number(chipState.hours || sh.hours || 12);
+        if (chipState.shift_code === 'D') addD++;
+        else if (chipState.shift_code === 'N') addN++;
+        if (chipState.is_overtime) addOt++;
       }
     }
     const afterD = Number(staffRow.before_d || 0) + addD;
@@ -204,25 +204,25 @@
       if (staffEnabledMap[row.staff_id] === false) continue;
       for (const sh of (row.proposed_shifts || [])) {
         const key = `${row.staff_id}_${sh.work_date}`;
-        const st = chipStateMap[key];
-        if (!st || !st.enabled) continue;
-        const isOt = Boolean(st.is_overtime);
+        const chipState = chipStateMap[key];
+        if (!chipState || !chipState.enabled) continue;
+        const isOt = Boolean(chipState.is_overtime);
         const otInQuota = (isOt && row.counts_in_shift_quota !== false)
-          ? Boolean(st.ot_in_quota !== undefined ? st.ot_in_quota : true)
+          ? Boolean(chipState.ot_in_quota !== undefined ? chipState.ot_in_quota : true)
           : false;
         out.push({
           staff_id: row.staff_id,
           work_date: sh.work_date,
-          shift_code: st.shift_code,
-          hours: Number(st.hours || sh.hours || 12),
+          shift_code: chipState.shift_code,
+          hours: Number(chipState.hours || sh.hours || 12),
           is_overtime: isOt,
           ot_in_quota: otInQuota,
-          is_partial_shift: Boolean(st.is_partial_shift || sh.is_partial_shift),
-          is_adhoc: Boolean(st.is_adhoc || sh.is_adhoc),
-          custom_start_time: st.custom_start_time || sh.custom_start_time || '',
-          custom_end_time: st.custom_end_time || sh.custom_end_time || '',
-          assigned_zone: st.assigned_zone || sh.assigned_zone || '',
-          reason_th: st.reason_th || sh.reason_th || 'เติมกะให้ครบชั่วโมง/สมดุล D:N'
+          is_partial_shift: Boolean(chipState.is_partial_shift || sh.is_partial_shift),
+          is_adhoc: Boolean(chipState.is_adhoc || sh.is_adhoc),
+          custom_start_time: chipState.custom_start_time || sh.custom_start_time || '',
+          custom_end_time: chipState.custom_end_time || sh.custom_end_time || '',
+          assigned_zone: chipState.assigned_zone || sh.assigned_zone || '',
+          reason_th: chipState.reason_th || sh.reason_th || 'เติมกะให้ครบชั่วโมง/สมดุล D:N'
         });
       }
     }
@@ -259,10 +259,140 @@
     }
   }
 
+  function buildDeficitKpiHtml({
+    p, isTierMode, baseMinShifts, liveMinMet, eligibleCount, selectedCount,
+    selOt, selReg, selD, selN, selHours, selPartial, maxSpread, idealSpread,
+    liveImbalanced, liveDeficitCount, liveResolved
+  }) {
+    const tierCounts = p.tier_overview?.tier_staff_counts || { TIER_1: 0, TIER_2: 0, TIER_3: 0 };
+    if (isTierMode) {
+      return `
+        <div class="deficit-kpi-card">
+          <span class="dk-label">เกณฑ์ขั้นต่ำเดือนนี้ (หักวันลาอัตโนมัติ)</span>
+          <strong class="dk-val is-teal">${p.standard_monthly_hours} ชม. (${baseMinShifts} เวร)</strong>
+          <small class="dk-sub">ครบขั้นต่ำสุทธิแล้ว ${liveMinMet} / ${eligibleCount} คน</small>
+        </div>
+        <div class="deficit-kpi-card">
+          <span class="dk-label">สัดส่วนกลุ่มการขอเวร (D+N+OFF)</span>
+          <strong class="dk-val is-blue">${tierCounts.TIER_1 || 0} / ${tierCounts.TIER_2 || 0} / ${tierCounts.TIER_3 || 0} คน</strong>
+          <small class="dk-sub">ขอน้อย ${tierCounts.TIER_1 || 0} • กลาง ${tierCounts.TIER_2 || 0} • มาก ${tierCounts.TIER_3 || 0} คน</small>
+        </div>
+        <div class="deficit-kpi-card">
+          <span class="dk-label">กะที่เลือกเติม (ในกรอบวอร์ด 100%)</span>
+          <strong class="dk-val is-amber">+${selectedCount} กะ (OT ${selOt})</strong>
+          <small class="dk-sub">ปกติ ${selReg} • OT ${selOt} (D:${selD} / N:${selN})</small>
+        </div>
+        <div class="deficit-kpi-card">
+          <span class="dk-label">สมดุล D : N หลังเติม (±${maxSpread})</span>
+          <strong class="dk-val ${liveImbalanced === 0 ? 'is-green' : 'is-red'}">${liveImbalanced === 0 ? 'สมดุลครบทุกคน' : `เกินกรอบ ${liveImbalanced} คน`}</strong>
+          <small class="dk-sub">เกณฑ์เหมาะสม ≤ ±${idealSpread} เวร (ผ่อนผัน ±${maxSpread})</small>
+        </div>
+      `;
+    }
+    return `
+      <div class="deficit-kpi-card">
+        <span class="dk-label">เกณฑ์ชั่วโมงทำงานเดือนนี้</span>
+        <strong class="dk-val is-teal">${p.standard_monthly_hours} ชม.</strong>
+        <small class="dk-sub">(${p.days_in_month} วัน − หยุด ${p.weekend_and_holiday_count} วัน) × ${p.std_hours_per_day} ชม.</small>
+      </div>
+      <div class="deficit-kpi-card">
+        <span class="dk-label">บุคลากรชั่วโมงไม่ครบเกณฑ์</span>
+        <strong class="dk-val ${liveDeficitCount > 0 ? 'is-amber' : 'is-green'}">${liveDeficitCount} / ${eligibleCount} คน</strong>
+        <small class="dk-sub">เติมครบพอดีเกณฑ์แล้ว ${liveResolved} คน</small>
+      </div>
+      <div class="deficit-kpi-card">
+        <span class="dk-label">กะที่เลือกเติมลงตาราง</span>
+        <strong class="dk-val is-blue">+${selectedCount} กะ (+${selHours} ชม.)</strong>
+        <small class="dk-sub">เวร D: ${selD} • เวร N: ${selN}${selPartial > 0 ? ` • กะสั้น: ${selPartial}` : ''}</small>
+      </div>
+      <div class="deficit-kpi-card">
+        <span class="dk-label">สมดุล D : N หลังเติม (±${maxSpread})</span>
+        <strong class="dk-val ${liveImbalanced === 0 ? 'is-green' : 'is-red'}">${liveImbalanced === 0 ? 'สมดุลครบทุกคน' : `เกินกรอบ ${liveImbalanced} คน`}</strong>
+        <small class="dk-sub">เกณฑ์เหมาะสม ≤ ±${idealSpread} เวร (ผ่อนผัน ±${maxSpread})</small>
+      </div>
+    `;
+  }
+
+  function buildDeficitPreviewRowHtml(row, { esc, isTierMode, idealSpread, maxSpread, baseMinShifts }) {
+    const proj = computeStaffLiveProjection(row);
+    const hasChips = Array.isArray(row.proposed_shifts) && row.proposed_shifts.length > 0;
+    const isRowChecked = hasChips && staffEnabledMap[row.staff_id] !== false;
+    const beforeBadge = getFairnessBadgeMeta(row.before_dn_diff, idealSpread, maxSpread, row.is_day_only);
+    const afterBadge = getFairnessBadgeMeta(proj.afterDiff, idealSpread, maxSpread, row.is_day_only);
+    const roleCls = row.staff_type === 'RN' ? 'rn' : 'pn';
+
+    const reqTier = row.request_tier || null;
+    const tierPillHtml = reqTier
+      ? `<span class="dtier-staff-pill t${reqTier.tier_index || 1}" title="ขอเวรรวม ${reqTier.request_count_total} วัน (D:${reqTier.request_count_d}, N:${reqTier.request_count_n}, OFF:${reqTier.request_count_off}) • เป้าหมาย ${reqTier.target_shifts} เวร">ขอ ${reqTier.request_count_total} วัน (T${reqTier.tier_index})</span>`
+      : '';
+    const leaveSubHtml = (reqTier && reqTier.leave_days > 0)
+      ? `<div class="dtier-leave-note">ลาตามสิทธิ์ ${reqTier.leave_days} วัน (−${reqTier.leave_deduction_hours} ชม. ➔ ขั้นต่ำ ${reqTier.personal_min_shifts} เวร)</div>`
+      : '';
+
+    const hist = row.history || { prev_d: 0, prev_n: 0, prev_diff: 0, night_comp_credit: 0 };
+    const histText = (hist.prev_d + hist.prev_n) > 0 ? `D ${hist.prev_d} : N ${hist.prev_n}` : 'ไม่มีประวัติ';
+    const compTag = hist.night_comp_credit >= 8
+      ? '<div class="deficit-comp-tag is-plus" title="เดือนก่อนรับเวรเช้ามากกว่าค่าเฉลี่ยกลุ่ม — เดือนนี้ได้คิวเวร N ชดเชยก่อน">+คิวชดเชย N</div>'
+      : (hist.night_comp_credit <= -8 ? '<div class="deficit-comp-tag is-minus" title="เดือนก่อนได้เวร N มากกว่าค่าเฉลี่ยกลุ่ม">เดือนก่อน N เยอะ</div>' : '');
+
+    const minShifts = Number(row.personal_min_shifts ?? baseMinShifts);
+    const hoursOkAfter = isTierMode ? proj.afterShifts >= minShifts : proj.afterHours >= row.target_hours;
+    const hoursColHtml = isTierMode
+      ? `<div class="deficit-hrs-flow"><span class="dh-before">${row.before_shifts ?? (row.before_d + row.before_n)}</span><span class="dh-arrow">➔</span><strong class="dh-after ${hoursOkAfter ? 'is-ok' : 'is-short'}">${proj.afterShifts} เวร</strong></div><div class="deficit-hrs-target">เป้า ${row.target_shifts} เวร (${proj.afterHours} ชม.)</div>${proj.addOt > 0 ? `<div class="dtier-ot-line"><span class="dtier-ot-inline">OT ${proj.addOt}</span></div>` : ''}`
+      : `<div class="deficit-hrs-flow"><span class="dh-before">${row.before_hours}</span><span class="dh-arrow">➔</span><strong class="dh-after ${hoursOkAfter ? 'is-ok' : 'is-short'}">${proj.afterHours}</strong></div><div class="deficit-hrs-target">เกณฑ์ ${row.target_hours} ชม.</div>`;
+
+    const chipsHtml = hasChips
+      ? row.proposed_shifts.map(sh => {
+        const key = `${row.staff_id}_${sh.work_date}`;
+        const chipState = chipStateMap[key] || {
+          shift_code: sh.shift_code, enabled: true, hours: sh.hours || 12,
+          is_overtime: Boolean(sh.is_overtime), is_partial_shift: Boolean(sh.is_partial_shift),
+          assigned_zone: sh.assigned_zone || ''
+        };
+        const activeCls = (isRowChecked && chipState.enabled) ? 'is-on' : 'is-off';
+        const isPartial = Boolean(chipState.is_partial_shift || sh.is_partial_shift);
+        const isOt = Boolean(chipState.is_overtime);
+        const shiftCls = isPartial ? 'is-partial' : (chipState.shift_code === 'N' ? 'is-n' : 'is-d');
+        const codeLabel = isPartial ? (chipState.assigned_zone || `D${chipState.hours || sh.hours}`) : chipState.shift_code;
+        const timeTxt = isPartial && (chipState.custom_start_time || sh.custom_start_time)
+          ? ` (${chipState.custom_start_time || sh.custom_start_time}–${chipState.custom_end_time || sh.custom_end_time} น.)`
+          : '';
+        const otHint = isOt ? ' [OT ในกรอบวอร์ด]' : '';
+        const tip = `${deps.formatDMY(sh.work_date)} • กะ ${codeLabel}${otHint}${timeTxt} • ${sh.reason_th || ''}`;
+        const otBadgeBtn = isPartial ? '' : `<button type="button" class="dsc-ot-btn ${isOt ? 'is-ot-on' : ''}" data-chip-ot="${esc(key)}" title="คลิกเพื่อสลับสถานะเวรปกติ ↔ เวร OT ในกรอบวอร์ด">${isOt ? 'OT' : 'ปกติ'}</button>`;
+        return `<span class="deficit-shift-chip ${shiftCls} ${isOt ? 'has-ot' : ''} ${activeCls}" title="${esc(tip)}"><button type="button" class="dsc-toggle" data-chip-toggle="${esc(key)}"><span class="dsc-date">${esc(formatShortDate(sh.work_date))}</span><strong class="dsc-code">${esc(codeLabel)}</strong></button>${isTierMode ? otBadgeBtn : ''}${(row.is_day_only || isPartial) ? '' : `<button type="button" class="dsc-flip" data-chip-flip="${esc(key)}" title="สลับกะ D ↔ N">⇄</button>`}</span>`;
+      }).join('')
+      : (row.skipped_by_headcount_policy
+        ? '<span class="deficit-ok-note">ข้ามตามนโยบายไม่นับอัตรากำลัง (จัดมือเอง)</span>'
+        : (row.shifts_needed > 0
+          ? `<span class="deficit-empty-note">${esc(row.unfilled_reason || 'ไม่พบวันว่างที่ผ่านกฎความปลอดภัยและโควตาแผนก')}</span>`
+          : '<span class="deficit-ok-note">ครบตามโควตาเป้าหมายแล้ว</span>'));
+
+    const unfilledNote = (row.unfilled_shifts_count > 0 && hasChips)
+      ? `<div class="deficit-unfilled-warn">เติมได้ไม่ถึงเพดานอีก ${row.unfilled_shifts_count} กะ (${esc(row.unfilled_reason)})</div>`
+      : '';
+
+    return `
+      <tr class="${row.shifts_needed > 0 ? 'is-deficit-row' : 'is-ok-row'} ${!isRowChecked && hasChips ? 'is-unchecked' : ''}">
+        <td class="u-text-align-center-91a8"><input type="checkbox" class="deficit-row-check" data-staff-check="${esc(row.staff_id)}" ${isRowChecked ? 'checked' : ''} ${hasChips ? '' : 'disabled'} /></td>
+        <td>
+          <div class="deficit-staff-name"><span class="deficit-role-tag ${roleCls}">${esc(row.staff_type)}</span><strong>${esc(row.full_name)}</strong>${window.SmartNurseUI?.renderClinicalLadderIconHtml?.(row.clinical_ladder, 13, 'head-nurse-crown-mark') || ''}</div>
+          <div class="deficit-staff-sub"><span>${esc(window.SmartNurseUI?.getClinicalLadderShortLabel?.(row.clinical_ladder) || row.clinical_ladder || '')}${reqTier ? ` • D:${reqTier.request_count_d} N:${reqTier.request_count_n} OFF:${reqTier.request_count_off}` : ''}${row.pending_hours_counted > 0 ? ` • ค้างอนุมัติ +${row.pending_hours_counted} ชม.` : ''}</span>${tierPillHtml}</div>
+          ${leaveSubHtml}
+        </td>
+        <td class="u-text-align-center-91a8"><input type="checkbox" class="deficit-dayonly-check" data-dayonly-staff="${esc(row.staff_id)}" ${dayOnlySet.has(row.staff_id) || row.is_day_only ? 'checked' : ''} title="ติ๊กเพื่อให้ระบบเติมเฉพาะเวรเช้า D เท่านั้น และยกเว้นเกณฑ์สมดุล D:N" /></td>
+        <td class="u-text-align-center-91a8"><div class="deficit-hist-val">${esc(histText)}</div>${compTag}</td>
+        <td class="u-text-align-center-91a8">${hoursColHtml}</td>
+        <td class="u-text-align-center-91a8"><div class="deficit-dn-flow"><span>${row.before_d}:${row.before_n}</span><span class="deficit-dn-pill ${beforeBadge.cls}">${esc(beforeBadge.text)}</span><span class="dh-arrow">➔</span><strong>${proj.afterD}:${proj.afterN}</strong><span class="deficit-dn-pill ${afterBadge.cls}">${esc(afterBadge.text)}</span></div></td>
+        <td><div class="deficit-chips-wrap">${chipsHtml}</div>${unfilledNote}</td>
+      </tr>
+    `;
+  }
+
   function renderPreviewUI() {
     updateTierPanelVisibility();
     const esc = deps.esc;
-    const p = lastPreview;
+    const previewData = lastPreview;
     const kpiEl = document.getElementById('deficit-kpi-strip');
     const tbody = document.getElementById('deficit-preview-tbody');
     const subEl = document.getElementById('deficit-modal-subtitle');
@@ -272,17 +402,17 @@
     const undoBtn = document.getElementById('btn-deficit-undo');
     const selectAllEl = document.getElementById('deficit-select-all');
     const safetyNoteEl = document.querySelector('#modal-deficit-autofill .deficit-safety-note');
-    if (!p || !kpiEl || !tbody) return;
+    if (!previewData || !kpiEl || !tbody) return;
 
     const { onlyShortfall } = getControlValues();
     const rtPol = getRuntimePolicy();
-    const isTierMode = p.options?.target_mode === 'FAIR_REQUEST_TIERS';
-    const idealSpread = Number(p.options?.ideal_dn_spread ?? rtPol?.fairness?.idealMaxDnDiff ?? POLICY_DEFAULTS.FAIRNESS_IDEAL_MAX_DN_DIFF);
-    const maxSpread = Number(p.options?.max_dn_spread ?? rtPol?.fairness?.hardMaxDnDiff ?? POLICY_DEFAULTS.FAIRNESS_HARD_MAX_DN_DIFF);
-    const baseMinShifts = Number(p.tier_overview?.base_min_shifts || Math.round((p.standard_monthly_hours || 0) / 12));
+    const isTierMode = previewData.options?.target_mode === 'FAIR_REQUEST_TIERS';
+    const idealSpread = Number(previewData.options?.ideal_dn_spread ?? rtPol?.fairness?.idealMaxDnDiff ?? POLICY_DEFAULTS.FAIRNESS_IDEAL_MAX_DN_DIFF);
+    const maxSpread = Number(previewData.options?.max_dn_spread ?? rtPol?.fairness?.hardMaxDnDiff ?? POLICY_DEFAULTS.FAIRNESS_HARD_MAX_DN_DIFF);
+    const baseMinShifts = Number(previewData.tier_overview?.base_min_shifts || Math.round((previewData.standard_monthly_hours || 0) / 12));
 
     if (subEl) {
-      const nextSub = `${p.unit?.unit_name || ''} • เดือน ${deps.formatThaiMonthLabel(p.month)} (${p.days_in_month} วัน • หยุด ส-อา/นักขัตฤกษ์ ${p.weekend_and_holiday_count} วัน • วันทำการ ${p.standard_workdays} วัน × ${p.std_hours_per_day} ชม. = เกณฑ์พื้นฐาน ${p.standard_monthly_hours} ชม. / ~${baseMinShifts} เวร)`;
+      const nextSub = `${previewData.unit?.unit_name || ''} • เดือน ${deps.formatThaiMonthLabel(previewData.month)} (${previewData.days_in_month} วัน • หยุด ส-อา/นักขัตฤกษ์ ${previewData.weekend_and_holiday_count} วัน • วันทำการ ${previewData.standard_workdays} วัน × ${previewData.std_hours_per_day} ชม. = เกณฑ์พื้นฐาน ${previewData.standard_monthly_hours} ชม. / ~${baseMinShifts} เวร)`;
       if (subEl.textContent !== nextSub) subEl.textContent = nextSub;
     }
 
@@ -294,25 +424,25 @@
     const selPartial = selectedPlacements.filter(x => x.is_partial_shift).length;
     const selHours = Math.round(selectedPlacements.reduce((acc, x) => acc + Number(x.hours || 12), 0) * 100) / 100;
 
-    if (capNoteEl && p.tier_overview?.ward_capacity) {
-      const wc = p.tier_overview.ward_capacity;
-      const statusCls = wc.fit_status === 'BELOW_MIN' ? '#b45309' : (wc.fit_status === 'ABOVE_MAX' ? '#0369a1' : '#15803d');
+    if (capNoteEl && previewData.tier_overview?.ward_capacity) {
+      const wardCap = previewData.tier_overview.ward_capacity;
+      const statusCls = wardCap.fit_status === 'BELOW_MIN' ? '#b45309' : (wardCap.fit_status === 'ABOVE_MAX' ? '#0369a1' : '#15803d');
       const roleNotes = [];
-      if (wc.rn_staff_count > 0 && wc.rn_ot_pool_slots === 0) {
-        roleNotes.push(`RN มี ${wc.rn_staff_count} คน แต่โควตาวอร์ดรับได้สูงสุด ${wc.ward_max_rn_slots} กะ/เดือน (เฉลี่ย ${wc.rn_avg_max_shifts} เวร/คน ≤ ขั้นต่ำ ${baseMinShifts} เวร จึงไม่มีสล็อต OT เหลือในกรอบวอร์ด เว้นแต่เพิ่มโควตากะ RN [+])`);
-      } else if (wc.rn_staff_count > 0) {
-        roleNotes.push(`RN มีสล็อต OT ในกรอบวอร์ดสูงสุด ${wc.rn_ot_pool_slots} กะ`);
+      if (wardCap.rn_staff_count > 0) {
+        roleNotes.push(wardCap.rn_ot_pool_slots === 0
+          ? `RN มี ${wardCap.rn_staff_count} คน แต่โควตาวอร์ดรับได้สูงสุด ${wardCap.ward_max_rn_slots} กะ/เดือน (เฉลี่ย ${wardCap.rn_avg_max_shifts} เวร/คน ≤ ขั้นต่ำ ${baseMinShifts} เวร จึงไม่มีสล็อต OT เหลือในกรอบวอร์ด เว้นแต่เพิ่มโควตากะ RN [+])`
+          : `RN มีสล็อต OT ในกรอบวอร์ดสูงสุด ${wardCap.rn_ot_pool_slots} กะ`);
       }
-      if (wc.pn_staff_count > 0 && wc.pn_ot_pool_slots === 0) {
-        roleNotes.push(`PN มี ${wc.pn_staff_count} คน โควตาวอร์ด ${wc.ward_max_pn_slots} กะ/เดือน (เฉลี่ย ${wc.pn_avg_max_shifts} เวร/คน จึงไม่มีสล็อต OT เหลือ)`);
-      } else if (wc.pn_staff_count > 0) {
-        roleNotes.push(`PN มีสล็อต OT ในกรอบวอร์ดสูงสุด ${wc.pn_ot_pool_slots} กะ`);
+      if (wardCap.pn_staff_count > 0) {
+        roleNotes.push(wardCap.pn_ot_pool_slots === 0
+          ? `PN มี ${wardCap.pn_staff_count} คน โควตาวอร์ด ${wardCap.ward_max_pn_slots} กะ/เดือน (เฉลี่ย ${wardCap.pn_avg_max_shifts} เวร/คน จึงไม่มีสล็อต OT เหลือ)`
+          : `PN มีสล็อต OT ในกรอบวอร์ดสูงสุด ${wardCap.pn_ot_pool_slots} กะ`);
       }
-      const existingAuto = Number(p.summary?.existing_autofill_cells_count || 0);
-      const staleAutoWarn = (existingAuto > 0)
-        ? ` • <span style="color:#dc2626; font-weight:800;">มีเวร ${esc(SYSTEM_NOTES.AUTO_FILL_PREFIX)} รอบเก่าค้างอยู่ ${existingAuto} ช่อง แนะนำกดปุ่ม "ยกเลิกเวรที่เติมอัตโนมัติ (Undo)" ด้านล่างก่อนคำนวณจัดใหม่</span>`
+      const existingAuto = Number(previewData.summary?.existing_autofill_cells_count || 0);
+      const staleAutoWarn = existingAuto > 0
+        ? ` • <span class="u-color-hex-dc2626-2056 u-font-weight-800-2b95">มีเวร ${esc(SYSTEM_NOTES.AUTO_FILL_PREFIX)} รอบเก่าค้างอยู่ ${existingAuto} ช่อง แนะนำกดปุ่ม "ยกเลิกเวรที่เติมอัตโนมัติ (Undo)" ด้านล่างก่อนคำนวณจัดใหม่</span>`
         : '';
-      capNoteEl.innerHTML = `เกณฑ์ขั้นต่ำเดือนนี้ <strong>${baseMinShifts} เวร</strong> • เป้าหมาย Tier: <strong>RN ${wc.projected_rn_shifts}/${wc.ward_max_rn_slots} กะ</strong>, <strong>PN ${wc.projected_pn_shifts}/${wc.ward_max_pn_slots} กะ</strong> • <span style="color:${statusCls}; font-weight:700;">${esc(roleNotes.join(' | ') || wc.fit_label_th)}</span>${staleAutoWarn}`;
+      capNoteEl.innerHTML = `เกณฑ์ขั้นต่ำเดือนนี้ <strong>${baseMinShifts} เวร</strong> • เป้าหมาย Tier: <strong>RN ${wardCap.projected_rn_shifts}/${wardCap.ward_max_rn_slots} กะ</strong>, <strong>PN ${wardCap.projected_pn_shifts}/${wardCap.ward_max_pn_slots} กะ</strong> • <span style="color:${statusCls}; font-weight:700;">${esc(roleNotes.join(' | ') || wardCap.fit_label_th)}</span>${staleAutoWarn}`;
     }
 
     if (safetyNoteEl) {
@@ -320,7 +450,6 @@
         ? 'ประกันชั่วโมงขั้นต่ำทุกคนก่อนเกลี่ย OT ตาม Tier • เวร OT นับอยู่ในกรอบอัตรากำลังรายวันของวอร์ด (ไม่จัดคนล้นวอร์ด) • ห้าม ND / D≤3 / N≤3 / รวม≤5 เวรติด'
         : 'ลงตัวเป๊ะไม่เกินเกณฑ์เดือน (เติมกะสั้น D4/D8 เมื่อมีเศษ) • ล็อกช่องเดิม 100% • กฎเหล็ก ห้าม ND / D≤3 / N≤3 / รวม≤5 เวรติด';
     }
-
     if (warnEl) {
       const nextDisplay = (!canApplyNow && horizonMsg) ? 'block' : 'none';
       if (warnEl.style.display !== nextDisplay) warnEl.style.display = nextDisplay;
@@ -330,255 +459,51 @@
       }
     }
 
-    const eligibleStaff = Array.isArray(p.eligible_staff)
-      ? p.eligible_staff
-      : (p.all_staff || []).filter(r => !r.skipped_by_headcount_policy && r.counts_in_shift_quota !== false);
+    const eligibleStaff = Array.isArray(previewData.eligible_staff)
+      ? previewData.eligible_staff
+      : (previewData.all_staff || []).filter(r => !r.skipped_by_headcount_policy && r.counts_in_shift_quota !== false);
 
-    let liveImbalanced = 0;
-    let liveResolved = 0;
-    let liveMinMet = 0;
-    let liveDeficitCount = 0;
+    let liveImbalanced = 0; let liveResolved = 0; let liveMinMet = 0; let liveDeficitCount = 0;
     for (const row of eligibleStaff) {
       const proj = computeStaffLiveProjection(row);
       if (!row.is_day_only && Math.abs(proj.afterDiff) > maxSpread) liveImbalanced++;
       if (row.shifts_needed > 0) liveDeficitCount++;
       if (row.shifts_needed > 0 && proj.afterHours >= row.target_hours) liveResolved++;
-      if (proj.afterHours >= resolveStaffMinHours(row, p.standard_monthly_hours)) liveMinMet++;
+      if (proj.afterHours >= resolveStaffMinHours(row, previewData.standard_monthly_hours)) liveMinMet++;
     }
 
-    const tc = p.tier_overview?.tier_staff_counts || { TIER_1: 0, TIER_2: 0, TIER_3: 0 };
-    const nextKpiHtml = isTierMode
-      ? `
-        <div class="deficit-kpi-card">
-          <span class="dk-label">เกณฑ์ขั้นต่ำเดือนนี้ (หักวันลาอัตโนมัติ)</span>
-          <strong class="dk-val is-teal">${p.standard_monthly_hours} ชม. (${baseMinShifts} เวร)</strong>
-          <small class="dk-sub">ครบขั้นต่ำสุทธิแล้ว ${liveMinMet} / ${eligibleStaff.length} คน</small>
-        </div>
-        <div class="deficit-kpi-card">
-          <span class="dk-label">สัดส่วนกลุ่มการขอเวร (D+N+OFF)</span>
-          <strong class="dk-val is-blue">${tc.TIER_1 || 0} / ${tc.TIER_2 || 0} / ${tc.TIER_3 || 0} คน</strong>
-          <small class="dk-sub">ขอน้อย ${tc.TIER_1 || 0} • กลาง ${tc.TIER_2 || 0} • มาก ${tc.TIER_3 || 0} คน</small>
-        </div>
-        <div class="deficit-kpi-card">
-          <span class="dk-label">กะที่เลือกเติม (ในกรอบวอร์ด 100%)</span>
-          <strong class="dk-val is-amber">+${selectedPlacements.length} กะ (OT ${selOt})</strong>
-          <small class="dk-sub">ปกติ ${selReg} • OT ${selOt} (D:${selD} / N:${selN})</small>
-        </div>
-        <div class="deficit-kpi-card">
-          <span class="dk-label">สมดุล D : N หลังเติม (±${maxSpread})</span>
-          <strong class="dk-val ${liveImbalanced === 0 ? 'is-green' : 'is-red'}">${liveImbalanced === 0 ? 'สมดุลครบทุกคน' : `เกินกรอบ ${liveImbalanced} คน`}</strong>
-          <small class="dk-sub">เกณฑ์เหมาะสม ≤ ±${idealSpread} เวร (ผ่อนผัน ±${maxSpread})</small>
-        </div>
-      `
-      : `
-        <div class="deficit-kpi-card">
-          <span class="dk-label">เกณฑ์ชั่วโมงทำงานเดือนนี้</span>
-          <strong class="dk-val is-teal">${p.standard_monthly_hours} ชม.</strong>
-          <small class="dk-sub">(${p.days_in_month} วัน − หยุด ${p.weekend_and_holiday_count} วัน) × ${p.std_hours_per_day} ชม.</small>
-        </div>
-        <div class="deficit-kpi-card">
-          <span class="dk-label">บุคลากรชั่วโมงไม่ครบเกณฑ์</span>
-          <strong class="dk-val ${liveDeficitCount > 0 ? 'is-amber' : 'is-green'}">${liveDeficitCount} / ${eligibleStaff.length} คน</strong>
-          <small class="dk-sub">เติมครบพอดีเกณฑ์แล้ว ${liveResolved} คน</small>
-        </div>
-        <div class="deficit-kpi-card">
-          <span class="dk-label">กะที่เลือกเติมลงตาราง</span>
-          <strong class="dk-val is-blue">+${selectedPlacements.length} กะ (+${selHours} ชม.)</strong>
-          <small class="dk-sub">เวร D: ${selD} • เวร N: ${selN}${selPartial > 0 ? ` • กะสั้น: ${selPartial}` : ''}</small>
-        </div>
-        <div class="deficit-kpi-card">
-          <span class="dk-label">สมดุล D : N หลังเติม (±${maxSpread})</span>
-          <strong class="dk-val ${liveImbalanced === 0 ? 'is-green' : 'is-red'}">${liveImbalanced === 0 ? 'สมดุลครบทุกคน' : `เกินกรอบ ${liveImbalanced} คน`}</strong>
-          <small class="dk-sub">เกณฑ์เหมาะสม ≤ ±${idealSpread} เวร (ผ่อนผัน ±${maxSpread})</small>
-        </div>
-      `;
+    const nextKpiHtml = buildDeficitKpiHtml({
+      p: previewData, isTierMode, baseMinShifts, liveMinMet, eligibleCount: eligibleStaff.length,
+      selectedCount: selectedPlacements.length, selOt, selReg, selD, selN, selHours, selPartial,
+      maxSpread, idealSpread, liveImbalanced, liveDeficitCount, liveResolved
+    });
+    if (nextKpiHtml !== lastKpiHtml) { kpiEl.innerHTML = nextKpiHtml; lastKpiHtml = nextKpiHtml; }
 
-    if (nextKpiHtml !== lastKpiHtml) {
-      kpiEl.innerHTML = nextKpiHtml;
-      lastKpiHtml = nextKpiHtml;
-    }
-
-    const visibleRows = onlyShortfall
-      ? eligibleStaff.filter(r => r.shifts_needed > 0)
-      : eligibleStaff;
-
+    const visibleRows = onlyShortfall ? eligibleStaff.filter(r => r.shifts_needed > 0) : eligibleStaff;
     if (selectAllEl) {
       const selectableRows = visibleRows.filter(r => (r.proposed_shifts || []).length > 0);
-      const allChecked = selectableRows.length > 0 && selectableRows.every(r => staffEnabledMap[r.staff_id] !== false);
-      selectAllEl.checked = allChecked;
+      selectAllEl.checked = selectableRows.length > 0 && selectableRows.every(r => staffEnabledMap[r.staff_id] !== false);
       selectAllEl.disabled = selectableRows.length === 0;
     }
 
     let nextTbodyHtml = '';
     if (visibleRows.length === 0) {
-      const modeDesc = isTierMode
-        ? 'โควตาเวรตามขั้นบันไดคำขอ'
-        : (p.options.target_mode === 'QUOTA_SHIFTS' ? 'โควตากะปกติ' : `${p.standard_monthly_hours} ชม.`);
-      nextTbodyHtml = `
-        <tr>
-          <td colspan="7" style="text-align:center; padding:32px 16px; color:#15803d; font-weight:600;">
-            บุคลากรทุกคนในแผนกนี้มีเวรครบตามเกณฑ์เป้าหมาย (${modeDesc}) แล้ว
-            <div style="font-size:12px; font-weight:400; color:#64748b; margin-top:4px;">หากต้องการตรวจดูสมดุลเวร D : N และยอดคำขอของทุกคน ให้เอาเครื่องหมาย "แสดงเฉพาะคนที่ต้องเติมกะ" ออก</div>
-          </td>
-        </tr>
-      `;
+      const modeDesc = isTierMode ? 'โควตาเวรตามขั้นบันไดคำขอ' : (previewData.options.target_mode === 'QUOTA_SHIFTS' ? 'โควตากะปกติ' : `${previewData.standard_monthly_hours} ชม.`);
+      nextTbodyHtml = `<tr><td colspan="7" class="u-text-align-center-91a8 u-padding-32px-16px-e548 u-color-hex-15803d-4a12 u-font-weight-600-eed0">บุคลากรทุกคนในแผนกนี้มีเวรครบตามเกณฑ์เป้าหมาย (${modeDesc}) แล้ว<div class="u-font-size-12px-6cb2 u-font-weight-400-7e3a u-color-hex-64748b-0640 u-margin-top-4px-96ad">หากต้องการตรวจดูสมดุลเวร D : N และยอดคำขอของทุกคน ให้เอาเครื่องหมาย "แสดงเฉพาะคนที่ต้องเติมกะ" ออก</div></td></tr>`;
     } else {
-      nextTbodyHtml = visibleRows.map(row => {
-        const proj = computeStaffLiveProjection(row);
-        const hasChips = Array.isArray(row.proposed_shifts) && row.proposed_shifts.length > 0;
-        const isRowChecked = hasChips && staffEnabledMap[row.staff_id] !== false;
-        const beforeBadge = getFairnessBadgeMeta(row.before_dn_diff, idealSpread, maxSpread, row.is_day_only);
-        const afterBadge = getFairnessBadgeMeta(proj.afterDiff, idealSpread, maxSpread, row.is_day_only);
-        const roleCls = row.staff_type === 'RN' ? 'rn' : 'pn';
-
-        const rt = row.request_tier || null;
-        const tierPillHtml = rt
-          ? `<span class="dtier-staff-pill t${rt.tier_index || 1}" title="ขอเวรรวม ${rt.request_count_total} วัน (D:${rt.request_count_d}, N:${rt.request_count_n}, OFF:${rt.request_count_off}) • เป้าหมาย ${rt.target_shifts} เวร">ขอ ${rt.request_count_total} วัน (T${rt.tier_index})</span>`
-          : '';
-        const leaveSubHtml = (rt && rt.leave_days > 0)
-          ? `<div class="dtier-leave-note">ลาตามสิทธิ์ ${rt.leave_days} วัน (−${rt.leave_deduction_hours} ชม. ➔ ขั้นต่ำ ${rt.personal_min_shifts} เวร)</div>`
-          : '';
-
-        const hist = row.history || { prev_d: 0, prev_n: 0, prev_diff: 0, night_comp_credit: 0 };
-        const histText = (hist.prev_d + hist.prev_n) > 0
-          ? `D ${hist.prev_d} : N ${hist.prev_n}`
-          : 'ไม่มีประวัติ';
-        const compTag = hist.night_comp_credit >= 8
-          ? '<div class="deficit-comp-tag is-plus" title="เดือนก่อนรับเวรเช้ามากกว่าค่าเฉลี่ยกลุ่ม — เดือนนี้ได้คิวเวร N ชดเชยก่อน">+คิวชดเชย N</div>'
-          : (hist.night_comp_credit <= -8
-            ? '<div class="deficit-comp-tag is-minus" title="เดือนก่อนได้เวร N มากกว่าค่าเฉลี่ยกลุ่ม">เดือนก่อน N เยอะ</div>'
-            : '');
-
-        const minShifts = Number(row.personal_min_shifts ?? baseMinShifts);
-        const hoursOkAfter = isTierMode
-          ? proj.afterShifts >= minShifts
-          : proj.afterHours >= row.target_hours;
-
-        const hoursColHtml = isTierMode
-          ? `
-            <div class="deficit-hrs-flow">
-              <span class="dh-before">${row.before_shifts ?? (row.before_d + row.before_n)}</span>
-              <span class="dh-arrow">➔</span>
-              <strong class="dh-after ${hoursOkAfter ? 'is-ok' : 'is-short'}">${proj.afterShifts} เวร</strong>
-            </div>
-            <div class="deficit-hrs-target">เป้า ${row.target_shifts} เวร (${proj.afterHours} ชม.)</div>
-            ${proj.addOt > 0 ? `<div class="dtier-ot-line"><span class="dtier-ot-inline">OT ${proj.addOt}</span></div>` : ''}
-          `
-          : `
-            <div class="deficit-hrs-flow">
-              <span class="dh-before">${row.before_hours}</span>
-              <span class="dh-arrow">➔</span>
-              <strong class="dh-after ${hoursOkAfter ? 'is-ok' : 'is-short'}">${proj.afterHours}</strong>
-            </div>
-            <div class="deficit-hrs-target">เกณฑ์ ${row.target_hours} ชม.</div>
-          `;
-
-        const chipsHtml = hasChips
-          ? row.proposed_shifts.map(sh => {
-            const key = `${row.staff_id}_${sh.work_date}`;
-            const st = chipStateMap[key] || {
-              shift_code: sh.shift_code,
-              enabled: true,
-              hours: sh.hours || 12,
-              is_overtime: Boolean(sh.is_overtime),
-              is_partial_shift: Boolean(sh.is_partial_shift),
-              assigned_zone: sh.assigned_zone || ''
-            };
-            const activeCls = (isRowChecked && st.enabled) ? 'is-on' : 'is-off';
-            const isPartial = Boolean(st.is_partial_shift || sh.is_partial_shift);
-            const isOt = Boolean(st.is_overtime);
-            const shiftCls = isPartial ? 'is-partial' : (st.shift_code === 'N' ? 'is-n' : 'is-d');
-            const codeLabel = isPartial ? (st.assigned_zone || `D${st.hours || sh.hours}`) : st.shift_code;
-            const timeTxt = isPartial && (st.custom_start_time || sh.custom_start_time)
-              ? ` (${st.custom_start_time || sh.custom_start_time}–${st.custom_end_time || sh.custom_end_time} น.)`
-              : '';
-            const otHint = isOt ? ' [OT ในกรอบวอร์ด]' : '';
-            const tip = `${deps.formatDMY(sh.work_date)} • กะ ${codeLabel}${otHint}${timeTxt} • ${sh.reason_th || ''}`;
-            const otBadgeBtn = isPartial
-              ? ''
-              : `<button type="button" class="dsc-ot-btn ${isOt ? 'is-ot-on' : ''}" data-chip-ot="${esc(key)}" title="คลิกเพื่อสลับสถานะเวรปกติ ↔ เวร OT ในกรอบวอร์ด">${isOt ? 'OT' : 'ปกติ'}</button>`;
-
-            return `
-              <span class="deficit-shift-chip ${shiftCls} ${isOt ? 'has-ot' : ''} ${activeCls}" title="${esc(tip)}">
-                <button type="button" class="dsc-toggle" data-chip-toggle="${esc(key)}">
-                  <span class="dsc-date">${esc(formatShortDate(sh.work_date))}</span>
-                  <strong class="dsc-code">${esc(codeLabel)}</strong>
-                </button>
-                ${isTierMode ? otBadgeBtn : ''}
-                ${(row.is_day_only || isPartial) ? '' : `<button type="button" class="dsc-flip" data-chip-flip="${esc(key)}" title="สลับกะ D ↔ N">⇄</button>`}
-              </span>
-            `;
-          }).join('')
-          : (row.skipped_by_headcount_policy
-            ? '<span class="deficit-ok-note">ข้ามตามนโยบายไม่นับอัตรากำลัง (จัดมือเอง)</span>'
-            : (row.shifts_needed > 0
-              ? `<span class="deficit-empty-note">${esc(row.unfilled_reason || 'ไม่พบวันว่างที่ผ่านกฎความปลอดภัยและโควตาแผนก')}</span>`
-              : '<span class="deficit-ok-note">ครบตามโควตาเป้าหมายแล้ว</span>'));
-
-        const unfilledNote = (row.unfilled_shifts_count > 0 && hasChips)
-          ? `<div class="deficit-unfilled-warn">เติมได้ไม่ถึงเพดานอีก ${row.unfilled_shifts_count} กะ (${esc(row.unfilled_reason)})</div>`
-          : '';
-
-        return `
-          <tr class="${row.shifts_needed > 0 ? 'is-deficit-row' : 'is-ok-row'} ${!isRowChecked && hasChips ? 'is-unchecked' : ''}">
-            <td style="text-align:center;">
-              <input type="checkbox" class="deficit-row-check" data-staff-check="${esc(row.staff_id)}" ${isRowChecked ? 'checked' : ''} ${hasChips ? '' : 'disabled'} />
-            </td>
-            <td>
-              <div class="deficit-staff-name">
-                <span class="deficit-role-tag ${roleCls}">${esc(row.staff_type)}</span>
-                <strong>${esc(row.full_name)}</strong>${window.SmartNurseUI?.renderClinicalLadderIconHtml?.(row.clinical_ladder, 13, 'head-nurse-crown-mark') || ''}
-              </div>
-              <div class="deficit-staff-sub">
-                <span>${esc(window.SmartNurseUI?.getClinicalLadderShortLabel?.(row.clinical_ladder) || row.clinical_ladder || '')}${rt ? ` • D:${rt.request_count_d} N:${rt.request_count_n} OFF:${rt.request_count_off}` : ''}${row.pending_hours_counted > 0 ? ` • ค้างอนุมัติ +${row.pending_hours_counted} ชม.` : ''}</span>
-                ${tierPillHtml}
-              </div>
-              ${leaveSubHtml}
-            </td>
-            <td style="text-align:center;">
-              <input type="checkbox" class="deficit-dayonly-check" data-dayonly-staff="${esc(row.staff_id)}" ${dayOnlySet.has(row.staff_id) || row.is_day_only ? 'checked' : ''} title="ติ๊กเพื่อให้ระบบเติมเฉพาะเวรเช้า D เท่านั้น และยกเว้นเกณฑ์สมดุล D:N" />
-            </td>
-            <td style="text-align:center;">
-              <div class="deficit-hist-val">${esc(histText)}</div>
-              ${compTag}
-            </td>
-            <td style="text-align:center;">
-              ${hoursColHtml}
-            </td>
-            <td style="text-align:center;">
-              <div class="deficit-dn-flow">
-                <span>${row.before_d}:${row.before_n}</span>
-                <span class="deficit-dn-pill ${beforeBadge.cls}">${esc(beforeBadge.text)}</span>
-                <span class="dh-arrow">➔</span>
-                <strong>${proj.afterD}:${proj.afterN}</strong>
-                <span class="deficit-dn-pill ${afterBadge.cls}">${esc(afterBadge.text)}</span>
-              </div>
-            </td>
-            <td>
-              <div class="deficit-chips-wrap">${chipsHtml}</div>
-              ${unfilledNote}
-            </td>
-          </tr>
-        `;
-      }).join('');
+      nextTbodyHtml = visibleRows.map(row => buildDeficitPreviewRowHtml(row, { esc, isTierMode, idealSpread, maxSpread, baseMinShifts })).join('');
     }
-    if (nextTbodyHtml !== lastTbodyHtml) {
-      tbody.innerHTML = nextTbodyHtml;
-      lastTbodyHtml = nextTbodyHtml;
-    }
+    if (nextTbodyHtml !== lastTbodyHtml) { tbody.innerHTML = nextTbodyHtml; lastTbodyHtml = nextTbodyHtml; }
 
     if (applyBtn) {
       const nextDisabled = loading || !canApplyNow || selectedPlacements.length === 0;
       const otSuffix = selOt > 0 ? ` • รวม OT ${selOt} กะ` : '';
-      const nextApplyTxt = selectedPlacements.length > 0
-        ? `ยืนยันเติมกะที่เลือก (${selectedPlacements.length} กะ${otSuffix} ➔ Draft)`
-        : 'ไม่มีกะที่เลือกเติม';
+      const nextApplyTxt = selectedPlacements.length > 0 ? `ยืนยันเติมกะที่เลือก (${selectedPlacements.length} กะ${otSuffix} ➔ Draft)` : 'ไม่มีกะที่เลือกเติม';
       if (applyBtn.disabled !== nextDisabled) applyBtn.disabled = nextDisabled;
       if (applyBtn.textContent !== nextApplyTxt) applyBtn.textContent = nextApplyTxt;
     }
-
     if (undoBtn) {
-      const existingAuto = Number(p.summary?.existing_autofill_cells_count || 0);
+      const existingAuto = Number(previewData.summary?.existing_autofill_cells_count || 0);
       const nextUndoDisp = existingAuto > 0 ? 'inline-flex' : 'none';
       const nextUndoTxt = `ยกเลิกเวรที่เติมอัตโนมัติ (Undo ${existingAuto} ช่อง)`;
       if (undoBtn.style.display !== nextUndoDisp) undoBtn.style.display = nextUndoDisp;
@@ -589,9 +514,9 @@
 
   async function fetchPreview({ persistDayOnly = false, autoFitWardQuota = false } = {}) {
     if (!deps) return;
-    const st = deps.getState();
-    const unitId = st.currentUnitId;
-    const monthStr = st.currentMonth;
+    const appState = deps.getState();
+    const unitId = appState.currentUnitId;
+    const monthStr = appState.currentMonth;
     if (!unitId || !monthStr) {
       deps.showToast('กรุณาเลือกแผนกและเดือนที่ต้องการตรวจสอบก่อน', 'error');
       return;
@@ -607,7 +532,7 @@
 
     if (!lastPreview && tbody) {
       lastTbodyHtml = '';
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:28px; color:#64748b;">กำลังวิเคราะห์ยอดการขอเวร วันลาตามสิทธิ์ ขั้นบันได OT และสมดุล D:N...</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="u-text-align-center-91a8 u-padding-28px-6091 u-color-hex-64748b-0640">กำลังวิเคราะห์ยอดการขอเวร วันลาตามสิทธิ์ ขั้นบันได OT และสมดุล D:N...</td></tr>';
     }
 
     const slowTimer = setTimeout(() => {
@@ -655,7 +580,7 @@
       if (reqSeq !== previewRequestSeq) return;
       if (!lastPreview && tbody) {
         lastTbodyHtml = '';
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:24px; color:#dc2626;">เกิดข้อผิดพลาด: ${deps.esc(err.message)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="u-text-align-center-91a8 u-padding-24px-ddaf u-color-hex-dc2626-2056">เกิดข้อผิดพลาด: ${deps.esc(err.message)}</td></tr>`;
       }
       deps.showToast(`⛔ ${err.message}`, 'error');
     } finally {
@@ -683,8 +608,8 @@
         method: 'PUT',
         body: JSON.stringify({ policy })
       });
-      const st = deps.getState();
-      if (st && res.policy) st.fairTierPolicy = res.policy;
+      const appState = deps.getState();
+      if (appState && res.policy) appState.fairTierPolicy = res.policy;
       hydrateTierInputsFromPolicy(res.policy);
       deps.showToast('บันทึกค่าเริ่มต้นขั้นบันไดการขอเวรเรียบร้อยแล้ว', 'success');
       fetchPreview();
@@ -702,7 +627,7 @@
       deps.showToast('กรุณาเลือกอย่างน้อย 1 กะที่ต้องการเติมลงตาราง', 'error');
       return;
     }
-    const st = deps.getState();
+    const appState = deps.getState();
     const applyBtn = document.getElementById('btn-deficit-apply');
     loading = true;
     if (applyBtn) {
@@ -714,20 +639,20 @@
       const res = await deps.api('/api/roster/deficit-fill/apply', {
         method: 'POST',
         body: JSON.stringify({
-          unitId: st.currentUnitId,
-          month: st.currentMonth,
+          unitId: appState.currentUnitId,
+          month: appState.currentMonth,
           placements,
           dayOnlyStaffIds: Array.from(dayOnlySet)
         })
       });
 
-      const r = res.result || {};
-      const otCount = (r.appliedItems || []).filter(x => x.is_overtime).length;
-      const parts = [`เติมกะลงตาราง Draft สำเร็จ ${r.appliedCount || 0} กะ${otCount > 0 ? ` (เป็น OT ในกรอบวอร์ด ${otCount} กะ)` : ''}`];
-      if (r.skippedOccupiedCount > 0) parts.push(`ข้ามช่องที่มีเวรเดิม ${r.skippedOccupiedCount} ช่อง`);
-      if (r.skippedRuleConflictCount > 0) parts.push(`ข้ามช่องที่ติดกฎความปลอดภัย/โควตา ${r.skippedRuleConflictCount} ช่อง`);
+      const applyResult = res.result || {};
+      const otCount = (applyResult.appliedItems || []).filter(x => x.is_overtime).length;
+      const parts = [`เติมกะลงตาราง Draft สำเร็จ ${applyResult.appliedCount || 0} กะ${otCount > 0 ? ` (เป็น OT ในกรอบวอร์ด ${otCount} กะ)` : ''}`];
+      if (applyResult.skippedOccupiedCount > 0) parts.push(`ข้ามช่องที่มีเวรเดิม ${applyResult.skippedOccupiedCount} ช่อง`);
+      if (applyResult.skippedRuleConflictCount > 0) parts.push(`ข้ามช่องที่ติดกฎความปลอดภัย/โควตา ${applyResult.skippedRuleConflictCount} ช่อง`);
 
-      deps.showToast(parts.join(' • '), r.skippedRuleConflictCount > 0 ? 'warn' : 'success');
+      deps.showToast(parts.join(' • '), applyResult.skippedRuleConflictCount > 0 ? 'warn' : 'success');
       if (typeof deps.onRosterUpdated === 'function') {
         deps.onRosterUpdated(res);
       }
@@ -780,12 +705,12 @@
 
   async function handleUndo() {
     if (!deps || loading) return;
-    const st = deps.getState();
+    const appState = deps.getState();
     const existingAuto = Number(lastPreview?.summary?.existing_autofill_cells_count || 0);
     if (existingAuto <= 0) return;
 
     const ok = await openUndoConfirmDialog({
-      monthLabel: deps.formatThaiMonthLabel(st.currentMonth),
+      monthLabel: deps.formatThaiMonthLabel(appState.currentMonth),
       count: existingAuto
     });
     if (!ok) return;
@@ -795,8 +720,8 @@
       const res = await deps.api('/api/roster/deficit-fill/undo', {
         method: 'POST',
         body: JSON.stringify({
-          unitId: st.currentUnitId,
-          month: st.currentMonth
+          unitId: appState.currentUnitId,
+          month: appState.currentMonth
         })
       });
       deps.showToast(`ยกเลิกกะที่ระบบเติมอัตโนมัติเรียบร้อยแล้ว ${res.removedCount || 0} ช่อง`, 'success');
@@ -815,13 +740,13 @@
   function openModal() {
     const modal = document.getElementById('modal-deficit-autofill');
     if (!modal) return;
-    const st = deps?.getState?.();
+    const appState = deps?.getState?.();
     if (!policyHydrated) {
-      hydrateTierInputsFromPolicy(st?.fairTierPolicy || getDefaultFairTierPolicy());
+      hydrateTierInputsFromPolicy(appState?.fairTierPolicy || getDefaultFairTierPolicy());
       policyHydrated = true;
     }
     updateTierPanelVisibility();
-    if (!lastPreview || lastPreview.unit?.unit_id !== st?.currentUnitId || lastPreview.month !== st?.currentMonth) {
+    if (!lastPreview || lastPreview.unit?.unit_id !== appState?.currentUnitId || lastPreview.month !== appState?.currentMonth) {
       lastPreview = null;
       lastKpiHtml = '';
       lastTbodyHtml = '';

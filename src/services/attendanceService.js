@@ -8,11 +8,9 @@
  */
 
 const zlib = require('zlib');
-const { MS_PER_DAY } = require('../config/rosterPolicy');
+const { MS_PER_DAY, SETTING_KEYS } = require('../config/rosterPolicy');
 const { getMonthDays, addDaysIso } = require('./rosterValidator');
 const { clampNum } = require('../utils/numberUtils');
-
-const POLICY_SETTING_KEY = 'attendance_master_policy';
 
 const DEFAULT_ATTENDANCE_POLICY = {
   // หมวด 1: เวลาผ่อนผัน (Grace Period) & หน้าต่างจับคู่สแกน
@@ -50,12 +48,12 @@ const DEFAULT_ATTENDANCE_POLICY = {
 const ATTENDANCE_POLICY_PRESETS = {
   HOSPITAL_STRICT: {
     name: 'เกณฑ์มาตรฐาน รพ.รัฐ (ขั้นบันได + ระงับลืมสแกน)',
-    description: 'ผ่อนผัน 15 นาที • สาย/ออกก่อนเกิน 30 นาที ตัดค่าอาหาร+หัก 25% เกิน 120 นาที หัก 50% • ลืมสแกนระงับรอหัวหน้ายืนยัน โควตา 3 ครั้ง/เดือน เกินโควตาหัก 50%',
+    description: `ผ่อนผัน ${DEFAULT_ATTENDANCE_POLICY.grace_late_minutes} นาที • สาย/ออกก่อนเกิน ${DEFAULT_ATTENDANCE_POLICY.tier1_threshold_mins} นาที ตัดค่าอาหาร+หัก ${DEFAULT_ATTENDANCE_POLICY.tier1_deduct_pct}% เกิน ${DEFAULT_ATTENDANCE_POLICY.tier2_threshold_mins} นาที หัก ${DEFAULT_ATTENDANCE_POLICY.tier2_deduct_pct}% • ลืมสแกนระงับรอหัวหน้ายืนยัน โควตา ${DEFAULT_ATTENDANCE_POLICY.max_waived_forgot_per_month} ครั้ง/เดือน เกินโควตาหัก ${DEFAULT_ATTENDANCE_POLICY.over_quota_deduct_pct}%`,
     policy: { ...DEFAULT_ATTENDANCE_POLICY }
   },
   PRO_RATA_FAIR: {
     name: 'เกณฑ์หักตามสัดส่วนนาทีจริง (Pro-Rata)',
-    description: 'ผ่อนผัน 15 นาที • หักค่าเวรตามสัดส่วนนาทีที่ขาดจริงเทียบชั่วโมงกะ • ลืมสแกนระงับรอหัวหน้ายืนยัน โควตา 3 ครั้ง/เดือน',
+    description: `ผ่อนผัน ${DEFAULT_ATTENDANCE_POLICY.grace_late_minutes} นาที • หักค่าเวรตามสัดส่วนนาทีที่ขาดจริงเทียบชั่วโมงกะ • ลืมสแกนระงับรอหัวหน้ายืนยัน โควตา ${DEFAULT_ATTENDANCE_POLICY.max_waived_forgot_per_month} ครั้ง/เดือน`,
     policy: {
       ...DEFAULT_ATTENDANCE_POLICY,
       late_deduction_mode: 'PRO_RATA_MINUTE',
@@ -66,7 +64,7 @@ const ATTENDANCE_POLICY_PRESETS = {
   },
   TRACK_ONLY: {
     name: 'โหมดติดตามสถิติ (หัวหน้าพิจารณาหักรายกะ)',
-    description: 'ผ่อนผัน 15 นาที • ไม่หักสายอัตโนมัติ (โชว์ยอดนาทีสายให้หัวหน้าตัดสินใจ) • ลืมสแกนระงับรอหัวหน้ายืนยัน โควตา 3 ครั้ง/เดือน (แจ้งเตือนเมื่อเกิน)',
+    description: `ผ่อนผัน ${DEFAULT_ATTENDANCE_POLICY.grace_late_minutes} นาที • ไม่หักสายอัตโนมัติ (โชว์ยอดนาทีสายให้หัวหน้าตัดสินใจ) • ลืมสแกนระงับรอหัวหน้ายืนยัน โควตา ${DEFAULT_ATTENDANCE_POLICY.max_waived_forgot_per_month} ครั้ง/เดือน (แจ้งเตือนเมื่อเกิน)`,
     policy: {
       ...DEFAULT_ATTENDANCE_POLICY,
       late_deduction_mode: 'NONE',
@@ -125,7 +123,7 @@ function loadAttendancePolicy(storage) {
   if (!storage || typeof storage.getSetting !== 'function') {
     return normalizeAttendancePolicy({});
   }
-  const rawStr = storage.getSetting(POLICY_SETTING_KEY, '');
+  const rawStr = storage.getSetting(SETTING_KEYS.ATTENDANCE_MASTER_POLICY, '');
   if (!rawStr) return normalizeAttendancePolicy({});
   try {
     return normalizeAttendancePolicy(JSON.parse(rawStr));
@@ -137,7 +135,7 @@ function loadAttendancePolicy(storage) {
 function saveAttendancePolicy(storage, payload) {
   const normalized = normalizeAttendancePolicy(payload);
   if (storage && typeof storage.setSetting === 'function') {
-    storage.setSetting(POLICY_SETTING_KEY, JSON.stringify(normalized));
+    storage.setSetting(SETTING_KEYS.ATTENDANCE_MASTER_POLICY, JSON.stringify(normalized));
   }
   return normalized;
 }
@@ -259,17 +257,17 @@ function parseExcelSerialToThaiDateTime(serialVal) {
   const utcMs = Date.UTC(1899, 11, 30) + days * MS_PER_DAY + Math.round(frac * MS_PER_DAY);
   const dt = new Date(utcMs);
   if (Number.isNaN(dt.getTime())) return null;
-  let y = dt.getUTCFullYear();
-  if (y >= 2400) y -= 543; // แปลงปี พ.ศ. ที่ฝังใน Serial Date ของเครื่องสแกนไทยเป็น ค.ศ.
-  if (y < 2000 || y > 2100) return null;
-  const mm = pad2(dt.getUTCMonth() + 1);
-  const dd = pad2(dt.getUTCDate());
-  const hh = pad2(dt.getUTCHours());
-  const mi = pad2(dt.getUTCMinutes());
-  const ss = pad2(dt.getUTCSeconds());
+  let yearNum = dt.getUTCFullYear();
+  if (yearNum >= 2400) yearNum -= 543; // แปลงปี พ.ศ. ที่ฝังใน Serial Date ของเครื่องสแกนไทยเป็น ค.ศ.
+  if (yearNum < 2000 || yearNum > 2100) return null;
+  const monthPad = pad2(dt.getUTCMonth() + 1);
+  const dayPad = pad2(dt.getUTCDate());
+  const hoursPad = pad2(dt.getUTCHours());
+  const minuteVal = pad2(dt.getUTCMinutes());
+  const secondsPad = pad2(dt.getUTCSeconds());
   return {
-    punch_date: `${y}-${mm}-${dd}`,
-    punch_at: `${y}-${mm}-${dd} ${hh}:${mi}:${ss}`
+    punch_date: `${yearNum}-${monthPad}-${dayPad}`,
+    punch_at: `${yearNum}-${monthPad}-${dayPad} ${hoursPad}:${minuteVal}:${secondsPad}`
   };
 }
 
@@ -286,17 +284,17 @@ function parseDateTimeValue(rawVal) {
   // 2. ISO / YYYY-MM-DD HH:mm(:ss)
   const isoM = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (isoM) {
-    let y = Number(isoM[1]);
-    if (y >= 2400) y -= 543;
-    const mo = Number(isoM[2]);
-    const da = Number(isoM[3]);
-    const hh = Number(isoM[4] || 0);
-    const mi = Number(isoM[5] || 0);
-    const ss = Number(isoM[6] || 0);
-    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+    let yearNum = Number(isoM[1]);
+    if (yearNum >= 2400) yearNum -= 543;
+    const monthPart = Number(isoM[2]);
+    const dayPart = Number(isoM[3]);
+    const hoursPad = Number(isoM[4] || 0);
+    const minuteVal = Number(isoM[5] || 0);
+    const secondsPad = Number(isoM[6] || 0);
+    if (yearNum >= 2000 && yearNum <= 2100 && monthPart >= 1 && monthPart <= 12 && dayPart >= 1 && dayPart <= 31) {
       return {
-        punch_date: `${y}-${pad2(mo)}-${pad2(da)}`,
-        punch_at: `${y}-${pad2(mo)}-${pad2(da)} ${pad2(hh)}:${pad2(mi)}:${pad2(ss)}`
+        punch_date: `${yearNum}-${pad2(monthPart)}-${pad2(dayPart)}`,
+        punch_at: `${yearNum}-${pad2(monthPart)}-${pad2(dayPart)} ${pad2(hoursPad)}:${pad2(minuteVal)}:${pad2(secondsPad)}`
       };
     }
   }
@@ -306,22 +304,22 @@ function parseDateTimeValue(rawVal) {
   if (dmyM) {
     let a = Number(dmyM[1]);
     let b = Number(dmyM[2]);
-    let y = Number(dmyM[3]);
-    if (y >= 2400) y -= 543;
-    let dd = a;
-    let mo = b;
+    let yearNum = Number(dmyM[3]);
+    if (yearNum >= 2400) yearNum -= 543;
+    let dayPad = a;
+    let monthPart = b;
     // ถ้าตัวหลัง > 12 แสดงว่าเป็น MM/DD/YYYY
     if (b > 12 && a <= 12) {
-      mo = a;
-      dd = b;
+      monthPart = a;
+      dayPad = b;
     }
-    const hh = Number(dmyM[4] || 0);
-    const mi = Number(dmyM[5] || 0);
-    const ss = Number(dmyM[6] || 0);
-    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && dd >= 1 && dd <= 31) {
+    const hoursPad = Number(dmyM[4] || 0);
+    const minuteVal = Number(dmyM[5] || 0);
+    const secondsPad = Number(dmyM[6] || 0);
+    if (yearNum >= 2000 && yearNum <= 2100 && monthPart >= 1 && monthPart <= 12 && dayPad >= 1 && dayPad <= 31) {
       return {
-        punch_date: `${y}-${pad2(mo)}-${pad2(dd)}`,
-        punch_at: `${y}-${pad2(mo)}-${pad2(dd)} ${pad2(hh)}:${pad2(mi)}:${pad2(ss)}`
+        punch_date: `${yearNum}-${pad2(monthPart)}-${pad2(dayPad)}`,
+        punch_at: `${yearNum}-${pad2(monthPart)}-${pad2(dayPad)} ${pad2(hoursPad)}:${pad2(minuteVal)}:${pad2(secondsPad)}`
       };
     }
   }
@@ -331,15 +329,15 @@ function parseDateTimeValue(rawVal) {
 
 function normalizeSapId(rawVal) {
   if (rawVal === null || rawVal === undefined) return '';
-  let s = String(rawVal).trim();
-  if (/^\d+\.0+$/.test(s)) s = s.replace(/\.0+$/, '');
-  return s.replace(/\s+/g, '');
+  let strVal = String(rawVal).trim();
+  if (/^\d+\.0+$/.test(strVal)) strVal = strVal.replace(/\.0+$/, '');
+  return strVal.replace(/\s+/g, '');
 }
 
 function normalizeDirection(rawVal) {
-  const s = String(rawVal || '').trim().toUpperCase();
-  if (!s) return 'IN';
-  if (s === 'OUT' || s.includes('OUT') || s.includes('ออก') || s === 'O' || s === '1' || s === 'C/OUT') {
+  const strVal = String(rawVal || '').trim().toUpperCase();
+  if (!strVal) return 'IN';
+  if (strVal === 'OUT' || strVal.includes('OUT') || strVal.includes('ออก') || strVal === 'O' || strVal === '1' || strVal === 'C/OUT') {
     return 'OUT';
   }
   return 'IN';
@@ -348,17 +346,17 @@ function normalizeDirection(rawVal) {
 function detectColumnIndices(headerRow) {
   const map = { dmy: -1, status: -1, sap: -1, name: -1, dep: -1 };
   for (let i = 0; i < headerRow.length; i++) {
-    const h = String(headerRow[i] || '').trim().toUpperCase();
-    if (!h) continue;
-    if (map.dmy < 0 && (h === 'DMY' || h.includes('DATE') || h.includes('TIME') || h.includes('วันที่') || h.includes('เวลา'))) {
+    const hourNum = String(headerRow[i] || '').trim().toUpperCase();
+    if (!hourNum) continue;
+    if (map.dmy < 0 && (hourNum === 'DMY' || hourNum.includes('DATE') || hourNum.includes('TIME') || hourNum.includes('วันที่') || hourNum.includes('เวลา'))) {
       map.dmy = i;
-    } else if (map.status < 0 && (h === 'STATUS' || h.includes('IN/OUT') || h.includes('TYPE') || h.includes('สถานะ') || h === 'DIRECTION')) {
+    } else if (map.status < 0 && (hourNum === 'STATUS' || hourNum.includes('IN/OUT') || hourNum.includes('TYPE') || hourNum.includes('สถานะ') || hourNum === 'DIRECTION')) {
       map.status = i;
-    } else if (map.sap < 0 && (h.includes('SAP') || h.includes('EMP') || h.includes('ID') || h.includes('รหัส'))) {
+    } else if (map.sap < 0 && (hourNum.includes('SAP') || hourNum.includes('EMP') || hourNum.includes('ID') || hourNum.includes('รหัส'))) {
       map.sap = i;
-    } else if (map.name < 0 && (h.includes('NAME') || h.includes('ชื่อ'))) {
+    } else if (map.name < 0 && (hourNum.includes('NAME') || hourNum.includes('ชื่อ'))) {
       map.name = i;
-    } else if (map.dep < 0 && (h === 'DEP' || h.includes('DEPT') || h.includes('UNIT') || h.includes('WARD') || h.includes('แผนก') || h.includes('หน่วยงาน'))) {
+    } else if (map.dep < 0 && (hourNum === 'DEP' || hourNum.includes('DEPT') || hourNum.includes('UNIT') || hourNum.includes('WARD') || hourNum.includes('แผนก') || hourNum.includes('หน่วยงาน'))) {
       map.dep = i;
     }
   }
@@ -479,9 +477,9 @@ function parseBiometricBuffer(buf, filename = '') {
   const punches = [];
   let skippedInvalidRows = 0;
   for (let i = startIdx; i < rows.length; i++) {
-    const r = rows[i];
-    const dt = parseDateTimeValue(r[colMap.dmy]);
-    const sapId = normalizeSapId(r[colMap.sap]);
+    const rowItem = rows[i];
+    const dt = parseDateTimeValue(rowItem[colMap.dmy]);
+    const sapId = normalizeSapId(rowItem[colMap.sap]);
     if (!dt || !sapId) {
       skippedInvalidRows++;
       continue;
@@ -490,9 +488,9 @@ function parseBiometricBuffer(buf, filename = '') {
       sap_id: sapId,
       punch_at: dt.punch_at,
       punch_date: dt.punch_date,
-      direction: normalizeDirection(r[colMap.status]),
-      raw_name: String(r[colMap.name] || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim(),
-      raw_dep: String(r[colMap.dep] || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()
+      direction: normalizeDirection(rowItem[colMap.status]),
+      raw_name: String(rowItem[colMap.name] || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim(),
+      raw_dep: String(rowItem[colMap.dep] || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()
     });
   }
 
@@ -515,9 +513,9 @@ function computeShiftScheduledPay({ staff, cell, def, compPolicy, mealGroupMap, 
   let shiftHours = Number(def.hours_count || 12);
   const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (hmRe.test(String(cell.custom_start_time || '')) && hmRe.test(String(cell.custom_end_time || ''))) {
-    const [sh, sm] = String(cell.custom_start_time).split(':').map(Number);
-    const [eh, em] = String(cell.custom_end_time).split(':').map(Number);
-    let mins = (eh * 60 + em) - (sh * 60 + sm);
+    const [startHourNum, startMinNum] = String(cell.custom_start_time).split(':').map(Number);
+    const [endHourNum, endMinNum] = String(cell.custom_end_time).split(':').map(Number);
+    let mins = (endHourNum * 60 + endMinNum) - (startHourNum * 60 + startMinNum);
     if (mins <= 0) mins += 24 * 60;
     shiftHours = Math.round((mins / 60) * 100) / 100;
   }
@@ -580,8 +578,8 @@ function computeShiftScheduledPay({ staff, cell, def, compPolicy, mealGroupMap, 
 
 function thaiDateTimeToMs(dateTimeStr) {
   if (!dateTimeStr) return NaN;
-  const s = String(dateTimeStr).trim();
-  const iso = s.includes('T') ? s : s.replace(' ', 'T');
+  const strVal = String(dateTimeStr).trim();
+  const iso = strVal.includes('T') ? strVal : strVal.replace(' ', 'T');
   const withTz = /([+-]\d{2}:\d{2}|Z)$/i.test(iso) ? iso : `${iso}+07:00`;
   return new Date(withTz).getTime();
 }
@@ -595,10 +593,10 @@ function getShiftWindowMs(workDate, cell, def) {
     ? String(cell.custom_end_time)
     : (hmRe.test(String(def.end_time || '')) ? String(def.end_time) : (cell.shift_code === 'N' ? '07:00' : '19:00'));
 
-  const [sh, sm] = startHm.split(':').map(Number);
-  const [eh, em] = endHm.split(':').map(Number);
+  const [startHourNum, startMinNum] = startHm.split(':').map(Number);
+  const [endHourNum, endMinNum] = endHm.split(':').map(Number);
   const startMs = thaiDateTimeToMs(`${workDate} ${startHm}:00`);
-  const crossesMidnight = Boolean(def.is_overnight) || (eh * 60 + em) <= (sh * 60 + sm);
+  const crossesMidnight = Boolean(def.is_overnight) || (endHourNum * 60 + endMinNum) <= (startHourNum * 60 + startMinNum);
   const endDate = crossesMidnight ? addDaysIso(workDate, 1) : workDate;
   const endMs = thaiDateTimeToMs(`${endDate} ${endHm}:00`);
 
@@ -1388,16 +1386,11 @@ function reconcileUnitAttendance({
 }
 
 module.exports = {
-  POLICY_SETTING_KEY,
-  DEFAULT_ATTENDANCE_POLICY,
   ATTENDANCE_POLICY_PRESETS,
-  normalizeAttendancePolicy,
   loadAttendancePolicy,
   saveAttendancePolicy,
   parseBiometricBuffer,
   parseXlsxRows,
   parseCsvLine,
-  computeShiftScheduledPay,
-  computeLateEarlyDeduction,
   reconcileUnitAttendance
 };

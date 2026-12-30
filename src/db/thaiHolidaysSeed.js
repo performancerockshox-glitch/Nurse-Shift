@@ -129,8 +129,8 @@ function parseThaiHolidaysIcs(icsText) {
     for (const line of lines) {
       if (line.startsWith('DTSTART')) {
         const val = (line.split(':').slice(1).join(':') || '').trim();
-        const m = val.match(/^(\d{4})(\d{2})(\d{2})/);
-        if (m) dateIso = `${m[1]}-${m[2]}-${m[3]}`;
+        const regexMatch = val.match(/^(\d{4})(\d{2})(\d{2})/);
+        if (regexMatch) dateIso = `${regexMatch[1]}-${regexMatch[2]}-${regexMatch[3]}`;
       } else if (line.startsWith('SUMMARY')) {
         summary = (line.split(':').slice(1).join(':') || '').trim()
           .replace(/\\,/g, ',')
