@@ -519,7 +519,7 @@ function renderActionPanel(iso) {
         <div style="font-size:13px; color:#0f172a;">
           สถานที่ปฏิบัติงาน: <strong>${esc(av.myUnitName || av.myUnitId)}</strong>
         </div>
-        <div style="font-size:12px; color:#475569;">เวรปกติ (ไม่นับ OT) • วอร์ดปลายทางเป็นผู้จ่ายงบตาม Cost Center</div>
+        <div style="font-size:12px; color:#475569;">นับเป็น OT • วอร์ดปลายทางเป็นผู้จ่ายงบตาม Cost Center</div>
       </div>
     `;
     bodyEl.innerHTML = html;
@@ -592,7 +592,7 @@ function renderActionPanel(iso) {
         html += `<div class="ap-cw-empty">ไม่มีเวรว่างข้ามวอร์ดที่ผ่านเกณฑ์ในวันที่ ${esc(formatDMY(iso))}</div>`;
       } else {
         html += `
-          <div class="ap-cw-hint">ลงเป็นเวรปกติไม่นับ OT • วอร์ดปลายทางจ่ายงบ • อนุมัติ 1 ขั้นตอนโดยหัวหน้าวอร์ดปลายทาง</div>
+          <div class="ap-cw-hint">นับเป็น OT • วอร์ดปลายทางจ่ายงบตาม Cost Center • อนุมัติ 1 ขั้นตอนโดยหัวหน้าวอร์ดปลายทาง</div>
           <div class="ap-cw-list">
             ${cwDayItems.map(item => {
               const isDef = item.urgency === 'DEFICIT';
@@ -609,7 +609,7 @@ function renderActionPanel(iso) {
                     <span style="color:#64748b;">• ${esc(item.staff_type)}: ${item.current_count}/${item.min_quota}-${item.max_quota}</span>
                   </div>
                   <div class="cw-opp-tags">
-                    <span class="cw-tag is-normal">ปกติ (ไม่นับ OT)</span>
+                    <span class="cw-tag is-normal">นับเป็น OT</span>
                     ${item.will_replace_home_off ? '<span class="cw-tag is-replace-off">แทนที่ OFF ต้นสังกัด</span>' : '<span class="cw-tag">ช่องว่าง</span>'}
                     <span class="cw-tag">หยุดเหลือ ${item.rest_days_after} วัน</span>
                   </div>
@@ -1144,7 +1144,7 @@ function renderCrossWardBoard() {
           <span style="color:#64748b;">• ${esc(item.staff_type)}: ${item.current_count}/${item.min_quota}-${item.max_quota} คน</span>
         </div>
         <div class="cw-opp-tags">
-          <span class="cw-tag is-normal">เวรปกติ (ไม่นับ OT)</span>
+          <span class="cw-tag is-normal">นับเป็น OT</span>
           ${item.will_replace_home_off ? '<span class="cw-tag is-replace-off">แทนที่ OFF ต้นสังกัด</span>' : '<span class="cw-tag">ช่องว่าง</span>'}
           <span class="cw-tag">หยุดคงเหลือ ${item.rest_days_after} วัน</span>
           ${item.holiday ? `<span class="cw-tag">🇹🇭 ${esc(item.holiday.holiday_name_th)}</span>` : ''}

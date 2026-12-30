@@ -386,7 +386,7 @@ const SYSTEM_DEFAULTS = Object.freeze({
     blocked_ladders: Object.freeze(['NEW_RN', 'NEW_PN']),
     allow_replace_home_off: true,
     min_monthly_rest_days: 4,
-    default_is_overtime: false,
+    default_is_overtime: true,
     unit_rules: Object.freeze({})
   }),
   DEFAULT_LOGIN_EMAIL_ALERT_POLICY: Object.freeze({
@@ -713,8 +713,8 @@ function sanitizeCrossWardPolicy(raw = {}) {
       ? def.allow_replace_home_off
       : Boolean(src.allow_replace_home_off),
     min_monthly_rest_days: minMonthlyRestDays,
-    // กติกาโรงพยาบาล: ลงเป็นเวรปกติไม่นับเป็น OT และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
-    default_is_overtime: false,
+    // กติกาโรงพยาบาล: ข้ามวอร์ดนับเป็น OT ทุกครั้ง (ot_in_quota = true เพื่อนับรวมเติมกรอบโควตาวอร์ดปลายทางด้วย) และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
+    default_is_overtime: true,
     unit_rules: unitRules
   };
 }

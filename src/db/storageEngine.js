@@ -1576,7 +1576,15 @@ class StorageEngine {
       ? this.sqliteDb.prepare('SELECT * FROM m_nursing_units ORDER BY unit_id ASC').all().map(u => this._normalizeUnitRecord(u, true))
       : this.mem.units.map(u => this._normalizeUnitRecord(u, false));
     const filtered = includeInactive ? list : list.filter(u => u.is_active !== false);
-    return filtered.sort((a, b) => (unitRank(a.unit_id) - unitRank(b.unit_id)) || String(a.unit_id).localeCompare(String(b.unit_id)));
+    return filtered.sort((a, b) => {
+      const rankDiff = unitRank(a.unit_id) - unitRank(b.unit_id);
+      if (rankDiff !== 0) return rankDiff;
+      const nameDiff = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
+      if (nameDiff !== 0) return nameDiff;
+      const codeDiff = String(a.unit_code || '').localeCompare(String(b.unit_code || ''), 'en', { numeric: true, sensitivity: 'base' });
+      if (codeDiff !== 0) return codeDiff;
+      return String(a.unit_id || '').localeCompare(String(b.unit_id || ''), 'en', { numeric: true });
+    });
   }
 
   getUnitById(unitId) {

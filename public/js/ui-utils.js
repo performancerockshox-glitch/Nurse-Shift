@@ -77,7 +77,7 @@
       blocked_ladders: Object.freeze(['NEW_RN', 'NEW_PN']),
       allow_replace_home_off: true,
       min_monthly_rest_days: 4,
-      default_is_overtime: false,
+      default_is_overtime: true,
       unit_rules: Object.freeze({})
     }),
     ALL_CLINICAL_LADDERS: Object.freeze(['HEAD', 'SR_RN', 'RN', 'NEW_RN', 'SR_PN', 'PN', 'NEW_PN']),

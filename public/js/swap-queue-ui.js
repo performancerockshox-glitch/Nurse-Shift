@@ -424,7 +424,7 @@
             <strong>${esc(swapItem.requester_name)}</strong> <span class="swap-role-tag">(${esc(swapItem.requester_type)})</span>
             จาก <strong>${esc(homeLbl)}</strong> <span class="swap-pair-arrow">➔</span> <strong>${esc(swapItem.unit_name || swapItem.unit_id)}</strong>
             • เวร <strong>${getShiftIcon(swapItem.requester_shift_code)}${esc(swapItem.requester_shift_code)}</strong> วันที่ <strong>${esc(formatDMY(swapItem.requester_date))}</strong>
-            <span style="margin-left:6px; font-size:11px; color:#1d4ed8; font-weight:700;">(ปกติ ไม่นับ OT)</span>
+            <span style="margin-left:6px; font-size:11px; color:#b45309; font-weight:700;">(นับเป็น OT • วอร์ดปลายทางจ่ายงบ)</span>
           </div>`;
       } else {
         typeCellHtml = `<span class="swap-type-chip is-swap">${ICONS.swapArrowsImg(14)}<span>${esc(REQUEST_TYPE_LABELS.SWAP)} [${esc(swapItem.requester_type)}↔${esc(swapItem.target_type)}]</span></span>`;

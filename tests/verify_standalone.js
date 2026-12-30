@@ -5037,7 +5037,7 @@ async function runVerification() {
           })
         });
         assert.strictEqual(setCwPol.status, 200);
-        assert.strictEqual(setCwPol.json.policy.default_is_overtime, false);
+        assert.strictEqual(setCwPol.json.policy.default_is_overtime, true);
 
         const headTargetTok = (await requestJson(cwBase, '/api/auth/login', { method: 'POST', noAuth: true, body: JSON.stringify({ username: 'head_target', password: 'HeadTarget#1' }) })).json.session.token;
         const headCrossPolDeny = await requestJson(cwBase, '/api/cross-ward/policy', {
@@ -5150,7 +5150,7 @@ async function runVerification() {
         const cwCard = mobDashCw.json.swaps.find(s => s.swap_id === cwSwapId);
         assert.ok(cwCard && cwCard.can_approve === true && cwCard.home_unit_name === 'หอผู้ป่วยต้นสังกัด');
 
-        // 37F. หัวหน้าวอร์ดปลายทางอนุมัติ 1 ชั้น -> ลงเป็นเวรปกติไม่นับ OT + จ่ายงบวอร์ดปลายทาง + แจ้งเตือนหัวหน้าต้นสังกัด
+        // 37F. หัวหน้าวอร์ดปลายทางอนุมัติ 1 ชั้น -> นับเป็น OT (is_overtime=true, ot_in_quota=true) + จ่ายงบวอร์ดปลายทาง + แจ้งเตือนหัวหน้าต้นสังกัด
         const approveCw = await requestJson(cwBase, `/api/swaps/${encodeURIComponent(cwSwapId)}/review`, {
           method: 'POST', token: headTargetTok,
           body: JSON.stringify({ decision: 'APPROVED', review_note: 'ยินดีต้อนรับครับ' })
@@ -5161,9 +5161,12 @@ async function runVerification() {
         const placedCell = targetRoster.json.rosterEntries.find(e => e.staff_id === srRn.staff_id && e.work_date === dOffReplace);
         assert.ok(placedCell, 'ต้องลงช่องเวรในตารางวอร์ดปลายทาง');
         assert.strictEqual(placedCell.shift_code, 'D');
-        assert.strictEqual(placedCell.is_overtime, false, 'เวรข้ามวอร์ดต้องลงเป็นเวรปกติไม่นับ OT');
+        assert.strictEqual(placedCell.is_overtime, true, 'เวรข้ามวอร์ดต้องนับเป็น OT ทุกครั้ง');
+        assert.strictEqual(placedCell.ot_in_quota, true, 'เวรข้ามวอร์ด OT ต้องนับรวมเติมกรอบโควตาประจำวันของวอร์ดปลายทางด้วย');
         assert.strictEqual(placedCell.roster_status, 'SWAPPED');
         assert.ok(String(placedCell.note || '').includes('หอผู้ป่วยต้นสังกัด'));
+        const placedSrStat = targetRoster.json.evaluation.staffStats.find(s => s.staff_id === srRn.staff_id);
+        assert.ok(placedSrStat && placedSrStat.count_ot === 1 && placedSrStat.ot_allowance > 0, 'วอร์ดปลายทางต้องคิดค่าตอบแทน OT สำหรับเวรข้ามวอร์ด');
 
         const homeRoster = await requestJson(cwBase, `/api/roster?unitId=HOME-W&month=${cwMonth}`, { token: admTok });
         assert.strictEqual(homeRoster.json.crossUnitCellsMap[srRn.staff_id]?.[dOffReplace]?.unit_id, 'TARGET-W', 'ตารางวอร์ดต้นสังกัดต้องขึ้นป้าย crossUnitCellsMap');
@@ -5171,14 +5174,32 @@ async function runVerification() {
         const homeNotifs = cwStorage.getNotificationOutbox({ unitId: 'HOME-W', limit: 20 });
         assert.ok(homeNotifs.some(n => n.event_type === 'CROSS_WARD_APPROVED_HOME_NOTICE' && n.recipient_staff_id === headHome.staff_id), 'ต้องส่งแจ้งเตือนให้หัวหน้าวอร์ดต้นสังกัดทราบ');
 
-        // ตรวจ /api/nurse/me-roster รวมเวรข้ามวอร์ด + ชั่วโมงรวมทุกวอร์ด
+        // ตรวจ /api/nurse/me-roster รวมเวรข้ามวอร์ด + ชั่วโมงรวมทุกวอร์ด + นับ OT ข้ามวอร์ด
         const meCw = await requestJson(cwBase, `/api/nurse/me-roster?staffId=${encodeURIComponent(srRn.staff_id)}&month=${cwMonth}`, { token: srTok });
         assert.strictEqual(meCw.status, 200);
         assert.strictEqual(meCw.json.dayAvailability[dOffReplace].isCrossWard, true);
         assert.strictEqual(meCw.json.dayAvailability[dOffReplace].myUnitId, 'TARGET-W');
         assert.strictEqual(meCw.json.myCrossWardSummary.cross_ward_shifts, 1);
+        assert.strictEqual(meCw.json.myCrossWardSummary.cross_ward_ot, 1, 'myCrossWardSummary ต้องนับ cross_ward_ot = 1');
         assert.strictEqual(meCw.json.myCrossWardSummary.combined_total_hours, meCw.json.myStats.total_hours + 12);
         assert.ok(meCw.json.myRequests.some(r => r.swap_id === cwSwapId && r.request_type === 'CROSS_WARD_SHIFT'));
+
+        // ตรวจโหมด HOURLY_NET_EXCESS: เวรข้ามวอร์ด OT ยังต้องได้เรต OT ทันที (ไม่ถูกหักกับชั่วโมงขั้นต่ำ 160 ชม. ของวอร์ดปลายทาง)
+        const { evaluateUnitMonthRoster } = require('../src/services/rosterValidator');
+        const netExcessEval = evaluateUnitMonthRoster({
+          unit: cwStorage.getUnitById('TARGET-W'),
+          staffList: [{ ...srRn, is_cross_ward_staff: true }],
+          rosterEntries: [placedCell],
+          shiftMap: cwStorage.getShiftMap(),
+          monthStr: cwMonth,
+          quotaMap: {},
+          dailyShiftQuotaMap: {},
+          holidayMap: {},
+          mealGroupMap: {},
+          compensationPolicy: { ...cwStorage.getCompensationPolicy(), ot_calc_mode: 'HOURLY_NET_EXCESS' }
+        });
+        const netExcessStat = netExcessEval.staffStats.find(s => s.staff_id === srRn.staff_id);
+        assert.ok(netExcessStat && netExcessStat.ot_allowance > 0 && netExcessStat.regular_allowance === 0, 'โหมด HOURLY_NET_EXCESS เวรข้ามวอร์ดต้องคิดเป็นเรต OT ทันที');
 
         // 37G. Anti-Burnout: เหลือวันหยุดจริงต่ำกว่า 4 วัน/เดือนต้องถูกบล็อก
         const { getMonthDays } = require('../src/services/rosterValidator');
@@ -5257,7 +5278,7 @@ async function runVerification() {
         assert.ok(appJsTxt.includes('sbar-cross-ward-chip') && appJsTxt.includes('live.crossWardCount') && appJsTxt.includes('สังกัด/ต้นสังกัด'));
         assert.ok(appCssTxt.includes('.staff-cross-ward-tag') && appCssTxt.includes('.sbar-cross-ward-chip') && appCssTxt.includes('.cross-ward-subhead'));
         assert.ok(adminJsTxt.includes('cross_ward_total') && adminJsTxt.includes('ข้ามวอร์ด +') && adminCssTxt.includes('.dc-pill.is-cross-ward'));
-        assert.ok(idxHtmlCw.includes('app.css?v=20261230navgrp6') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230navgrp1'));
+        assert.ok(idxHtmlCw.includes('app.css?v=20261230unitcode1') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230unitcode1'));
         assert.ok(idxHtmlCw.includes('data-drawer-group="ops"') && idxHtmlCw.includes('data-drawer-group="analytics"') && idxHtmlCw.includes('data-drawer-group="master"'));
         assert.ok(adminHtmlCw.includes('admin-portal.css?v=20261229cwphase2') && adminHtmlCw.includes('admin-portal.js?v=20261229cwphase2'));
 
@@ -5319,7 +5340,7 @@ async function runVerification() {
           (await fetch(`${cwBase}/js/nurse-portal.js`)).text(),
           (await fetch(`${cwBase}/css/nurse-portal.css`)).text()
         ]);
-        assert.ok(nurseHtmlCw.includes('nurse-portal.css?v=20261229cwappno') && nurseHtmlCw.includes('nurse-portal.js?v=20261229ssot2'));
+        assert.ok(nurseHtmlCw.includes('nurse-portal.css?v=20261229cwappno') && nurseHtmlCw.includes('nurse-portal.js?v=20261230cwot1'));
         assert.ok(nurseJsTxt.includes('ap-ward-switch') && nurseJsTxt.includes('data-book-ward-mode="CROSS_WARD"') && nurseJsTxt.includes('ap-cw-suggest-btn') && nurseJsTxt.includes('ensureCrossWardAllForMonth'));
         assert.ok(nurseCssTxt.includes('.ap-ward-switch') && nurseCssTxt.includes('.ap-cw-opp-card'));
 

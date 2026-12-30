@@ -1,0 +1,15 @@
+node_modules/
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+data/*.sqlite*
+data/*.db
+data/*.json
+data/backups/
+exports/
+Resource-Dev/
+public/assets/*.xlsx
+tests/
+*.log

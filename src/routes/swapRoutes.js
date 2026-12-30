@@ -157,17 +157,17 @@ function createSwapReviewDecisionApplier({ storage, getCurrentAuth, logAudit }) 
         }
         const homeUnitId = getStaffHomeUnitIds(requester)[0] || '';
         const homeUnitName = homeUnitId ? (storage.getUnitById(homeUnitId)?.unit_name || homeUnitId) : 'ไม่ระบุสังกัด';
-        // กติกาโรงพยาบาล: ลงเป็นเวรปกติไม่นับ OT และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
+        // กติกาโรงพยาบาล: ขึ้นเวรข้ามวอร์ดนับเป็น OT ทุกครั้ง (ot_in_quota = true เพื่อให้เติมกรอบโควตาประจำวันของวอร์ดปลายทางด้วย) และจ่ายงบที่วอร์ดปลายทางตาม Cost Center
         storage.upsertRosterCell({
           unit_id: swap.unit_id,
           staff_id: swap.requester_staff_id,
           work_date: swap.requester_date,
           shift_code: swap.requester_shift_code,
           duty_role: 'BEDSIDE',
-          is_overtime: false,
-          ot_in_quota: false,
+          is_overtime: true,
+          ot_in_quota: true,
           roster_status: ROSTER_STATUS.SWAPPED,
-          note: `ขึ้นเวรข้ามวอร์ด (จาก ${homeUnitName})${swap.reason ? `: ${swap.reason}` : ''}`
+          note: `ขึ้นเวรข้ามวอร์ด OT (จาก ${homeUnitName})${swap.reason ? `: ${swap.reason}` : ''}`
         });
       } else {
         const requester = storage.getStaffById(swap.requester_staff_id);

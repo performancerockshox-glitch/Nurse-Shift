@@ -259,9 +259,11 @@
     if (!tbody) return;
     const rawList = (state.allUnits && state.allUnits.length > 0) ? state.allUnits : (state.units || []);
     const list = [...rawList].sort((a, b) => {
-      const typeCmp = String(a.unit_type || '').localeCompare(String(b.unit_type || ''), 'en', { numeric: true, sensitivity: 'base' });
-      if (typeCmp !== 0) return typeCmp;
-      return String(a.unit_code || a.unit_id || '').localeCompare(String(b.unit_code || b.unit_id || ''), 'th', { numeric: true, sensitivity: 'base' });
+      const nameDiff = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
+      if (nameDiff !== 0) return nameDiff;
+      const codeDiff = String(a.unit_code || '').localeCompare(String(b.unit_code || ''), 'en', { numeric: true, sensitivity: 'base' });
+      if (codeDiff !== 0) return codeDiff;
+      return String(a.unit_id || '').localeCompare(String(b.unit_id || ''), 'en', { numeric: true });
     });
 
     const canAdmin = Boolean(window.SmartNurseUI?.isAdminRole?.(state.currentUser));

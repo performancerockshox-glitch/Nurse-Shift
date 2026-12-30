@@ -102,6 +102,7 @@ body {
 .app-shell.units-collapsed .drawer-unit-group-head,
 .app-shell.units-collapsed .unit-search-wrap,
 .app-shell.units-collapsed .unit-item-count,
+.app-shell.units-collapsed .unit-item-code,
 .app-shell.units-collapsed .drawer-db-row {
   display: none !important;
 }
@@ -177,6 +178,11 @@ body {
   width: 10px;
   height: 10px;
   margin: 3px 0 1px;
+}
+
+.app-shell.units-collapsed .unit-item-meta {
+  align-items: center;
+  width: 100%;
 }
 
 .app-shell.units-collapsed .unit-drawer-item .unit-item-name {
@@ -625,11 +631,30 @@ body {
   color: #d97706;
 }
 
+.unit-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
 .unit-item-name {
   font-size: 13px;
   font-weight: 500;
   color: #1e293b;
-  line-height: 1.3;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unit-item-code {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -639,6 +664,10 @@ body {
 .drawer-cmd-btn.active .unit-item-name {
   color: #2563eb;
   font-weight: 600;
+}
+
+.unit-drawer-item.active .unit-item-code {
+  color: #3b82f6;
 }
 
 .unit-item-count {

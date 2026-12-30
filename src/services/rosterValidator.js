@@ -1419,6 +1419,8 @@ function evaluateUnitMonthRoster({
   // 3. Staff Monthly Stats + Off-Quota Tracking + Payroll (รองรับดึงผู้ขึ้นเวรวันหยุดไทยไปคิดเรตพิเศษ/OT อัตโนมัติโดยไม่กระทบโควตากะปกติ)
   const staffStats = staffList.map(st => {
     const sCells = cellMap[st.staff_id] || {};
+    const originMetaForUnit = resolveStaffOriginMeta(st, unit?.unit_id || '');
+    const isCrossWardStaffForUnit = Boolean(st.is_cross_ward_staff || originMetaForUnit.is_cross_ward);
     let countD = 0;
     let countN = 0;
     let countOT = 0;
@@ -1521,8 +1523,9 @@ function evaluateUnitMonthRoster({
       let cumQuotaHours = 0;
       for (const item of chronoWorkItems) {
         const { cell, shiftHours, stdDefHours, regRate, otRate, isHoliday } = item;
-        const isManualExtraOt = Boolean(cell.is_overtime && !cell.ot_in_quota);
-        if (isManualExtraOt) {
+        // ช่อง OT นอกกรอบ หรือ เวรช่วยข้ามวอร์ดที่ติดธง OT -> คิดเรต OT ทันที (ไม่หักกับชั่วโมงขั้นต่ำของวอร์ดปลายทาง)
+        const isDirectOtShift = Boolean(cell.is_overtime && (!cell.ot_in_quota || isCrossWardStaffForUnit));
+        if (isDirectOtShift) {
           const ratio = shiftHours / stdDefHours;
           otBaseAllowance += otRate * ratio;
           if (compPolicy.ot_stack_shift_allowance) {

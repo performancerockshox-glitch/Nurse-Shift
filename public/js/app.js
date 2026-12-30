@@ -666,13 +666,20 @@ function renderUnitSelectors() {
     : state.currentUnitId;
   if (drawerList) {
     const q = String(state.unitSearchQuery || '').trim().toLowerCase();
-    const filteredUnits = q
+    const filteredUnits = (q
       ? state.units.filter(u =>
         String(u.unit_name || '').toLowerCase().includes(q) ||
         String(u.unit_code || '').toLowerCase().includes(q) ||
         String(u.unit_id || '').toLowerCase().includes(q)
       )
-      : state.units;
+      : [...state.units]
+    ).sort((a, b) => {
+      const nameDiff = String(a.unit_name || '').localeCompare(String(b.unit_name || ''), 'th', { numeric: true, sensitivity: 'base' });
+      if (nameDiff !== 0) return nameDiff;
+      const codeDiff = String(a.unit_code || '').localeCompare(String(b.unit_code || ''), 'en', { numeric: true, sensitivity: 'base' });
+      if (codeDiff !== 0) return codeDiff;
+      return String(a.unit_id || '').localeCompare(String(b.unit_id || ''), 'en', { numeric: true });
+    });
 
     if (filteredUnits.length === 0) {
       drawerList.innerHTML = `<div style="text-align:center; color:#94a3b8; font-size:12px; padding:18px 8px;">ไม่พบแผนกที่ค้นหา</div>`;
@@ -683,11 +690,15 @@ function renderUnitSelectors() {
         const { pastelClass } = getUnitVisualMeta(u);
         const dotClass = pastelClass.replace('pastel-', 'dot-');
         const count = state.unitStaffCounts[u.unit_id] ?? '-';
+        const codeLabel = String(u.unit_code || u.unit_id || '').trim();
         return `
-          <button type="button" class="unit-drawer-item ${isActive ? 'active' : ''}" data-unit-id="${esc(u.unit_id)}" title="${esc(u.unit_name)} (${esc(u.unit_code)})">
+          <button type="button" class="unit-drawer-item ${isActive ? 'active' : ''}" data-unit-id="${esc(u.unit_id)}" title="${esc(u.unit_name)} (${esc(codeLabel)})">
             <span class="unit-item-left">
               <span class="unit-color-dot ${dotClass}" aria-hidden="true"></span>
-              <span class="unit-item-name">${esc(u.unit_name)}</span>
+              <span class="unit-item-meta">
+                <span class="unit-item-name">${esc(u.unit_name)}</span>
+                <span class="unit-item-code">${esc(codeLabel)}</span>
+              </span>
             </span>
             <span class="unit-item-count">${esc(count)}</span>
           </button>

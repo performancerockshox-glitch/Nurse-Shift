@@ -1,0 +1,117 @@
+# =============================================================================
+# Full Production Stack — Smart Nurse Roster (Nginx + Node.js + PgBouncer + PostgreSQL 16)
+# วิธีใช้งานบนเครื่องเซิร์ฟเวอร์โรงพยาบาล:
+#   1) คัดลอก .env.example เป็น .env แล้วตั้งค่า PGPASSWORD (และ RESEND_API_KEY ถ้าใช้แจ้งเตือนอีเมล)
+#   2) รันคำสั่ง: docker compose -f docker-compose.prod.yml up -d --build
+#   3) เปิดใช้งานผ่าน Nginx ที่ http://localhost (หรือพอร์ต ${HTTP_PORT:-80})
+# * หมายเหตุ: ไม่เปิดพอร์ต PostgreSQL / PgBouncer / Node.js 3210 ออกภายนอก (ปลอดภัยแบบ Zero-Trust)
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: snr-postgres
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Bangkok
+      PGTZ: Asia/Bangkok
+      POSTGRES_DB: ${PGDATABASE:-smart_nurse_roster}
+      POSTGRES_USER: ${PGUSER:-postgres}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?กรุณาตั้งค่า PGPASSWORD ในไฟล์ .env ก่อนรัน Docker}
+    volumes:
+      - snr_pgdata:/var/lib/postgresql/data
+      - ./schemas/001_nurse_roster_postgres.sql:/docker-entrypoint-initdb.d/001_nurse_roster_postgres.sql:ro
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "timezone=Asia/Bangkok"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - snr_internal
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: snr-pgbouncer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${PGDATABASE:-smart_nurse_roster}
+      DB_USER: ${PGUSER:-postgres}
+      DB_PASSWORD: ${PGPASSWORD:?กรุณาตั้งค่า PGPASSWORD ในไฟล์ .env ก่อนรัน Docker}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 25
+      AUTH_TYPE: scram-sha-256
+    networks:
+      - snr_internal
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: snr-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_started
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Bangkok
+      PORT: 3210
+      DB_MODE: postgres
+      PGHOST: pgbouncer
+      PGPORT: 5432
+      PGDATABASE: ${PGDATABASE:-smart_nurse_roster}
+      PGUSER: ${PGUSER:-postgres}
+      PGPASSWORD: ${PGPASSWORD:?กรุณาตั้งค่า PGPASSWORD ในไฟล์ .env ก่อนรัน Docker}
+      PGSSLMODE: disable
+    volumes:
+      - snr_appdata:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3210/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - snr_internal
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: snr-nginx
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      # ยกเลิก comment เมื่อตั้งค่า HTTPS ใน nginx/nginx.conf และวางไฟล์ใบรับรองใน ./nginx/certs/
+      # - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # - ./nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - snr_internal
+
+networks:
+  snr_internal:
+    driver: bridge
+
+volumes:
+  snr_pgdata:
+  snr_appdata:
