@@ -312,6 +312,10 @@ function renderLoggedInUserBadge() {
   if (acctBtn) {
     acctBtn.style.display = u ? 'inline-flex' : 'none';
   }
+  const canViewAudits = Boolean(window.SmartNurseUI?.isSuperAdminRole?.(u));
+  document.querySelectorAll('.drawer-cmd-btn[data-tab="audits"]').forEach(btn => {
+    btn.style.display = canViewAudits ? '' : 'none';
+  });
 }
 
 function handleSessionExpired() {
@@ -582,6 +586,10 @@ function ensureDrawerGroupExpandedForTab(tabName) {
 
 function switchMainTab(tabName) {
   if (!tabName) return;
+  if (tabName === 'audits' && !window.SmartNurseUI?.isSuperAdminRole?.(state.currentUser)) {
+    showToast('ประวัติการจัดการ (Audit Trail) ดูได้เฉพาะบัญชี SUPER_ADMIN เท่านั้น', 'error');
+    return;
+  }
   state.activeTab = tabName;
   ensureDrawerGroupExpandedForTab(tabName);
   if (tabName !== 'matrix' && document.body.classList.contains('roster-focus-fullscreen')) {

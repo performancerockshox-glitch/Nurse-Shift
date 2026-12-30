@@ -9,9 +9,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261230mu1" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261230mu1" />
   <link rel="stylesheet" href="/css/tokens.css?v=20261229ssot2" />
-  <link rel="stylesheet" href="/css/app.css?v=20261230unitcode1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261230modalxl1" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261229ssot1" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261229ssot1" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20261230golddiv3" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261228strictskip" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
@@ -2564,7 +2564,7 @@
 
   <!-- ==================== MODAL 1: UNIFIED STAFF & USER ACCOUNT (RBAC/ABAC + RN/PN) ==================== -->
   <div class="modal-backdrop" id="modal-staff" style="display:none; z-index:var(--z-modal-nested, 1150);">
-    <div class="modal-box modal-lg" style="max-width:820px; max-height:92vh; overflow-y:auto;">
+    <div class="modal-box modal-lg staff-modal-xl">
       <div class="modal-header">
         <h3 id="modal-staff-title">เพิ่มบุคลากร &amp; บัญชีผู้ใช้งาน (RN / PN / RBAC)</h3>
         <button type="button" class="modal-close" data-close="modal-staff">&times;</button>
@@ -2575,7 +2575,7 @@
 
         <!-- ส่วนที่ 1: ข้อมูลบัญชีผู้ใช้งานและสิทธิ์ (RBAC / ABAC) -->
         <div
-          style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1px solid #3385ff; padding-bottom:6px;">
+          style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1px solid #ad841f; padding-bottom:5px;">
           <div style="font-size:13px; font-weight:700; color:#0f172a;">
             บัญชีผู้ใช้งานและสิทธิ์การเข้าถึง (RBAC / ABAC)
           </div>
@@ -2588,7 +2588,7 @@
             </button>
           </div>
         </div>
-        <div class="form-grid-2">
+        <div class="form-grid-4 staff-modal-grid-4">
           <div class="form-row">
             <label for="st-rbac-role" style="color:#000000;">บทบาทสิทธิ์ในระบบ (Role) <span
                 class="req-star">*</span></label>
@@ -2605,15 +2605,13 @@
             <input type="text" id="st-username" minlength="3" placeholder="เช่น rn001, head_icu, tanakit"
               autocomplete="off" required />
           </div>
-        </div>
-        <div class="form-grid-2">
           <div class="form-row">
             <label for="st-password" id="st-password-label">รหัสผ่าน <span class="req-star">*</span></label>
             <input type="password" id="st-password" minlength="4" placeholder="อย่างน้อย 4 ตัวอักษร"
               autocomplete="new-password" />
           </div>
           <div class="form-row">
-            <label for="st-pin" id="st-pin-label">รหัส PIN 4 หลัก (ทางเลือกสำหรับ /mobile)</label>
+            <label for="st-pin" id="st-pin-label">รหัส PIN 4 หลัก (สำหรับ /mobile)</label>
             <input type="password" inputmode="numeric" maxlength="10" id="st-pin" placeholder="เช่น 1234 (ไม่บังคับ)"
               autocomplete="new-password" />
           </div>
@@ -2621,16 +2619,16 @@
         <div class="form-row" id="st-abac-scope-wrap" style="display:none;">
           <label>ขอบเขตหอผู้ป่วยที่ดูแล (ABAC Unit Scope — เว้นว่างหากดูแลทุกแผนก)</label>
           <div id="st-abac-scope-list"
-            style="display:flex; flex-wrap:wrap; gap:8px; padding:6px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px;">
+            style="display:flex; flex-wrap:wrap; gap:8px; padding:6px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; max-height:96px; overflow-y:auto;">
           </div>
         </div>
 
-        <!-- ส่วนที่ 2: ข้อมูลชื่อ-นามสกุล -->
+        <!-- ส่วนที่ 2: ข้อมูลบุคลากร -->
         <div
-          style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #3385ff; padding-bottom:6px; margin-top:4px;">
+          style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #ad841f; padding-bottom:5px; margin-top:2px;">
           ข้อมูลบุคลากร
         </div>
-        <div class="form-grid-4">
+        <div class="form-grid-4 staff-modal-grid-4">
           <div class="form-row">
             <label>คำนำหน้า</label>
             <input type="text" id="st-prefix" value="พว." />
@@ -2651,7 +2649,7 @@
 
         <!-- ส่วนที่ 3: ข้อมูลวิชาชีพทางการพยาบาล (แสดงอัตโนมัติสำหรับ RN / PN / HEAD_NURSE) -->
         <div id="st-clinical-section" class="form-stack">
-          <div class="form-grid-2">
+          <div class="form-grid-4 staff-modal-grid-4">
             <div class="form-row">
               <label>ประเภทวิชาชีพ <span class="req-star">*</span></label>
               <select id="st-type" required>
@@ -2671,9 +2669,6 @@
                 <option value="NEW_PN">New PN — ผู้ช่วยพยาบาลใหม่</option>
               </select>
             </div>
-          </div>
-
-          <div class="form-grid-2">
             <div class="form-row">
               <label>รหัสพนักงาน (SAP ID)</label>
               <input type="text" id="st-empcode" placeholder="เช่น 10023456" />
@@ -2684,38 +2679,40 @@
             </div>
           </div>
 
-          <div class="form-grid-2" id="st-rn-license-row">
-            <div class="form-row">
-              <label for="st-license-no">เลขใบประกอบวิชาชีพ (RN)</label>
-              <input type="text" id="st-license-no" maxlength="80" placeholder="เช่น 4411123456 หรือ พย.123456"
-                autocomplete="off" />
+          <div class="staff-modal-unit-license-row">
+            <div class="form-row" id="st-primary-unit-wrap">
+              <label for="st-primary-unit">หอผู้ป่วย / วอร์ดต้นสังกัดหลัก (Home Ward)</label>
+              <select id="st-primary-unit">
+                <option value="">-- ยังไม่สังกัดแผนก / ส่วนกลาง --</option>
+              </select>
+              <div id="st-other-units-hint" style="display:none; font-size:11.5px; color:#475569; margin-top:3px;"></div>
+              <label id="st-remove-prev-unit-wrap"
+                style="display:none; align-items:center; gap:7px; margin-top:5px; padding:5px 9px; background:#fffbeb; border:1px solid #fde68a; border-radius:7px; font-size:12px; font-weight:600; color:#92400e; cursor:pointer;">
+                <input type="checkbox" id="st-remove-prev-unit" style="margin:0;" />
+                <span id="st-remove-prev-unit-label">นำออกจากสังกัดวอร์ดเดิมด้วย</span>
+              </label>
             </div>
-            <div class="form-row">
-              <label for="st-license-expiry">วันหมดอายุใบประกอบวิชาชีพ (RN)</label>
-              <input type="date" id="st-license-expiry" />
-            </div>
-          </div>
 
-          <div class="form-row" id="st-primary-unit-wrap">
-            <label for="st-primary-unit">หอผู้ป่วย / วอร์ดต้นสังกัดหลัก (Home Ward)</label>
-            <select id="st-primary-unit">
-              <option value="">-- ยังไม่สังกัดแผนก / ส่วนกลาง --</option>
-            </select>
-            <div id="st-other-units-hint" style="display:none; font-size:11.5px; color:#475569; margin-top:3px;"></div>
-            <label id="st-remove-prev-unit-wrap"
-              style="display:none; align-items:center; gap:7px; margin-top:5px; padding:6px 10px; background:#fffbeb; border:1px solid #fde68a; border-radius:7px; font-size:12px; font-weight:600; color:#92400e; cursor:pointer;">
-              <input type="checkbox" id="st-remove-prev-unit" style="margin:0;" />
-              <span id="st-remove-prev-unit-label">นำออกจากสังกัดวอร์ดเดิมด้วย</span>
-            </label>
+            <div class="form-grid-2" id="st-rn-license-row">
+              <div class="form-row">
+                <label for="st-license-no">เลขใบประกอบวิชาชีพ (RN)</label>
+                <input type="text" id="st-license-no" maxlength="80" placeholder="เช่น 4411123456 หรือ พย.123456"
+                  autocomplete="off" />
+              </div>
+              <div class="form-row">
+                <label for="st-license-expiry">วันหมดอายุใบประกอบวิชาชีพ (RN)</label>
+                <input type="date" id="st-license-expiry" />
+              </div>
+            </div>
           </div>
 
           <div
-            style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #3385ff; padding-bottom:6px; margin-top:6px;">
+            style="font-size:13px; font-weight:700; color:#0f172a; border-bottom:1px solid #ad841f; padding-bottom:5px; margin-top:2px;">
             การหมุนเวียนและทักษะเฉพาะทาง
           </div>
-          <div class="form-grid-2">
+          <div class="staff-modal-rotation-row">
             <div class="form-row checkbox-inline"
-              style="min-height:36px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; padding:6px 10px;">
+              style="min-height:38px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; padding:6px 10px;">
               <input type="checkbox" id="st-float" />
               <label for="st-float" style="margin:0; cursor:pointer;">หมุนเวียนช่วยงานข้ามแผนกได้ (Float Pool)</label>
             </div>
@@ -2727,32 +2724,31 @@
                 <option value="0">ไม่นับเป็นอัตรากำลัง (Supernumerary)</option>
               </select>
             </div>
-          </div>
-
-          <div class="form-row">
-            <label>ทักษะเฉพาะทาง (คลิกเลือกได้หลายทักษะ • กรองรายการตาม RN / PN)</label>
-            <input type="hidden" id="st-skills" />
-            <div class="skills-ms-wrap" id="st-skills-multiselect">
-              <div class="skills-ms-control" id="st-skills-control" tabindex="0">
-                <div class="skills-ms-chips" id="st-skills-chips"></div>
-                <div class="skills-ms-caret-area">
-                  <span class="skills-ms-count" id="st-skills-count" style="display:none;">0</span>
-                  <span class="skills-ms-chevron">▾</span>
+            <div class="form-row">
+              <label>ทักษะเฉพาะทาง (คลิกเลือกได้หลายทักษะ • กรองตาม RN / PN)</label>
+              <input type="hidden" id="st-skills" />
+              <div class="skills-ms-wrap" id="st-skills-multiselect">
+                <div class="skills-ms-control" id="st-skills-control" tabindex="0">
+                  <div class="skills-ms-chips" id="st-skills-chips"></div>
+                  <div class="skills-ms-caret-area">
+                    <span class="skills-ms-count" id="st-skills-count" style="display:none;">0</span>
+                    <span class="skills-ms-chevron">▾</span>
+                  </div>
                 </div>
-              </div>
-              <div class="skills-ms-dropdown" id="st-skills-dropdown" style="display:none;">
-                <div class="skills-ms-search-bar">
-                  <input type="text" id="st-skills-search"
-                    placeholder="🔍 ค้นหาทักษะ หรือพิมพ์ชื่อทักษะใหม่แล้วกด Enter / + เพิ่ม..." autocomplete="off" />
-                  <button type="button" class="skills-ms-clear-btn" id="st-skills-clear-all"
-                    style="display:none;">ล้างทั้งหมด</button>
-                </div>
-                <div class="skills-ms-role-hint" id="st-skills-role-hint"></div>
-                <div class="skills-ms-options" id="st-skills-options"></div>
-                <div class="skills-ms-footer">
-                  <span>💡 ติ๊ก Checkbox เลือกได้หลายทักษะ หรือพิมพ์ทักษะใหม่เพื่อเพิ่มเข้าระบบ</span>
-                  <button type="button" class="btn btn-primary btn-sm" id="st-skills-done-btn"
-                    style="padding:3px 12px; font-size:11.5px;">เสร็จสิ้น</button>
+                <div class="skills-ms-dropdown" id="st-skills-dropdown" style="display:none;">
+                  <div class="skills-ms-search-bar">
+                    <input type="text" id="st-skills-search"
+                      placeholder="🔍 ค้นหาทักษะ หรือพิมพ์ชื่อทักษะใหม่แล้วกด Enter / + เพิ่ม..." autocomplete="off" />
+                    <button type="button" class="skills-ms-clear-btn" id="st-skills-clear-all"
+                      style="display:none;">ล้างทั้งหมด</button>
+                  </div>
+                  <div class="skills-ms-role-hint" id="st-skills-role-hint"></div>
+                  <div class="skills-ms-options" id="st-skills-options"></div>
+                  <div class="skills-ms-footer">
+                    <span>💡 ติ๊ก Checkbox เลือกได้หลายทักษะ หรือพิมพ์ทักษะใหม่เพื่อเพิ่มเข้าระบบ</span>
+                    <button type="button" class="btn btn-primary btn-sm" id="st-skills-done-btn"
+                      style="padding:3px 12px; font-size:11.5px;">เสร็จสิ้น</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3891,7 +3887,7 @@
   <script src="/js/attendance-reconcile.js?v=20261229sec1"></script>
   <script src="/js/dashboard-overview.js?v=20261226otgold"></script>
   <script src="/js/compensation-ui.js?v=20261229clean1"></script>
-  <script src="/js/holidays-audits.js?v=20261222ssot"></script>
+  <script src="/js/holidays-audits.js?v=20261230auditsuper1"></script>
   <script src="/js/deficit-autofill.js?v=20261228ssotfull"></script>
   <script src="/js/roster-popovers.js?v=20261229clean1"></script>
   <script src="/js/roster-matrix-renderer.js?v=20261229cwphase2"></script>
@@ -3900,7 +3896,7 @@
   <script src="/js/login-alert-policy-ui.js?v=20261230la1"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261230unitcode1"></script>
   <script src="/js/staff-accounts-ui.js?v=20261229primaryunit1"></script>
-  <script src="/js/app.js?v=20261230unitcode1"></script>
+  <script src="/js/app.js?v=20261230auditsuper1"></script>
 </body>
 
 </html>

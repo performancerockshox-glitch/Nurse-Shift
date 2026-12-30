@@ -31,7 +31,7 @@ async function handleMasterRoutes(req, res, ctx) {
     pathname, query, readJsonBody, sendJson, storage, config,
     requireAuth, getHeadNurseAllowedUnits, logAudit, verifyActionConfirmPassword,
     getCurrentThaiMonth, buildFullRosterResponse, sanitizeStaff,
-    ADMIN_ROLES, MANAGER_ROLES
+    ADMIN_ROLES, MANAGER_ROLES, SUPER_ADMIN_ROLES
   } = ctx;
 
   // 1. GET / PUT /api/settings — จัดการค่าตั้งค่าระบบกลางในฐานข้อมูล (m_system_settings)
@@ -627,17 +627,13 @@ async function handleMasterRoutes(req, res, ctx) {
     return true;
   }
 
-  // 6. GET /api/audits
+  // 6. GET /api/audits (Strictly SUPER_ADMIN Only)
   if (req.method === 'GET' && pathname === '/api/audits') {
-    if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
-    const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+    if (!requireAuth(SUPER_ADMIN_ROLES)) return true;
     const rawAudits = storage.getAuditLogs(query.unitId || null, Number(query.limit || 40));
-    const scopedAudits = allowedUnits
-      ? rawAudits.filter(a => a.unit_id && allowedUnits.has(a.unit_id))
-      : rawAudits;
     sendJson(res, 200, {
       success: true,
-      data: scopedAudits
+      data: rawAudits
     });
     return true;
   }

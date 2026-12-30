@@ -369,7 +369,7 @@ body {
 
 .drawer-divider {
   height: 1px;
-  background: #eef2f6;
+  background: #ad841f;
   margin: 2px 6px;
   flex-shrink: 0;
 }
@@ -4148,6 +4148,64 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
 
 .modal-box.modal-lg {
   max-width: 780px;
+}
+
+.modal-box.modal-lg.staff-modal-xl {
+  width: min(1140px, 95vw);
+  max-width: 1140px;
+  max-height: 94vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.modal-box.modal-lg.staff-modal-xl::-webkit-scrollbar {
+  display: none;
+}
+
+.modal-box.modal-lg.staff-modal-xl .modal-header {
+  padding: 12px 20px;
+}
+
+.modal-box.modal-lg.staff-modal-xl .modal-body {
+  padding: 14px 20px 16px;
+}
+
+.modal-box.modal-lg.staff-modal-xl .form-stack {
+  gap: 10px;
+}
+
+.modal-box.modal-lg.staff-modal-xl .staff-modal-grid-4 {
+  gap: 12px;
+}
+
+.staff-modal-unit-license-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.staff-modal-rotation-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1fr) minmax(0, 1.55fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.modal-box.modal-lg.staff-modal-xl .modal-footer {
+  margin-top: 2px;
+  padding-top: 10px;
+}
+
+@media (max-width: 960px) {
+  .modal-box.modal-lg.staff-modal-xl .staff-modal-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .staff-modal-unit-license-row,
+  .staff-modal-rotation-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .modal-box.modal-lg .modal-header {

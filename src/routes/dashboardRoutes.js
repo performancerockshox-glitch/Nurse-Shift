@@ -5,6 +5,7 @@
  */
 
 const { buildCommandDashboard } = require('../services/dashboardService');
+const { isSuperAdminRole } = require('../config/rosterPolicy');
 
 async function handleDashboardRoutes(req, res, ctx) {
   const {
@@ -24,7 +25,8 @@ async function handleDashboardRoutes(req, res, ctx) {
     const data = buildCommandDashboard(storage, {
       monthStr,
       unitId,
-      allowedUnitScope
+      allowedUnitScope,
+      includeAudits: isSuperAdminRole(currentAuth?.rbac_role)
     });
     sendJson(res, 200, { success: true, data });
     return true;

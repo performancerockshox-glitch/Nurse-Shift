@@ -1172,9 +1172,9 @@
 }
 
 .att-master-section {
-  padding-bottom: 20px;
-  margin-bottom: 20px;
-  border-bottom: 1.5px dashed #cbd5e1;
+  padding-bottom: 4px;
+  margin-bottom: 18px;
+  border-bottom: none;
 }
 
 .att-master-section-last {
@@ -1191,7 +1191,7 @@
   flex-wrap: nowrap;
   padding-bottom: 9px;
   margin-bottom: 14px;
-  border-bottom: 2px solid #3385ff;
+  border-bottom: 1px solid #ad841f;
 }
 
 .att-master-sec-head > div {

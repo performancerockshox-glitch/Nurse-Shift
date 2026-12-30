@@ -17,6 +17,13 @@
     if (!deps) return;
     const state = deps.getState();
     const el = document.getElementById('audit-log-list');
+    if (!window.SmartNurseUI?.isSuperAdminRole?.(state.currentUser)) {
+      state.auditLogsList = [];
+      if (el) {
+        el.innerHTML = `<div style="color:#94a3b8; text-align:center; padding:24px;">ประวัติการจัดการ (Audit Trail) ดูได้เฉพาะบัญชี SUPER_ADMIN เท่านั้น</div>`;
+      }
+      return;
+    }
     if (!el) return;
     const unitId = document.getElementById('audit-filter-unit')?.value || '';
     const limit = Number(document.getElementById('audit-limit-select')?.value || 50);

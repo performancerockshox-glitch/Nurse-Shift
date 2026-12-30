@@ -1706,8 +1706,18 @@ async function runVerification() {
         body: JSON.stringify({ unit_id: 'REAL-ICU', staff_id: realStaffId, work_date: `${curM}-12`, shift_code: 'N' })
       });
       assert.strictEqual(headOwnUnit.status, 200);
+      // SUPER_ADMIN ดู Audit Log ได้ปกติ
       const auditsByHead = await requestJson(cleanBaseUrl, '/api/audits?unitId=REAL-ICU');
+      assert.strictEqual(auditsByHead.status, 200);
       assert.strictEqual(auditsByHead.json.data[0]?.actor, 'พว.หัวหน้า ไอซียู');
+      // HEAD_NURSE ห้ามดู /api/audits (403 FORBIDDEN_ROLE)
+      const headAuditForbidden = await requestJson(cleanBaseUrl, '/api/audits?unitId=REAL-ICU', { token: headTok });
+      assert.strictEqual(headAuditForbidden.status, 403);
+      assert.strictEqual(headAuditForbidden.json.code, 'FORBIDDEN_ROLE');
+      // HEAD_NURSE ดู /api/dashboard/overview ต้องไม่ได้ recent_audits
+      const headDashNoAudits = await requestJson(cleanBaseUrl, `/api/dashboard/overview?month=${curM}&unitId=REAL-ICU`, { token: headTok });
+      assert.strictEqual(headDashNoAudits.status, 200);
+      assert.deepStrictEqual(headDashNoAudits.json.data.recent_audits, [], 'HEAD_NURSE ห้ามเห็น recent_audits ใน Command Dashboard');
 
       // ทดสอบ Super Admin จัดการสถานะ Active / Inactive บัญชีผู้ใช้งาน
       // 1) HEAD_NURSE หรือ ADMIN (ไม่ใช่ SUPER_ADMIN) ห้ามเปลี่ยนสถานะ Active/Inactive (403)
@@ -2745,7 +2755,7 @@ async function runVerification() {
       assert.ok(d.summary.attendance.has_biometric_data === true, 'เดือน 2026-11 ต้องตรวจพบข้อมูลสแกนนิ้วที่นำเข้าไว้ในหมวด 25');
       assert.ok(d.summary.attendance.checked_shifts >= 6, 'ต้องรวมกะที่ตรวจสแกนนิ้วแล้วจาก SSOT ได้');
       assert.ok(Array.isArray(d.action_items), 'ต้องส่งรายการ Action Center');
-      assert.ok(Array.isArray(d.recent_audits) && d.recent_audits.length > 0, 'ต้องส่ง Audit Trail ล่าสุด');
+      assert.deepStrictEqual(d.recent_audits, [], 'บัญชี ADMIN (ไม่ใช่ SUPER_ADMIN) ต้องไม่เห็น recent_audits ใน Command Dashboard');
 
       // 26C. โหลดแบบกรองเฉพาะ 1 หอผู้ป่วย
       const targetUnitId = d.wards[0].unit_id;
@@ -5278,7 +5288,7 @@ async function runVerification() {
         assert.ok(appJsTxt.includes('sbar-cross-ward-chip') && appJsTxt.includes('live.crossWardCount') && appJsTxt.includes('สังกัด/ต้นสังกัด'));
         assert.ok(appCssTxt.includes('.staff-cross-ward-tag') && appCssTxt.includes('.sbar-cross-ward-chip') && appCssTxt.includes('.cross-ward-subhead'));
         assert.ok(adminJsTxt.includes('cross_ward_total') && adminJsTxt.includes('ข้ามวอร์ด +') && adminCssTxt.includes('.dc-pill.is-cross-ward'));
-        assert.ok(idxHtmlCw.includes('app.css?v=20261230unitcode1') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230unitcode1'));
+        assert.ok(idxHtmlCw.includes('app.css?v=20261230modalxl1') && idxHtmlCw.includes('roster-matrix-renderer.js?v=20261229cwphase2') && idxHtmlCw.includes('app.js?v=20261230auditsuper1'));
         assert.ok(idxHtmlCw.includes('data-drawer-group="ops"') && idxHtmlCw.includes('data-drawer-group="analytics"') && idxHtmlCw.includes('data-drawer-group="master"'));
         assert.ok(adminHtmlCw.includes('admin-portal.css?v=20261229cwphase2') && adminHtmlCw.includes('admin-portal.js?v=20261229cwphase2'));
 

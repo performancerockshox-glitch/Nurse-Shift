@@ -21,6 +21,7 @@ function buildCommandDashboard(storage, options = {}) {
   const monthStr = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : todayDate.slice(0, 7);
   const requestedUnitId = String(options.unitId || 'ALL').trim() || 'ALL';
   const allowedUnitScope = Array.isArray(options.allowedUnitScope) ? options.allowedUnitScope : [];
+  const includeAudits = options.includeAudits !== false;
 
   const { days, lookbackStartIso } = getMonthDays(monthStr);
   const monthStart = days[0];
@@ -409,8 +410,8 @@ function buildCommandDashboard(storage, options = {}) {
   const onTimeRatePct = attCheckedShifts > 0 ? round1((attOnTimeShifts / attCheckedShifts) * 100) : null;
   const otSharePct = totalScheduledPay > 0 ? round1((otPay / totalScheduledPay) * 100) : 0;
 
-  // Recent Audit Trail (latest 6 entries scoped to allowed units)
-  const rawAudits = storage.getAuditLogs
+  // Recent Audit Trail (latest 6 entries — เฉพาะ SUPER_ADMIN เท่านั้น)
+  const rawAudits = (includeAudits && storage.getAuditLogs)
     ? storage.getAuditLogs(requestedUnitId !== 'ALL' ? requestedUnitId : null, 20)
     : [];
   const recentAudits = rawAudits
