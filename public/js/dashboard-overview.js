@@ -193,98 +193,12 @@
   }
 
   function renderLoadingState() {
-    const kpiEl = document.getElementById('dash-kpi-grid');
-    if (kpiEl && !lastData) {
-      kpiEl.innerHTML = `
-        <div class="wf-kpi-card"><div class="wf-kpi-title">กำลังโหลดข้อมูลภาพรวม...</div><div class="wf-kpi-value u-color-hex-64748b-0640">—</div><div class="wf-kpi-sub">กำลังประมวลผลตารางเวรและรายได้สุทธิ</div></div>
-        <div class="wf-kpi-card"><div class="wf-kpi-title">ความปลอดภัยตารางเวร</div><div class="wf-kpi-value u-color-hex-64748b-0640">—</div><div class="wf-kpi-sub">กำลังตรวจสอบกฎความปลอดภัย</div></div>
-        <div class="wf-kpi-card"><div class="wf-kpi-title">งานค้างรอดำเนินการ</div><div class="wf-kpi-value u-color-hex-64748b-0640">—</div><div class="wf-kpi-sub">กำลังดึงคำขอและรายการสแกนนิ้ว</div></div>
-        <div class="wf-kpi-card"><div class="wf-kpi-title">งบค่าตอบแทนเดือนนี้</div><div class="wf-kpi-value u-color-hex-64748b-0640">—</div><div class="wf-kpi-sub">กำลังสรุปรายได้สุทธิ</div></div>
-      `;
+    if (lastData) return;
+    const loadingBox = '<div class="dash-empty-box"><div><strong>กำลังโหลดข้อมูลกราฟภาพรวม...</strong></div></div>';
+    for (const boxId of ['dash-chart-daily-trend', 'dash-chart-ward-staffing', 'dash-chart-ward-budget', 'dash-analytics-body']) {
+      const boxEl = document.getElementById(boxId);
+      if (boxEl) boxEl.innerHTML = loadingBox;
     }
-  }
-
-  function renderKpis(data) {
-    const el = document.getElementById('dash-kpi-grid');
-    if (!el) return;
-    const staffItem = data.summary || {};
-    const today = staffItem.today || {};
-    const act = staffItem.actions || {};
-    const pay = staffItem.payroll || {};
-    const att = staffItem.attendance || {};
-
-    const focusDateLabel = data.is_today_in_month
-      ? `วันนี้ (${deps.formatDMY(data.focus_date)})`
-      : `วันที่ ${deps.formatDMY(data.focus_date)}`;
-
-    // Card 1: กำลังพล & ขึ้นเวร
-    const missingIcHint = today.missing_in_charge > 0
-      ? `<span class="u-color-hex-b45309-6ddf u-font-weight-700-e3ec">ขาดหัวหน้าเวร ${fmtInt(today.missing_in_charge)} กะ</span>`
-      : `<span class="u-color-hex-15803d-4a12 u-font-weight-600-eed0">มีหัวหน้าเวรครบ</span>`;
-
-    // Card 2: ความปลอดภัย & ประกาศตาราง
-    const critCount = Number(staffItem.critical_count || 0);
-    const warnCount = Number(staffItem.warning_count || 0);
-    const safetyColor = (critCount > 0 || warnCount > 0) ? '#dc2626' : '#15803d';
-    const safetyHeadline = critCount > 0
-      ? `วิกฤต ${fmtInt(critCount)} จุด`
-      : (warnCount > 0 ? `แจ้งเตือน ${fmtInt(warnCount)} จุด` : 'ผ่านเกณฑ์ครบ');
-
-    // Card 3: งานค้างรอดำเนินการ
-    const pendingSwaps = Number(act.pending_swaps || 0);
-    const forgotPending = Number(act.forgot_scan_pending || 0);
-    const pendingTotal = pendingSwaps + forgotPending;
-    const pendingColor = pendingTotal > 0 ? '#ea580c' : '#15803d';
-
-    // Card 4: งบค่าตอบแทน & สุทธิ
-    const hasBio = Boolean(att.has_biometric_data);
-    const mainMoneyVal = hasBio ? pay.total_net_pay : pay.total_scheduled_pay;
-    const mainMoneyTitle = hasBio ? 'ยอดจ่ายสุทธิจริง (หลังตรวจสแกนนิ้ว)' : 'ประมาณการค่าตอบแทนตามตารางเวร';
-    const moneySubParts = [
-      `ตามตาราง ${fmtMoney(pay.total_scheduled_pay)}`,
-      `OT ${fmtPct(pay.ot_share_pct)}`
-    ];
-    if (hasBio && (pay.total_deducted_pay > 0 || pay.total_held_pay > 0)) {
-      moneySubParts.push(`หัก/ระงับ ${fmtMoney(pay.total_deducted_pay + pay.total_held_pay)}`);
-    }
-
-    el.innerHTML = `
-      <div class="wf-kpi-card">
-        <div class="wf-kpi-title u-color-hex-1d4ed8-a372">กำลังพล &amp; ขึ้นเวร (${deps.esc(focusDateLabel)})</div>
-        <div class="wf-kpi-value u-color-hex-1d4ed8-a372">${fmtInt(staffItem.total_staff)} คน</div>
-        <div class="wf-kpi-sub">
-          RN <strong>${fmtInt(staffItem.rn_count)}</strong> • PN <strong>${fmtInt(staffItem.pn_count)}</strong> (${fmtInt(staffItem.unit_count)} แผนก / ${fmtInt(staffItem.total_beds)} เตียง)<br>
-          กะ D <strong>${fmtInt(today.total_d)}</strong> คน • กะ N <strong>${fmtInt(today.total_n)}</strong> คน • ${missingIcHint}
-        </div>
-      </div>
-
-      <div class="wf-kpi-card">
-        <div class="wf-kpi-title" style="color:${safetyColor};">ความปลอดภัย &amp; สถานะตารางเวร</div>
-        <div class="wf-kpi-value" style="color:${safetyColor};">${safetyHeadline}</div>
-        <div class="wf-kpi-sub">
-          ประกาศแล้ว <strong>${fmtInt(staffItem.published_units)}/${fmtInt(staffItem.unit_count)}</strong> แผนก • ร่าง ${fmtInt(staffItem.draft_units)} • ว่าง ${fmtInt(staffItem.empty_units)}<br>
-          วิกฤต <strong>${fmtInt(critCount)}</strong> จุด • แจ้งเตือน <strong>${fmtInt(warnCount)}</strong> จุด
-        </div>
-      </div>
-
-      <div class="wf-kpi-card">
-        <div class="wf-kpi-title" style="color:${pendingColor};">งานค้างรออนุมัติ / รับรองเวลา</div>
-        <div class="wf-kpi-value" style="color:${pendingColor};">${fmtInt(pendingTotal)} รายการ</div>
-        <div class="wf-kpi-sub">
-          คำขอจอง/หยุด/แลกเวร <strong>${fmtInt(pendingSwaps)}</strong> รายการ<br>
-          ลืมสแกนนิ้วรอรับรอง <strong>${fmtInt(forgotPending)}</strong> กะ
-        </div>
-      </div>
-
-      <div class="wf-kpi-card">
-        <div class="wf-kpi-title u-color-hex-15803d-4a12">${mainMoneyTitle}</div>
-        <div class="wf-kpi-value u-color-hex-15803d-4a12">${fmtMoney(mainMoneyVal)}</div>
-        <div class="wf-kpi-sub">
-          ${moneySubParts.join(' • ')}<br>
-          รวม ${fmtInt(pay.total_shifts)} กะ (<span class="u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">OT ${fmtInt(pay.total_ot_shifts)} กะ</span> • ${fmtInt(pay.total_hours)} ชม.)
-        </div>
-      </div>
-    `;
   }
 
   function renderDailyTrendChart(data) {
@@ -580,19 +494,37 @@
     }).join('');
 
     const checked = Number(att.checked_shifts || 0);
+    const summaryInfo = data.summary || {};
     let attPanelHtml = '';
     if (!att.has_biometric_data || checked === 0) {
+      const pubUnits = Number(summaryInfo.published_units || 0);
+      const draftUnits = Number(summaryInfo.draft_units || 0);
+      const emptyUnits = Number(summaryInfo.empty_units || 0);
+      const unitTotal = Math.max(1, Number(summaryInfo.unit_count || (pubUnits + draftUnits + emptyUnits)));
+      const rosterStatusSegs = [
+        { label: 'ประกาศตารางแล้ว', val: pubUnits, color: '#16a34a', displayVal: `${fmtInt(pubUnits)} แผนก` },
+        { label: 'อยู่ระหว่างร่าง (Draft)', val: draftUnits, color: '#f59e0b', displayVal: `${fmtInt(draftUnits)} แผนก` },
+        { label: 'ยังไม่จัดตารางเวร', val: emptyUnits, color: '#94a3b8', displayVal: `${fmtInt(emptyUnits)} แผนก` }
+      ];
+      const statusDonutSvg = buildDonutSvg(rosterStatusSegs, `${fmtInt(pubUnits)}/${fmtInt(unitTotal)}`, 'ประกาศแล้ว');
       attPanelHtml = `
         <div class="dash-donut-panel">
           <div class="dash-section-head-row">
-            <span class="dash-sub-title">วินัยการลงเวลาสแกนนิ้ว</span>
+            <span class="dash-sub-title">สถานะการประกาศตารางเวรรายแผนก</span>
+            <span class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">ยังไม่มีไฟล์สแกนนิ้วเดือนนี้</span>
           </div>
-          <div class="dash-empty-box u-margin-auto-0-0337">
-            <div>
-              <strong>ยังไม่มีไฟล์สแกนนิ้วในเดือนนี้</strong>
-              <div class="dash-muted-sub">นำเข้าไฟล์ .xlsx / .csv เพื่อแสดงกราฟโดนัทอัตราตรงเวลาและยอดจ่ายสุทธิจริง</div>
+          <div class="dash-donut-top">
+            ${statusDonutSvg}
+            <div class="dash-donut-legend">
+              ${rosterStatusSegs.map(seg => `
+                <div class="dash-legend-item">
+                  <span class="dash-dot" style="background:${seg.color};"></span>
+                  <span class="dash-legend-label">${deps.esc(seg.label)}</span>
+                  <strong class="dash-legend-val">${fmtInt(seg.val)}</strong>
+                  <span class="dash-legend-pct">(${fmtPct((seg.val / unitTotal) * 100)})</span>
+                </div>
+              `).join('')}
             </div>
-            <button type="button" class="btn btn-outline btn-xs" data-dash-jump-tab="attendance">นำเข้าไฟล์สแกน</button>
           </div>
         </div>
       `;
@@ -655,141 +587,6 @@
     `;
   }
 
-  function renderActionCenter(data) {
-    const el = document.getElementById('dash-action-list');
-    const badgeEl = document.getElementById('dash-action-count-badge');
-    if (!el) return;
-    const items = Array.isArray(data.action_items) ? data.action_items : [];
-
-    if (badgeEl) {
-      badgeEl.textContent = `${fmtInt(items.length)} รายการ`;
-      badgeEl.style.color = items.some(i => i.severity === 'CRITICAL')
-        ? '#dc2626'
-        : (items.length > 0 ? '#b45309' : '#15803d');
-    }
-
-    if (items.length === 0) {
-      el.innerHTML = `
-        <div class="dash-all-clear">
-          <img src="/assets/check.png" alt="" width="24" height="24" class="u-object-fit-contain-d3c7 u-flex-shrink-0-6ee0" />
-          <div>
-            <strong>ไม่มีงานค้างด่วนหรือข้อผิดพลาดวิกฤต</strong>
-            <div class="dash-muted-sub">ตารางเวร คำขอ และการตรวจสอบเวลาในขอบเขตที่เลือกอยู่ในเกณฑ์เรียบร้อย</div>
-          </div>
-        </div>
-      `;
-      return;
-    }
-
-    el.innerHTML = items.slice(0, 12).map(item => {
-      const sev = String(item.severity || 'INFO').toUpperCase();
-      const sevClass = sev === 'CRITICAL' ? 'sev-crit' : (sev === 'WARN' ? 'sev-warn' : 'sev-info');
-      const sevLabel = sev === 'CRITICAL' ? 'วิกฤต' : (sev === 'WARN' ? 'รอดำเนินการ' : 'ข้อสังเกต');
-      return `
-        <div class="dash-action-item ${sevClass}">
-          <div class="dash-action-main">
-            <div class="dash-action-title">
-              <span class="dash-sev-tag ${sevClass}">${sevLabel}</span>
-              <span>${deps.esc(item.title)}</span>
-            </div>
-            <div class="dash-action-detail">${deps.esc(item.detail || '')}</div>
-          </div>
-          <button type="button" class="btn btn-outline btn-xs dash-action-btn"
-            data-dash-jump-tab="${deps.esc(item.target_tab || 'matrix')}"
-            data-dash-jump-unit="${deps.esc(item.unit_id || '')}">
-            ${deps.esc(item.cta_label || 'เปิดดู')} →
-          </button>
-        </div>
-      `;
-    }).join('');
-  }
-
-  function renderWardTable(data) {
-    const tbody = document.getElementById('dash-wards-tbody');
-    const subEl = document.getElementById('dash-wards-subtitle');
-    if (!tbody) return;
-    const wards = Array.isArray(data.wards) ? data.wards : [];
-
-    if (subEl) {
-      const dayLbl = data.is_today_in_month
-        ? `โฟกัสการขึ้นเวรวันนี้ (${deps.formatDMY(data.focus_date)})`
-        : `โฟกัสการขึ้นเวรวันที่ ${deps.formatDMY(data.focus_date)} (ต้นเดือนที่เลือก)`;
-      subEl.textContent = `${dayLbl} • เปรียบเทียบโควตาขั้นต่ำ สถานะตารางเวร วินัยสแกนนิ้ว และงบค่าตอบแทนรายแผนก`;
-    }
-
-    if (wards.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center u-padding-20px-769f u-color-hex-64748b-0640">ไม่พบหอผู้ป่วย/แผนกในขอบเขตที่เลือก</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = wards.map(w => {
-      const statusMap = {
-        PUBLISHED: { label: 'ประกาศแล้ว', color: '#15803d' },
-        DRAFT: { label: 'ฉบับร่าง', color: '#b45309' },
-        EMPTY: { label: 'ยังไม่จัดเวร', color: '#64748b' }
-      };
-      const stInfo = statusMap[w.roster_status] || statusMap.EMPTY;
-
-      const dOk = w.today_d_rn >= w.min_rn_day && w.today_d_pn >= w.min_pn_day;
-      const nOk = w.today_n_rn >= w.min_rn_night && w.today_n_pn >= w.min_pn_night;
-      const dColor = w.roster_status === 'EMPTY' ? '#64748b' : (dOk ? '#15803d' : '#dc2626');
-      const nColor = w.roster_status === 'EMPTY' ? '#64748b' : (nOk ? '#15803d' : '#dc2626');
-
-      const safetyHtml = w.critical_count > 0
-        ? `<div class="u-color-hex-dc2626-2056 u-font-weight-700-e3ec u-font-size-11-5px-1ca9">วิกฤต ${fmtInt(w.critical_count)} • เตือน ${fmtInt(w.warning_count)}</div>`
-        : (w.warning_count > 0
-          ? `<div class="u-color-hex-b45309-6ddf u-font-weight-600-eed0 u-font-size-11-5px-1ca9">แจ้งเตือน ${fmtInt(w.warning_count)} จุด</div>`
-          : `<div class="u-color-hex-15803d-4a12 u-font-weight-600-eed0 u-font-size-11-5px-1ca9">ปลอดภัยครบ</div>`);
-
-      const attHtml = w.on_time_rate_pct === null
-        ? `<span class="u-color-hex-64748b-0640 u-font-size-12px-6cb2">ยังไม่มีไฟล์สแกน</span>`
-        : `
-          <div style="font-weight:700; color:${w.on_time_rate_pct >= 90 ? '#15803d' : (w.on_time_rate_pct >= 75 ? '#b45309' : '#dc2626')};">${fmtPct(w.on_time_rate_pct)} ตรงเวลา</div>
-          ${w.forgot_pending_count > 0
-            ? `<div class="u-font-size-11px-11a5 u-color-hex-b45309-6ddf">ลืมสแกนรอรับรอง ${fmtInt(w.forgot_pending_count)} กะ</div>`
-            : `<div class="u-font-size-11px-11a5 u-color-hex-64748b-0640">ตรวจสแกนแล้ว</div>`}
-        `;
-
-      const swapHtml = w.pending_swaps > 0
-        ? `<button type="button" class="btn btn-outline btn-xs u-color-hex-b45309-6ddf u-border-color-hex-fcd34d-03a4" data-dash-open-unit="${deps.esc(w.unit_id)}" data-dash-open-tab="swaps">${fmtInt(w.pending_swaps)} รออนุมัติ</button>`
-        : `<span class="u-color-hex-64748b-0640 u-font-size-12px-6cb2">0</span>`;
-
-      return `
-        <tr>
-          <td>
-            <div class="u-font-weight-700-e3ec u-color-hex-0f172a-46ba">${deps.esc(w.unit_name)}</div>
-            <div class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">${deps.esc(w.unit_code)} • ${fmtInt(w.bed_or_room_count)} เตียง</div>
-          </td>
-          <td class="text-center">
-            <strong>${fmtInt(w.total_staff)}</strong>
-            <div class="u-font-size-11px-11a5 u-color-hex-475569-0c43">RN ${fmtInt(w.rn_count)} / PN ${fmtInt(w.pn_count)}</div>
-          </td>
-          <td>
-            <div style="font-size:12px; color:${dColor}; font-weight:600;">
-              D: RN ${fmtInt(w.today_d_rn)}/${fmtInt(w.min_rn_day)} • PN ${fmtInt(w.today_d_pn)}/${fmtInt(w.min_pn_day)}
-            </div>
-            <div style="font-size:12px; color:${nColor}; font-weight:600;">
-              N: RN ${fmtInt(w.today_n_rn)}/${fmtInt(w.min_rn_night)} • PN ${fmtInt(w.today_n_pn)}/${fmtInt(w.min_pn_night)}
-            </div>
-          </td>
-          <td>
-            <div style="font-weight:700; color:${stInfo.color}; font-size:12px;">${stInfo.label}</div>
-            ${safetyHtml}
-          </td>
-          <td class="text-center">${swapHtml}</td>
-          <td>${attHtml}</td>
-          <td class="text-right">
-            <div class="u-font-weight-700-e3ec u-color-hex-0f172a-46ba">${fmtMoney(w.net_pay)}</div>
-            <div class="u-font-size-11px-11a5 u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">OT ${fmtMoney(w.ot_pay)} (${fmtPct(w.ot_share_pct)})</div>
-          </td>
-          <td class="text-center no-print">
-            <button type="button" class="btn btn-outline btn-xs" data-dash-open-unit="${deps.esc(w.unit_id)}" data-dash-open-tab="matrix">เปิดตารางเวร</button>
-          </td>
-        </tr>
-      `;
-    }).join('');
-  }
-
   async function loadTab(options = {}) {
     if (!deps) return;
     syncToolbarDefaults();
@@ -826,13 +623,10 @@
         metaEl.textContent = `ข้อมูลประจำเดือน ${mLbl} • อัปเดตจาก Single Source of Truth (${fmtInt(data.summary?.unit_count || 0)} แผนก)`;
       }
 
-      renderKpis(data);
       renderDailyTrendChart(data);
       renderWardStaffingChart(data);
       renderWardBudgetChart(data);
       renderAnalytics(data);
-      renderActionCenter(data);
-      renderWardTable(data);
 
       if (options.forceToast) {
         deps.showToast('อัปเดตข้อมูลภาพรวม Command Dashboard เรียบร้อยแล้ว', 'success');

@@ -2441,13 +2441,13 @@ async function runVerification() {
         'id="wf-units-tbody"',
         'id="form-wf-simulate"',
         'id="btn-wf-export-docx"',
-        // Executive & Operations Command Dashboard (Type C)
+        // Executive Graph-Only Command Dashboard (แบบที่ 1 — 4 บล็อกกราฟล้วน)
         'data-tab="dashboard"',
         'id="tab-dashboard"',
-        'id="dash-kpi-grid"',
+        'id="dash-chart-daily-trend"',
+        'id="dash-chart-ward-staffing"',
+        'id="dash-chart-ward-budget"',
         'id="dash-analytics-body"',
-        'id="dash-action-list"',
-        'id="dash-wards-tbody"',
         '/js/dashboard-overview.js',
         // ระบบตรวจสอบเวลาสแกนนิ้ว & Adjust Master Policy
         'data-tab="attendance"',

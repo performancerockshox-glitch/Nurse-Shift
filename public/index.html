@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/css/app.css?v=20261230ssot1" />
   <link rel="stylesheet" href="/css/user-avatar-menu.css?v=20261230ssot1" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261230ssot1" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20261230dash1" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261230ssot1" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
@@ -1398,10 +1398,7 @@
             </div>
           </div>
 
-          <!-- Row 1: 4 Floating Executive KPI Cards -->
-          <div class="wf-kpi-grid u-margin-top-12px-56f4" id="dash-kpi-grid"></div>
-
-          <!-- Row 2: Graph 1 — Daily Shift Staffing Trend (Area/Line Chart) -->
+          <!-- Row 1: Graph 1 — Daily Shift Staffing Trend (Area/Line Chart) -->
           <div class="card dash-chart-card u-margin-top-14px-d6f2">
             <div class="card-header">
               <div>
@@ -1419,7 +1416,7 @@
             <div class="card-body dash-chart-body" id="dash-chart-daily-trend"></div>
           </div>
 
-          <!-- Row 3: Graph 2 & Graph 3 — Ward Staffing vs Min Quota & Ward Budget/OT Mix -->
+          <!-- Row 2: Graph 2 & Graph 3 — Ward Staffing vs Min Quota & Ward Budget/OT Mix -->
           <div class="dash-charts-2col u-margin-top-14px-d6f2">
             <div class="card dash-chart-card">
               <div class="card-header">
@@ -1451,59 +1448,17 @@
             </div>
           </div>
 
-          <!-- Row 4: Graph 4 (Dual Donut Charts) + Action Center -->
-          <div class="dash-mid-grid u-margin-top-14px-d6f2">
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>สัดส่วนงบค่าตอบแทน &amp; วินัยการลงเวลาสแกนนิ้ว (Donut Analytics)</h3>
-                  <p>สรุปสัดส่วนค่าผลัดปกติ OT หัวหน้าเวร ค่าอาหาร และอัตราการสแกนนิ้วตรงเวลา</p>
-                </div>
-                <button type="button" class="btn btn-outline btn-xs no-print"
-                  data-dash-jump-tab="attendance">เปิดหน้าสแกนนิ้ว →</button>
-              </div>
-              <div class="card-body" id="dash-analytics-body"></div>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>ศูนย์งานค้าง &amp; จุดต้องดำเนินการ (Action Center)</h3>
-                  <p>เรียงลำดับตามความเร่งด่วน — คลิกเพื่อข้ามไปยังจุดที่ต้องแก้ไขได้ทันที</p>
-                </div>
-                <span id="dash-action-count-badge" class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-475569-0c43">0
-                  รายการ</span>
-              </div>
-              <div class="card-body" id="dash-action-list"></div>
-            </div>
-          </div>
-
-          <!-- Row 3: Ward Readiness & Budget Matrix -->
-          <div class="card u-margin-top-14px-d6f2">
+          <!-- Row 3: Graph 4 — Full-Width Dual Donut Charts (Cost Breakdown & Attendance/Roster Status) -->
+          <div class="card dash-chart-card u-margin-top-14px-d6f2">
             <div class="card-header">
               <div>
-                <h3>ตารางความพร้อมรายหอผู้ป่วย / แผนก (Ward Readiness &amp; Budget Matrix)</h3>
-                <p id="dash-wards-subtitle">เปรียบเทียบอัตรากำลังขึ้นเวร สถานะความปลอดภัย คำขอค้าง วินัยสแกนนิ้ว
-                  และงบค่าตอบแทนรายแผนก</p>
+                <h3>สัดส่วนงบค่าตอบแทน &amp; วินัยการลงเวลาสแกนนิ้ว (Donut Analytics)</h3>
+                <p>สรุปสัดส่วนค่าผลัดปกติ OT หัวหน้าเวร ค่าอาหาร และอัตราการสแกนนิ้วตรงเวลา / สถานะตารางเวร</p>
               </div>
+              <button type="button" class="btn btn-outline btn-xs no-print"
+                data-dash-jump-tab="attendance">เปิดหน้าสแกนนิ้ว →</button>
             </div>
-            <div class="card-body u-padding-0-41d7 u-overflow-x-auto-0ddf">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>หอผู้ป่วย / แผนก</th>
-                    <th class="text-center">กำลังพล</th>
-                    <th>ขึ้นเวรวันที่โฟกัส (เทียบเกณฑ์ขั้นต่ำ)</th>
-                    <th>สถานะ &amp; ความปลอดภัย</th>
-                    <th class="text-center">คำขอค้าง</th>
-                    <th>วินัยสแกนนิ้ว</th>
-                    <th class="text-right">ยอดสุทธิ / OT</th>
-                    <th class="text-center no-print">จัดการ</th>
-                  </tr>
-                </thead>
-                <tbody id="dash-wards-tbody"></tbody>
-              </table>
-            </div>
+            <div class="card-body" id="dash-analytics-body"></div>
           </div>
         </section>
 
@@ -1807,18 +1762,10 @@
                   <input type="date" id="att-start-date" class="u-width-136px-4325" />
                   <span class="u-color-hex-64748b-0640 u-font-size-12px-6cb2">ถึง</span>
                   <input type="date" id="att-end-date" class="u-width-136px-4325" />
-                  <button type="button" class="btn btn-outline btn-xs" id="btn-att-range-1-15"
-                    title="ตั้งช่วงวันที่ 1–15">1–15</button>
-                  <button type="button" class="btn btn-outline btn-xs" id="btn-att-range-16-end"
-                    title="ตั้งช่วงวันที่ 16–สิ้นเดือน">16–สิ้นเดือน</button>
-                  <button type="button" class="btn btn-outline btn-xs" id="btn-att-range-auto"
-                    title="ตัดรอบอัตโนมัติตามไฟล์สแกนล่าสุด">อัตโนมัติ</button>
                 </div>
               </div>
             </div>
             <div class="wf-toolbar-right">
-              <button type="button" class="btn btn-outline btn-sm" id="btn-goto-att-master">⚙️ ตั้งค่า Master
-                เกณฑ์ลงเวลา</button>
               <div class="export-dropdown-wrap" id="att-export-dropdown-wrap">
                 <button type="button" class="btn btn-outline btn-icon-export" id="btn-att-export-menu"
                   title="ส่งออกข้อมูลการลงเวลา &amp; รายได้สุทธิ (เลือก Excel CSV หรือ Word .docx)" aria-haspopup="true"
@@ -1955,8 +1902,6 @@
                   <span id="staff-formula-summary-line">กำลังโหลดเกณฑ์จาก Master ค่าตอบแทน...</span>
                 </div>
                 <div class="u-align-items-center-7c61 u-gap-6px-f0ab u-flex-wrap-wrap-62da" style="display:flex;">
-                  <button type="button" class="btn btn-xs btn-float-blue" id="btn-goto-comp-master"
-                    title="เปิดหน้าตั้งค่า Master อัตราค่าตอบแทน">ตั้งค่าเรต Master</button>
                   <button type="button" class="btn btn-xs btn-outline" id="btn-toggle-staff-formula"
                     aria-expanded="false" aria-controls="staff-formula-detail-body">ดูรายละเอียดสูตร ▾</button>
                 </div>
@@ -3976,8 +3921,8 @@
   <script src="/js/auth-session.js?v=20261230ssot1"></script>
   <script src="/js/ShadcnDatePicker.js?v=20261230ssot1"></script>
   <script src="/js/workforce-planner.js?v=20261230ssot1"></script>
-  <script src="/js/attendance-reconcile.js?v=20261230ssot1"></script>
-  <script src="/js/dashboard-overview.js?v=20261230ssot1"></script>
+  <script src="/js/attendance-reconcile.js?v=20261231att2"></script>
+  <script src="/js/dashboard-overview.js?v=20261230dash1"></script>
   <script src="/js/compensation-ui.js?v=20261230ssot1"></script>
   <script src="/js/holidays-audits.js?v=20261230ssot1"></script>
   <script src="/js/deficit-autofill.js?v=20261230ssot1"></script>
@@ -3987,7 +3932,7 @@
   <script src="/js/cross-ward-policy-ui.js?v=20261230ssot1"></script>
   <script src="/js/login-alert-policy-ui.js?v=20261230ssot1"></script>
   <script src="/js/units-shifts-master-ui.js?v=20261230ssot1"></script>
-  <script src="/js/staff-accounts-ui.js?v=20261230ssot1"></script>
+  <script src="/js/staff-accounts-ui.js?v=20261231att1"></script>
   <script src="/js/app.js?v=20261230ssot1"></script>
 </body>
 

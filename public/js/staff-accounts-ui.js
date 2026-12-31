@@ -1634,12 +1634,6 @@
       const state = getState();
       window.syncUnitOffQuotaFromShifts?.(state.ruleSelectedUnitId || state.currentUnitId);
     });
-    document.getElementById('btn-goto-comp-master')?.addEventListener('click', () => {
-      deps?.switchMainTab?.('shift-master');
-      setTimeout(() => {
-        document.getElementById('card-compensation-master')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, window.SmartNurseUI?.UI_TIMINGS?.MENU_SCROLL_DELAY_MS || 80);
-    });
   }
 
   function bindStaffSkillsAndImportEvents() {

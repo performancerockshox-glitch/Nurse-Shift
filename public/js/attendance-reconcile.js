@@ -853,10 +853,6 @@
   // ==================== EVENT BINDINGS ====================
 
   function bindAttendanceRangeAndUploadEvents() {
-    document.getElementById('btn-goto-att-master')?.addEventListener('click', () => {
-      deps.switchMainTab?.('attendance-master');
-    });
-
     document.getElementById('att-unit-select')?.addEventListener('change', () => {
       focusedStaffId = '';
       loadReconcileTab();
@@ -871,28 +867,6 @@
     });
     document.getElementById('att-start-date')?.addEventListener('change', () => loadReconcileTab());
     document.getElementById('att-end-date')?.addEventListener('change', () => loadReconcileTab());
-
-    document.getElementById('btn-att-range-1-15')?.addEventListener('click', () => {
-      const monthVal = getSelectedMonth();
-      if (!monthVal) return;
-      document.getElementById('att-start-date').value = `${monthVal}-01`;
-      document.getElementById('att-end-date').value = `${monthVal}-15`;
-      loadReconcileTab();
-    });
-    document.getElementById('btn-att-range-16-end')?.addEventListener('click', () => {
-      const monthVal = getSelectedMonth();
-      if (!monthVal) return;
-      const [yearNum, monthPart] = monthVal.split('-').map(Number);
-      const lastDay = new Date(Date.UTC(yearNum, monthPart, 0)).getUTCDate();
-      document.getElementById('att-start-date').value = `${monthVal}-16`;
-      document.getElementById('att-end-date').value = `${monthVal}-${String(lastDay).padStart(2, '0')}`;
-      loadReconcileTab();
-    });
-    document.getElementById('btn-att-range-auto')?.addEventListener('click', () => {
-      document.getElementById('att-start-date').value = '';
-      document.getElementById('att-end-date').value = '';
-      loadReconcileTab();
-    });
 
     document.getElementById('att-file-input')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
