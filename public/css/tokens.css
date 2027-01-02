@@ -99,6 +99,25 @@
   --night-bg: #e0e7ff;
   --night-text: #3730a3;
 
+  /* Executive Bento Dashboard Pastel Palette (SSOT) */
+  --dash-teal-solid: #117a7a;
+  --dash-teal-bg: #e8f5f5;
+  --dash-teal-border: #bfe3e2;
+  --dash-emerald-solid: #2eb88a;
+  --dash-emerald-bg: #e8f8f1;
+  --dash-emerald-border: #bdebd6;
+  --dash-amber-solid: #f59e0b;
+  --dash-amber-bg: #fef6e7;
+  --dash-amber-border: #fbdba7;
+  --dash-indigo-solid: #6c5ce7;
+  --dash-indigo-bg: #f1effe;
+  --dash-indigo-border: #d5cffb;
+  --dash-bar-day: #148a8a;
+  --dash-bar-night: #4a8fe7;
+  --dash-donut-ok: #2eb88a;
+  --dash-donut-warn: #f4be44;
+  --dash-donut-crit: #eb5757;
+
   /* Radii & Elevation */
   --radius: 10px;
   --radius-md: 12px;

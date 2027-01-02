@@ -135,9 +135,15 @@ async function getBootstrap(req, res, ctx) {
 }
 
 async function getRoster(req, res, ctx) {
-  const { query, sendJson, storage, requireAuth, checkHorizon, getCurrentThaiMonth, enrichStaffWithAuth, buildFullRosterResponse, MANAGER_ROLES } = ctx;
-  if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
+  const {
+    query, sendJson, storage, requireAuth, resolveScopedDefaultUnitId,
+    checkHorizon, getCurrentThaiMonth, enrichStaffWithAuth, buildFullRosterResponse, MANAGER_ROLES
+  } = ctx;
   const units = storage.getUnits();
+  const resolvedUnitId = resolveScopedDefaultUnitId
+    ? resolveScopedDefaultUnitId(query.unitId)
+    : (query.unitId || units[0]?.unit_id || '');
+  if (!requireAuth(MANAGER_ROLES, resolvedUnitId || null)) return true;
   const monthStr = query.month || getCurrentThaiMonth();
   if (units.length === 0) {
     const horizon = checkHorizon(monthStr);
@@ -181,7 +187,7 @@ async function getRoster(req, res, ctx) {
     });
     return true;
   }
-  const unitId = query.unitId || units[0]?.unit_id;
+  const unitId = resolvedUnitId || units[0]?.unit_id;
   const payload = buildFullRosterResponse(unitId, monthStr);
   sendJson(res, 200, { success: true, ...payload });
   return true;

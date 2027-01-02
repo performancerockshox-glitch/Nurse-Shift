@@ -1,6 +1,6 @@
 /**
- * Executive & Operations Command Dashboard (Type C)
- * - รวมภาพรวมผู้บริหาร + ความพร้อมรายหอผู้ป่วย + งบค่าตอบแทน & วินัยสแกนนิ้ว + Action Center + Audit ล่าสุด
+ * Executive Bento Command Dashboard
+ * - โครงสร้าง 2 แถว: 4 การ์ด KPI พาสเทล + 3 การ์ด Bento (กราฟแท่งคู่ 12 เดือน/รายแผนก, โดนัทความครอบคลุม, แจ้งเตือนล่าสุด)
  * - ใช้ข้อมูล Single Source of Truth จาก GET /api/dashboard/overview
  * - ป้องกัน DOM Race Condition ด้วย reqSeq และรองรับการกดข้ามไปยังโมดูลเป้าหมายทันที
  */
@@ -9,28 +9,16 @@
   let initialized = false;
   let reqSeq = 0;
   let lastData = null;
+  let barChartMode = '12m';
 
   const { fmtInt } = window.SmartNurseUI;
 
-  function fmtMoney(n) {
-    return `${fmtInt(n)} บาท`;
+  function fmtMoney(amountVal) {
+    return `${fmtInt(amountVal)} บาท`;
   }
 
-  function fmtPct(n) {
-    const val = Number(n);
-    if (!Number.isFinite(val)) return '-';
-    return `${val.toFixed(1).replace(/\.0$/, '')}%`;
-  }
-
-  function fmtCompactMoney(n) {
-    const valNum = Math.round(Number(n) || 0);
-    if (valNum >= 1000000) return `${(valNum / 1000000).toFixed(2).replace(/\.?0+$/, '')}M`;
-    if (valNum >= 10000) return `${(valNum / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-    return valNum.toLocaleString('en-US');
-  }
-
-  function encodeTipHtml(html) {
-    return String(html || '')
+  function encodeTipHtml(htmlText) {
+    return String(htmlText || '')
       .replace(/&/g, '&amp;')
       .replace(/"/g, '&quot;')
       .replace(/</g, '&lt;')
@@ -51,55 +39,90 @@
     return tooltipEl;
   }
 
-  function showChartTooltip(html, clientX, clientY) {
-    const tip = ensureTooltip();
-    tip.innerHTML = html;
-    tip.style.display = 'block';
-    const pad = 14;
-    const rect = tip.getBoundingClientRect();
-    let left = clientX + pad;
-    let top = clientY + pad;
-    if (left + rect.width > window.innerWidth - 10) left = Math.max(10, clientX - rect.width - pad);
-    if (top + rect.height > window.innerHeight - 10) top = Math.max(10, clientY - rect.height - pad);
-    tip.style.left = `${left}px`;
-    tip.style.top = `${top}px`;
+  function showChartTooltip(htmlText, clientX, clientY) {
+    const tipNode = ensureTooltip();
+    tipNode.innerHTML = htmlText;
+    tipNode.style.display = 'block';
+    const padPx = 14;
+    const rect = tipNode.getBoundingClientRect();
+    let leftPx = clientX + padPx;
+    let topPx = clientY + padPx;
+    if (leftPx + rect.width > window.innerWidth - 10) {
+      leftPx = Math.max(10, clientX - rect.width - padPx);
+    }
+    if (topPx + rect.height > window.innerHeight - 10) {
+      topPx = Math.max(10, clientY - rect.height - padPx);
+    }
+    tipNode.style.left = `${leftPx}px`;
+    tipNode.style.top = `${topPx}px`;
   }
 
   function hideChartTooltip() {
     if (tooltipEl) tooltipEl.style.display = 'none';
   }
 
-  function buildDonutSvg(segments, centerVal, centerSub) {
-    const size = 108;
-    const centerX = 54;
-    const centerY = 54;
-    const radiusPx = 40;
-    const circ = 2 * Math.PI * radiusPx;
-    const total = segments.reduce((acc, s) => acc + Math.max(0, Number(s.val || 0)), 0);
+  function getKpiIconSvg(iconKey) {
+    if (iconKey === 'staff') {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="9" cy="8" r="3.6"></circle>
+        <path d="M2.5 19.2c0-3.1 2.9-5.2 6.5-5.2s6.5 2.1 6.5 5.2v.8h-13v-.8z"></path>
+        <circle cx="16.8" cy="9.2" r="2.7" opacity="0.88"></circle>
+        <path d="M16.2 14.2c2.9.2 5.3 1.9 5.3 4.8v1h-4.7v-.8c0-2-.2-3.6-.6-5z" opacity="0.88"></path>
+      </svg>`;
+    }
+    if (iconKey === 'coverage') {
+      return `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="currentColor" fill-opacity="0.2"></path>
+        <polyline points="9 12 11.2 14.2 15.5 9.8"></polyline>
+      </svg>`;
+    }
+    if (iconKey === 'today') {
+      return `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4.5" width="18" height="16.5" rx="2.5"></rect>
+        <line x1="16" y1="2.5" x2="16" y2="6.5"></line>
+        <line x1="8" y1="2.5" x2="8" y2="6.5"></line>
+        <line x1="3" y1="9.5" x2="21" y2="9.5"></line>
+        <circle cx="16" cy="15.5" r="3" fill="currentColor" stroke="none"></circle>
+        <circle cx="9" cy="14" r="1.2" fill="currentColor" stroke="none"></circle>
+        <circle cx="9" cy="17.5" r="1.2" fill="currentColor" stroke="none"></circle>
+      </svg>`;
+    }
+    return `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0z"></path>
+      <rect x="11" y="9" width="2" height="5.4" rx="1" fill="#6c5ce7"></rect>
+      <circle cx="12" cy="17" r="1.2" fill="#6c5ce7"></circle>
+    </svg>`;
+  }
 
-    let offset = 0;
-    const arcsHtml = total > 0
-      ? segments.filter(s => Number(s.val || 0) > 0).map(s => {
-        const val = Number(s.val || 0);
-        const pct = (val / total) * 100;
-        const len = (val / total) * circ;
-        const dashGap = segments.filter(x => Number(x.val || 0) > 0).length > 1 ? 1.5 : 0;
-        const strokeLen = Math.max(0.5, len - dashGap);
-        const tipHtml = `<strong>${deps.esc(s.label)}</strong><div class="tt-row"><span class="tt-label">จำนวน/ยอด</span><strong>${deps.esc(s.displayVal || fmtInt(val))} (${fmtPct(pct)})</strong></div>`;
-        const arc = `<circle class="dash-donut-seg" cx="${centerX}" cy="${centerY}" r="${radiusPx}" stroke="${s.color}" stroke-dasharray="${strokeLen.toFixed(2)} ${(circ - strokeLen).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${centerX} ${centerY})" data-chart-tip="${encodeTipHtml(tipHtml)}"></circle>`;
-        offset += len;
-        return arc;
-      }).join('')
-      : '';
-
-    return `
-      <svg class="dash-donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="${deps.esc(centerSub)}">
-        <circle class="dash-donut-ring-bg" cx="${centerX}" cy="${centerY}" r="${radiusPx}"></circle>
-        ${arcsHtml}
-        <text class="dash-donut-center-val" x="${centerX}" y="${centerY + 2}">${deps.esc(centerVal)}</text>
-        <text class="dash-donut-center-sub" x="${centerX}" y="${centerY + 16}">${deps.esc(centerSub)}</text>
-      </svg>
-    `;
+  function getAlertAvatarIcon(toneClass) {
+    if (toneClass === 'is-rose') {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </svg>`;
+    }
+    if (toneClass === 'is-amber') {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+        <line x1="16" y1="2" x2="16" y2="6"></line>
+        <line x1="8" y1="2" x2="8" y2="6"></line>
+        <line x1="3" y1="10" x2="21" y2="10"></line>
+        <polyline points="12 13 12 16 14 17.5"></polyline>
+      </svg>`;
+    }
+    if (toneClass === 'is-indigo') {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="17 1 21 5 17 9"></polyline>
+        <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+        <polyline points="7 23 3 19 7 15"></polyline>
+        <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+      </svg>`;
+    }
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+      <polyline points="22 4 12 14.01 9 11.01"></polyline>
+    </svg>`;
   }
 
   function init(injectedDeps) {
@@ -129,9 +152,19 @@
       window.print();
     });
 
-    // Event delegation สำหรับ Action Center และปุ่มเปิดตารางเวรรายหอผู้ป่วย
-    tabRoot?.addEventListener('click', (e) => {
-      const openUnitBtn = e.target.closest('[data-dash-open-unit]');
+    tabRoot?.addEventListener('click', (eventObj) => {
+      const modeBtn = eventObj.target.closest('[data-dash-bar-mode]');
+      if (modeBtn) {
+        const nextMode = modeBtn.dataset.dashBarMode === 'wards' ? 'wards' : '12m';
+        if (nextMode !== barChartMode) {
+          barChartMode = nextMode;
+          syncBarModeButtons();
+          if (lastData) renderMainPairedBarChart(lastData);
+        }
+        return;
+      }
+
+      const openUnitBtn = eventObj.target.closest('[data-dash-open-unit]');
       if (openUnitBtn) {
         const unitId = openUnitBtn.dataset.dashOpenUnit || '';
         const targetTab = openUnitBtn.dataset.dashOpenTab || 'matrix';
@@ -140,7 +173,7 @@
         return;
       }
 
-      const jumpBtn = e.target.closest('[data-dash-jump-tab]');
+      const jumpBtn = eventObj.target.closest('[data-dash-jump-tab]');
       if (jumpBtn) {
         const targetTab = jumpBtn.dataset.dashJumpTab || 'matrix';
         const unitId = jumpBtn.dataset.dashJumpUnit || '';
@@ -149,17 +182,25 @@
       }
     });
 
-    // Interactive hover tooltip delegation for all SVG/Bar charts
-    tabRoot?.addEventListener('mousemove', (e) => {
-      const target = e.target.closest('[data-chart-tip]');
-      if (!target) {
+    tabRoot?.addEventListener('mousemove', (eventObj) => {
+      const targetEl = eventObj.target.closest('[data-chart-tip]');
+      if (!targetEl) {
         hideChartTooltip();
         return;
       }
-      const html = target.getAttribute('data-chart-tip');
-      if (html) showChartTooltip(html, e.clientX, e.clientY);
+      const tipHtml = targetEl.getAttribute('data-chart-tip');
+      if (tipHtml) showChartTooltip(tipHtml, eventObj.clientX, eventObj.clientY);
     });
     tabRoot?.addEventListener('mouseleave', hideChartTooltip);
+  }
+
+  function syncBarModeButtons() {
+    const modeButtons = document.querySelectorAll('#tab-dashboard [data-dash-bar-mode]');
+    modeButtons.forEach((btnEl) => {
+      const isCurrent = btnEl.dataset.dashBarMode === barChartMode;
+      btnEl.classList.toggle('is-active', isCurrent);
+      btnEl.setAttribute('aria-selected', isCurrent ? 'true' : 'false');
+    });
   }
 
   function syncToolbarDefaults(availableUnits) {
@@ -179,12 +220,12 @@
         ? availableUnits
         : (Array.isArray(state.units) ? state.units : []);
       const prevVal = unitSel.value || 'ALL';
-      const opts = [
-        `<option value="ALL">ทุกหอผู้ป่วย / แผนก (รวมทั้งโรงพยาบาล)</option>`,
-        ...units.map(u => `<option value="${deps.esc(u.unit_id)}">${deps.esc(u.unit_name)} (${deps.esc(u.unit_code || u.unit_id)})</option>`)
+      const optsHtml = [
+        '<option value="ALL">ทุกหอผู้ป่วย / แผนก (รวมทั้งโรงพยาบาล)</option>',
+        ...units.map(unitObj => `<option value="${deps.esc(unitObj.unit_id)}">${deps.esc(unitObj.unit_name)} (${deps.esc(unitObj.unit_code || unitObj.unit_id)})</option>`)
       ].join('');
-      unitSel.innerHTML = opts;
-      if (prevVal === 'ALL' || units.some(u => u.unit_id === prevVal)) {
+      unitSel.innerHTML = optsHtml;
+      if (prevVal === 'ALL' || units.some(unitObj => unitObj.unit_id === prevVal)) {
         unitSel.value = prevVal;
       } else {
         unitSel.value = 'ALL';
@@ -194,226 +235,202 @@
 
   function renderLoadingState() {
     if (lastData) return;
-    const loadingBox = '<div class="dash-empty-box"><div><strong>กำลังโหลดข้อมูลกราฟภาพรวม...</strong></div></div>';
-    for (const boxId of ['dash-chart-daily-trend', 'dash-chart-ward-staffing', 'dash-chart-ward-budget', 'dash-analytics-body']) {
+    const loadingBox = '<div class="dash-empty-box"><div><strong>กำลังโหลดข้อมูลภาพรวม...</strong></div></div>';
+    for (const boxId of ['dash-kpi-grid', 'dash-chart-main-bars', 'dash-analytics-body', 'dash-action-list']) {
       const boxEl = document.getElementById(boxId);
       if (boxEl) boxEl.innerHTML = loadingBox;
     }
   }
 
-  function renderDailyTrendChart(data) {
-    const el = document.getElementById('dash-chart-daily-trend');
-    const subEl = document.getElementById('dash-trend-subtitle');
-    if (!el) return;
+  function renderPastelKpiCards(data) {
+    const gridEl = document.getElementById('dash-kpi-grid');
+    if (!gridEl) return;
 
-    const trend = Array.isArray(data.daily_trend) ? data.daily_trend : [];
-    if (trend.length === 0) {
-      el.innerHTML = `<div class="dash-empty-box"><div><strong>ยังไม่มีข้อมูลรายวันสำหรับสร้างกราฟแนวโน้ม</strong></div></div>`;
-      return;
+    const summary = data.summary || {};
+    const todayInfo = summary.today || {};
+    const actionsInfo = summary.actions || {};
+    const covInfo = data.coverage_donut || {};
+    const momInfo = data.mom_delta || {};
+
+    const totalStaff = Number(summary.total_staff || 0);
+    const rnCount = Number(summary.rn_count || 0);
+    const pnCount = Number(summary.pn_count || 0);
+    const unitCount = Number(summary.unit_count || 0);
+    const pubUnits = Number(summary.published_units || 0);
+
+    const isSlotMode = covInfo.mode === 'SHIFT_SLOTS';
+    const covMainVal = isSlotMode ? Number(covInfo.compliant_count || 0) : pubUnits;
+    const covMainUnit = isSlotMode ? 'กะ' : 'แผนก';
+
+    let covTrendText = `ครบเกณฑ์ ${Number(covInfo.compliant_pct || 0)}% • ประกาศ ${fmtInt(pubUnits)}/${fmtInt(unitCount)} แผนก`;
+    if (momInfo.shifts_change_pct !== null && momInfo.shifts_change_pct !== undefined) {
+      const pctNum = Number(momInfo.shifts_change_pct);
+      const arrowMark = pctNum >= 0 ? '↑' : '↓';
+      const signMark = pctNum > 0 ? '+' : '';
+      covTrendText = `${arrowMark} ${signMark}${pctNum}% เทียบเดือนก่อน (${Number(covInfo.compliant_pct || 0)}% ครบเกณฑ์)`;
     }
 
-    const totalDMonth = trend.reduce((a, d) => a + Number(d.d_total || 0), 0);
-    const totalNMonth = trend.reduce((a, d) => a + Number(d.n_total || 0), 0);
-    const avgD = (totalDMonth / trend.length).toFixed(1);
-    const avgN = (totalNMonth / trend.length).toFixed(1);
-    if (subEl) {
-      subEl.textContent = `เฉลี่ยขึ้นเวร กะเช้า (D) ${avgD} คน/วัน • กะดึก (N) ${avgN} คน/วัน — ชี้เมาส์บนกราฟเพื่อดูรายละเอียด RN / PN รายวัน`;
-    }
+    const todayTotal = Number(todayInfo.total_d || 0) + Number(todayInfo.total_n || 0);
+    const todayLabel = data.is_today_in_month
+      ? 'ขึ้นปฏิบัติงานวันนี้'
+      : `ขึ้นเวรวันที่ ${deps.formatDMY ? deps.formatDMY(data.focus_date) : data.focus_date}`;
 
-    const W = 960;
-    const H = 225;
-    const padL = 40;
-    const padR = 16;
-    const padT = 18;
-    const padB = 30;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
+    const pendingSwaps = Number(actionsInfo.pending_swaps || 0);
+    const forgotScan = Number(actionsInfo.forgot_scan_pending || 0);
+    const critCount = Number(summary.critical_count || 0);
+    const urgentTotal = Number(actionsInfo.total_urgent_count || 0);
+    const urgentTargetTab = pendingSwaps > 0 ? 'swaps' : (forgotScan > 0 ? 'attendance' : 'matrix');
 
-    const rawMax = Math.max(
-      4,
-      ...trend.map(d => Math.max(Number(d.d_total || 0), Number(d.n_total || 0), Number(d.min_d || 0), Number(d.min_n || 0)))
-    );
-    const step = rawMax <= 10 ? 2 : (rawMax <= 25 ? 5 : (rawMax <= 60 ? 10 : Math.ceil(rawMax / 5 / 10) * 10));
-    const yMax = Math.ceil(rawMax / step) * step;
-
-    const xAt = (idx) => padL + (trend.length > 1 ? (idx / (trend.length - 1)) * plotW : plotW / 2);
-    const yAt = (val) => padT + plotH - (Math.max(0, Number(val || 0)) / yMax) * plotH;
-    const colW = trend.length > 1 ? plotW / (trend.length - 1) : plotW;
-
-    // Gridlines
-    let gridHtml = '';
-    for (let valNum = 0; valNum <= yMax; valNum += step) {
-      const yCoord = yAt(valNum);
-      gridHtml += `<line class="dash-svg-grid-line" x1="${padL}" y1="${yCoord.toFixed(1)}" x2="${W - padR}" y2="${yCoord.toFixed(1)}" />`;
-      gridHtml += `<text class="dash-svg-axis-label" x="${padL - 8}" y="${(yCoord + 3.5).toFixed(1)}" text-anchor="end">${valNum}</text>`;
-    }
-
-    // Holiday bands + Focus date vertical guide
-    let bandsHtml = '';
-    trend.forEach((d, i) => {
-      const centerX = xAt(i);
-      if (d.is_holiday) {
-        const barX = Math.max(padL, centerX - colW * 0.42);
-        const barWidth = Math.min(W - padR - barX, colW * 0.84);
-        bandsHtml += `<rect x="${barX.toFixed(1)}" y="${padT}" width="${Math.max(4, barWidth).toFixed(1)}" height="${plotH}" fill="#fef3c7" opacity="0.72" rx="3" />`;
+    const kpiCards = [
+      {
+        toneClass: 'is-teal',
+        iconKey: 'staff',
+        label: 'ทะเบียนบุคลากรปฏิบัติงาน',
+        value: fmtInt(totalStaff),
+        unit: 'คน',
+        trend: `RN ${fmtInt(rnCount)} • PN ${fmtInt(pnCount)} (${fmtInt(unitCount)} แผนก)`,
+        jumpTab: 'staff'
+      },
+      {
+        toneClass: 'is-emerald',
+        iconKey: 'coverage',
+        label: 'จัดเวรครบตามเกณฑ์',
+        value: fmtInt(covMainVal),
+        unit: covMainUnit,
+        trend: covTrendText,
+        jumpTab: 'matrix'
+      },
+      {
+        toneClass: 'is-amber',
+        iconKey: 'today',
+        label: todayLabel,
+        value: fmtInt(todayTotal),
+        unit: 'คน',
+        trend: `กะเช้า (D) ${fmtInt(todayInfo.total_d)} • กะดึก (N) ${fmtInt(todayInfo.total_n)} คน`,
+        jumpTab: 'daily'
+      },
+      {
+        toneClass: 'is-indigo',
+        iconKey: 'urgent',
+        label: 'คำขอค้าง/ต้องติดตาม',
+        value: fmtInt(urgentTotal),
+        unit: 'รายการ',
+        trend: `รออนุมัติ ${fmtInt(pendingSwaps)} • วิกฤต ${fmtInt(critCount)} • ลืมสแกน ${fmtInt(forgotScan)}`,
+        jumpTab: urgentTargetTab
       }
-      if (d.date === data.focus_date) {
-        bandsHtml += `<line x1="${centerX.toFixed(1)}" y1="${padT}" x2="${centerX.toFixed(1)}" y2="${padT + plotH}" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.65" />`;
-      }
-    });
+    ];
 
-    const ptsD = trend.map((d, i) => `${xAt(i).toFixed(1)},${yAt(d.d_total).toFixed(1)}`);
-    const ptsN = trend.map((d, i) => `${xAt(i).toFixed(1)},${yAt(d.n_total).toFixed(1)}`);
-    const ptsMinD = trend.map((d, i) => `${xAt(i).toFixed(1)},${yAt(d.min_d).toFixed(1)}`);
-
-    const areaD = `M ${xAt(0).toFixed(1)},${(padT + plotH).toFixed(1)} L ${ptsD.join(' L ')} L ${xAt(trend.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
-    const areaN = `M ${xAt(0).toFixed(1)},${(padT + plotH).toFixed(1)} L ${ptsN.join(' L ')} L ${xAt(trend.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
-
-    // Dots + X axis labels + Hover hit targets
-    let pointsHtml = '';
-    let xLabelsHtml = '';
-    let hitsHtml = '';
-    trend.forEach((d, i) => {
-      const centerX = xAt(i);
-      const yD = yAt(d.d_total);
-      const yN = yAt(d.n_total);
-      pointsHtml += `<circle cx="${centerX.toFixed(1)}" cy="${yD.toFixed(1)}" r="3.1" fill="#23B3AE" stroke="#ffffff" stroke-width="1.3" />`;
-      pointsHtml += `<circle cx="${centerX.toFixed(1)}" cy="${yN.toFixed(1)}" r="3.1" fill="#6366f1" stroke="#ffffff" stroke-width="1.3" />`;
-
-      if (i === 0 || i === trend.length - 1 || d.day_num % 2 === 1) {
-        const lblColor = d.is_holiday ? '#dc2626' : (d.date === data.focus_date ? '#2563eb' : '#64748b');
-        xLabelsHtml += `<text class="dash-svg-axis-label" style="fill:${lblColor};" x="${centerX.toFixed(1)}" y="${H - 8}" text-anchor="middle">${d.day_num}</text>`;
-      }
-
-      const tipHtml = `
-        <strong>วันที่ ${deps.esc(deps.formatDMY(d.date))}${d.is_holiday ? ` • 🇹🇭 ${deps.esc(d.holiday_name || 'วันหยุดไทย')}` : ''}</strong>
-        <div class="tt-row"><span class="tt-label"><i class="dash-dot u-background-hex-23b3ae-6fca"></i>กะเช้า (D)</span><strong>${fmtInt(d.d_total)} คน (RN ${fmtInt(d.d_rn)} / PN ${fmtInt(d.d_pn)})</strong></div>
-        <div class="tt-row"><span class="tt-label"><i class="dash-dot u-background-hex-6366f1-6b56"></i>กะดึก (N)</span><strong>${fmtInt(d.n_total)} คน (RN ${fmtInt(d.n_rn)} / PN ${fmtInt(d.n_pn)})</strong></div>
-        <div class="tt-row"><span class="tt-label">เกณฑ์ขั้นต่ำ D / N</span><span>${fmtInt(d.min_d)} / ${fmtInt(d.min_n)} คน</span></div>
-      `;
-      const hitX = Math.max(padL, centerX - colW * 0.5);
-      const hitWidth = Math.min(W - padR - hitX, colW);
-      hitsHtml += `<rect class="dash-trend-hit" x="${hitX.toFixed(1)}" y="${padT}" width="${Math.max(8, hitWidth).toFixed(1)}" height="${plotH}" data-chart-tip="${encodeTipHtml(tipHtml)}" />`;
-    });
-
-    el.innerHTML = `
-      <div class="dash-svg-wrap">
-        <svg class="dash-svg-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
-          <defs>
-            <linearGradient id="dashGradD" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#23B3AE" stop-opacity="0.28" />
-              <stop offset="100%" stop-color="#23B3AE" stop-opacity="0.02" />
-            </linearGradient>
-            <linearGradient id="dashGradN" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#6366f1" stop-opacity="0.18" />
-              <stop offset="100%" stop-color="#6366f1" stop-opacity="0.01" />
-            </linearGradient>
-          </defs>
-          ${gridHtml}
-          ${bandsHtml}
-          <path d="${areaN}" fill="url(#dashGradN)" />
-          <path d="${areaD}" fill="url(#dashGradD)" />
-          <polyline fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5 4" points="${ptsMinD.join(' ')}" />
-          <polyline fill="none" stroke="#6366f1" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="${ptsN.join(' ')}" />
-          <polyline fill="none" stroke="#23B3AE" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${ptsD.join(' ')}" />
-          ${pointsHtml}
-          ${xLabelsHtml}
-          ${hitsHtml}
-        </svg>
-      </div>
-    `;
+    gridEl.innerHTML = kpiCards.map((cardItem) => `
+      <button type="button" class="dash-pastel-card ${cardItem.toneClass}" data-dash-jump-tab="${deps.esc(cardItem.jumpTab)}">
+        <span class="dash-pastel-icon-box">${getKpiIconSvg(cardItem.iconKey)}</span>
+        <span class="dash-pastel-content">
+          <span class="dash-pastel-label">${deps.esc(cardItem.label)}</span>
+          <span class="dash-pastel-value-row">
+            <span class="dash-pastel-value">${deps.esc(cardItem.value)}</span>
+            <span class="dash-pastel-unit">${deps.esc(cardItem.unit)}</span>
+          </span>
+          <span class="dash-pastel-trend">${deps.esc(cardItem.trend)}</span>
+        </span>
+      </button>
+    `).join('');
   }
 
-  function renderWardStaffingChart(data) {
-    const el = document.getElementById('dash-chart-ward-staffing');
-    const subEl = document.getElementById('dash-ward-staffing-sub');
-    if (!el) return;
+  function computeYAxisScale(rawMaxVal) {
+    const safeMax = Math.max(4, Number(rawMaxVal || 0));
+    let stepVal = 1;
+    if (safeMax <= 8) stepVal = 2;
+    else if (safeMax <= 20) stepVal = 5;
+    else if (safeMax <= 40) stepVal = 10;
+    else if (safeMax <= 100) stepVal = 25;
+    else if (safeMax <= 200) stepVal = 50;
+    else if (safeMax <= 500) stepVal = 100;
+    else if (safeMax <= 1000) stepVal = 250;
+    else if (safeMax <= 2000) stepVal = 500;
+    else stepVal = Math.ceil(safeMax / 4 / 500) * 500;
+    return {
+      stepVal,
+      yMax: Math.ceil(safeMax / stepVal) * stepVal
+    };
+  }
 
-    const wards = Array.isArray(data.wards) ? data.wards : [];
-    if (subEl) {
-      const dayLbl = data.is_today_in_month ? `วันนี้ (${deps.formatDMY(data.focus_date)})` : `วันที่ ${deps.formatDMY(data.focus_date)}`;
-      subEl.textContent = `โฟกัส${dayLbl} • คลิกแท่งกราฟเพื่อเปิดตารางเวรของแผนกนั้นได้ทันที`;
-    }
-    if (wards.length === 0) {
-      el.innerHTML = `<div class="dash-empty-box"><div><strong>ไม่พบหอผู้ป่วยในขอบเขตที่เลือก</strong></div></div>`;
+  function renderMonthly12mBars(data) {
+    const stageEl = document.getElementById('dash-chart-main-bars');
+    if (!stageEl) return;
+
+    const months = Array.isArray(data.monthly_trend_12m) ? data.monthly_trend_12m : [];
+    const totalAllShifts = months.reduce((acc, item) => acc + Number(item.total_shifts || 0), 0);
+    if (months.length === 0 || totalAllShifts === 0) {
+      stageEl.innerHTML = '<div class="dash-empty-box"><div><strong>ยังไม่มีข้อมูลจัดเวรย้อนหลัง 12 เดือนในแผนกที่เลือก</strong></div></div>';
       return;
     }
 
-    const W = Math.max(520, wards.length * 86 + 60);
-    const H = 228;
-    const padL = 36;
-    const padR = 14;
-    const padT = 22;
-    const padB = 40;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
+    const svgWidth = 620;
+    const svgHeight = 232;
+    const padLeft = 46;
+    const padRight = 10;
+    const padTop = 12;
+    const padBottom = 30;
+    const plotWidth = svgWidth - padLeft - padRight;
+    const plotHeight = svgHeight - padTop - padBottom;
 
-    const rawMax = Math.max(
-      4,
-      ...wards.map(w => Math.max(
-        (w.today_d_rn || 0) + (w.today_d_pn || 0),
-        (w.today_n_rn || 0) + (w.today_n_pn || 0),
-        (w.min_rn_day || 0) + (w.min_pn_day || 0)
-      ))
-    );
-    const step = rawMax <= 10 ? 2 : (rawMax <= 25 ? 5 : 10);
-    const yMax = Math.ceil(rawMax / step) * step;
-    const yAt = (v) => padT + plotH - (Math.max(0, Number(v || 0)) / yMax) * plotH;
+    const rawMax = Math.max(4, ...months.map(item => Math.max(Number(item.day_shifts || 0), Number(item.night_shifts || 0))));
+    const { stepVal, yMax } = computeYAxisScale(rawMax);
+    const yAt = (valNum) => padTop + plotHeight - (Math.max(0, Number(valNum || 0)) / yMax) * plotHeight;
 
     let gridHtml = '';
-    for (let valNum = 0; valNum <= yMax; valNum += step) {
-      const yCoord = yAt(valNum);
-      gridHtml += `<line class="dash-svg-grid-line" x1="${padL}" y1="${yCoord.toFixed(1)}" x2="${W - padR}" y2="${yCoord.toFixed(1)}" />`;
-      gridHtml += `<text class="dash-svg-axis-label" x="${padL - 7}" y="${(yCoord + 3.5).toFixed(1)}" text-anchor="end">${valNum}</text>`;
+    for (let tickVal = 0; tickVal <= yMax; tickVal += stepVal) {
+      const yCoord = yAt(tickVal);
+      const isBase = tickVal === 0;
+      const lineStroke = isBase ? '#64748b' : '#e2e8f0';
+      const lineWidth = isBase ? '1.3' : '1';
+      gridHtml += `<line x1="${padLeft}" y1="${yCoord.toFixed(1)}" x2="${svgWidth - padRight}" y2="${yCoord.toFixed(1)}" stroke="${lineStroke}" stroke-width="${lineWidth}" />`;
+      gridHtml += `<text class="dash-svg-axis-label" x="${padLeft - 8}" y="${(yCoord + 4).toFixed(1)}" text-anchor="end">${fmtInt(tickVal)}</text>`;
     }
 
-    const groupW = plotW / wards.length;
-    const barW = Math.min(20, Math.max(10, (groupW - 18) / 3));
-    const barGap = 4;
-    const totalBarsW = barW * 3 + barGap * 2;
+    const slotWidth = plotWidth / months.length;
+    const barWidth = Math.min(13, Math.max(7, (slotWidth - 12) / 2));
+    const barGap = 3;
+    const pairWidth = barWidth * 2 + barGap;
 
     let barsHtml = '';
-    wards.forEach((w, idx) => {
-      const actualD = Number(w.today_d_rn || 0) + Number(w.today_d_pn || 0);
-      const actualN = Number(w.today_n_rn || 0) + Number(w.today_n_pn || 0);
-      const minD = Number(w.min_rn_day || 0) + Number(w.min_pn_day || 0);
-      const minN = Number(w.min_rn_night || 0) + Number(w.min_pn_night || 0);
+    months.forEach((monthItem, idx) => {
+      const dayCount = Number(monthItem.day_shifts || 0);
+      const nightCount = Number(monthItem.night_shifts || 0);
+      const groupLeft = padLeft + idx * slotWidth + (slotWidth - pairWidth) / 2;
+      const centerX = padLeft + idx * slotWidth + slotWidth / 2;
+      const isSelectedMonth = monthItem.month === data.month;
 
-      const groupX = padL + idx * groupW + (groupW - totalBarsW) / 2;
-      const items = [
-        { val: actualD, color: actualD < minD && w.roster_status !== 'EMPTY' ? '#ef4444' : '#23B3AE' },
-        { val: actualN, color: actualN < minN && w.roster_status !== 'EMPTY' ? '#f97316' : '#6366f1' },
-        { val: minD, color: '#cbd5e1' }
-      ];
+      const dayY = yAt(dayCount);
+      const dayH = Math.max(dayCount > 0 ? 3 : 0, padTop + plotHeight - dayY);
+      const nightY = yAt(nightCount);
+      const nightH = Math.max(nightCount > 0 ? 3 : 0, padTop + plotHeight - nightY);
 
       const tipHtml = `
-        <strong>${deps.esc(w.unit_name)}</strong>
-        <div class="tt-row"><span class="tt-label"><i class="dash-dot u-background-hex-23b3ae-6fca"></i>กะเช้า (D)</span><strong>${fmtInt(actualD)} / เกณฑ์ ${fmtInt(minD)} (RN ${fmtInt(w.today_d_rn)}, PN ${fmtInt(w.today_d_pn)})</strong></div>
-        <div class="tt-row"><span class="tt-label"><i class="dash-dot u-background-hex-6366f1-6b56"></i>กะดึก (N)</span><strong>${fmtInt(actualN)} / เกณฑ์ ${fmtInt(minN)} (RN ${fmtInt(w.today_n_rn)}, PN ${fmtInt(w.today_n_pn)})</strong></div>
-        <div class="tt-row"><span class="tt-label">กำลังพลรวมแผนก</span><span>${fmtInt(w.total_staff)} คน (RN ${fmtInt(w.rn_count)} / PN ${fmtInt(w.pn_count)})</span></div>
+        <strong>เดือน ${deps.esc(monthItem.label_th)} 25${deps.esc(monthItem.be_year_short)}</strong>
+        <div class="tt-row"><span class="tt-label"><i class="dash-bento-dot is-day"></i>กะเช้า (D)</span><strong>${fmtInt(dayCount)} กะ</strong></div>
+        <div class="tt-row"><span class="tt-label"><i class="dash-bento-dot is-night"></i>กะดึก (N)</span><strong>${fmtInt(nightCount)} กะ</strong></div>
+        <div class="tt-row"><span class="tt-label">รวมทั้งหมด / OT</span><span>${fmtInt(monthItem.total_shifts)} กะ (OT ${fmtInt(monthItem.ot_shifts)})</span></div>
       `;
 
-      const shortLbl = (w.unit_code || w.unit_name || '').slice(0, 12);
-      const centerX = padL + idx * groupW + groupW / 2;
-
-      barsHtml += `<g class="dash-bar-group" data-dash-open-unit="${deps.esc(w.unit_id)}" data-dash-open-tab="matrix" data-chart-tip="${encodeTipHtml(tipHtml)}">`;
-      items.forEach((it, bi) => {
-        const barX = groupX + bi * (barW + barGap);
-        const barY = yAt(it.val);
-        const barHeight = Math.max(2, padT + plotH - barY);
-        barsHtml += `<rect class="dash-bar-rect" x="${barX.toFixed(1)}" y="${barY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barHeight.toFixed(1)}" rx="4" fill="${it.color}" />`;
-        if (it.val > 0) {
-          barsHtml += `<text class="dash-svg-val-label" x="${(barX + barW / 2).toFixed(1)}" y="${(barY - 4).toFixed(1)}" text-anchor="middle">${it.val}</text>`;
-        }
-      });
-      barsHtml += `<text class="dash-svg-axis-label" x="${centerX.toFixed(1)}" y="${H - 18}" text-anchor="middle">${deps.esc(shortLbl)}</text>`;
-      barsHtml += `<text class="dash-svg-axis-label u-font-size-9px-fb29 u-fill-hex-94a3b8-5b51" x="${centerX.toFixed(1)}" y="${H - 5}" text-anchor="middle">RN ${fmtInt(w.rn_count)} / PN ${fmtInt(w.pn_count)}</text>`;
-      barsHtml += `</g>`;
+      const lblWeight = isSelectedMonth ? '800' : '600';
+      const lblFill = isSelectedMonth ? '#0f172a' : '#475569';
+      barsHtml += `<g class="dash-bar-group" data-chart-tip="${encodeTipHtml(tipHtml)}">`;
+      if (isSelectedMonth) {
+        barsHtml += `<rect x="${(padLeft + idx * slotWidth + 2).toFixed(1)}" y="${padTop}" width="${(slotWidth - 4).toFixed(1)}" height="${plotHeight}" rx="6" fill="#f1f5f9" opacity="0.65" />`;
+      }
+      if (dayH > 0) {
+        barsHtml += `<rect class="dash-bar-rect" x="${groupLeft.toFixed(1)}" y="${dayY.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${dayH.toFixed(1)}" rx="2.5" fill="var(--dash-bar-day)" />`;
+      }
+      if (nightH > 0) {
+        barsHtml += `<rect class="dash-bar-rect" x="${(groupLeft + barWidth + barGap).toFixed(1)}" y="${nightY.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${nightH.toFixed(1)}" rx="2.5" fill="var(--dash-bar-night)" />`;
+      }
+      barsHtml += `<text class="dash-svg-axis-label" style="fill:${lblFill};font-weight:${lblWeight};" x="${centerX.toFixed(1)}" y="${svgHeight - 9}" text-anchor="middle">${deps.esc(monthItem.label_th)}</text>`;
+      barsHtml += '</g>';
     });
 
-    el.innerHTML = `
+    stageEl.innerHTML = `
       <div class="dash-svg-wrap">
-        <svg class="dash-svg-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+        <svg class="dash-svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}" preserveAspectRatio="xMidYMid meet">
           ${gridHtml}
           ${barsHtml}
         </svg>
@@ -421,170 +438,243 @@
     `;
   }
 
-  function renderWardBudgetChart(data) {
-    const el = document.getElementById('dash-chart-ward-budget');
-    if (!el) return;
+  function renderWardPairedBars(data) {
+    const stageEl = document.getElementById('dash-chart-main-bars');
+    if (!stageEl) return;
 
-    const wards = Array.isArray(data.wards) ? [...data.wards] : [];
+    const wards = Array.isArray(data.wards) ? data.wards : [];
     if (wards.length === 0) {
-      el.innerHTML = `<div class="dash-empty-box"><div><strong>ยังไม่มีข้อมูลงบค่าตอบแทนรายแผนก</strong></div></div>`;
+      stageEl.innerHTML = '<div class="dash-empty-box"><div><strong>ไม่พบหอผู้ป่วยในขอบเขตที่เลือก</strong></div></div>';
       return;
     }
 
-    wards.sort((a, b) => Number(b.scheduled_pay || 0) - Number(a.scheduled_pay || 0));
-    const maxPay = Math.max(1, ...wards.map(w => Number(w.scheduled_pay || 0)));
+    const svgWidth = Math.max(580, wards.length * 76 + 56);
+    const svgHeight = 232;
+    const padLeft = 40;
+    const padRight = 12;
+    const padTop = 16;
+    const padBottom = 34;
+    const plotWidth = svgWidth - padLeft - padRight;
+    const plotHeight = svgHeight - padTop - padBottom;
 
-    el.innerHTML = `
-      <div class="dash-hbars-list">
-        ${wards.map(w => {
-          const total = Math.max(0, Number(w.scheduled_pay || 0));
-          const otPayVal = Math.max(0, Math.min(total, Number(w.ot_pay || 0)));
-          const reg = Math.max(0, total - otPayVal);
-          const regPct = (reg / maxPay) * 100;
-          const otPct = (otPayVal / maxPay) * 100;
-          const tipHtml = `
-            <strong>${deps.esc(w.unit_name)}</strong>
-            <div class="tt-row"><span class="tt-label">งบตามตารางรวม</span><strong>${fmtMoney(total)}</strong></div>
-            <div class="tt-row"><span class="tt-label"><i class="dash-dot u-background-hex-23b3ae-6fca"></i>ค่าผลัดปกติ/อื่นๆ</span><span>${fmtMoney(reg)}</span></div>
-            <div class="tt-row"><span class="tt-label"><i class="dash-dot u-background-hex-f59e0b-070d"></i>ค่า OT (<span class="u-color-hex-ffcc00-9448 u-font-weight-700-e3ec">${fmtInt(w.ot_shifts)} กะ</span>)</span><strong>${fmtMoney(otPayVal)} (${fmtPct(w.ot_share_pct)})</strong></div>
-            <div class="tt-row"><span class="tt-label">ยอดจ่ายสุทธิจริง</span><strong class="u-color-hex-4ade80-77c2">${fmtMoney(w.net_pay)}</strong></div>
-          `;
-          return `
-            <div class="dash-hbar-row" data-dash-open-unit="${deps.esc(w.unit_id)}" data-dash-open-tab="matrix" data-chart-tip="${encodeTipHtml(tipHtml)}">
-              <div class="dash-hbar-head">
-                <span class="dash-hbar-name">${deps.esc(w.unit_name)}</span>
-                <span class="dash-hbar-val">${fmtMoney(total)}<span class="dash-hbar-ot-tag">OT ${fmtPct(w.ot_share_pct)}</span></span>
-              </div>
-              <div class="dash-hbar-track">
-                <div class="dash-hbar-seg-reg" style="width:${regPct.toFixed(2)}%;"></div>
-                <div class="dash-hbar-seg-ot" style="width:${otPct.toFixed(2)}%;"></div>
-              </div>
-            </div>
-          `;
-        }).join('')}
+    const rawMax = Math.max(
+      4,
+      ...wards.map(wardItem => Math.max(
+        Number(wardItem.today_d_rn || 0) + Number(wardItem.today_d_pn || 0),
+        Number(wardItem.today_n_rn || 0) + Number(wardItem.today_n_pn || 0),
+        Number(wardItem.min_rn_day || 0) + Number(wardItem.min_pn_day || 0)
+      ))
+    );
+    const { stepVal, yMax } = computeYAxisScale(rawMax);
+    const yAt = (valNum) => padTop + plotHeight - (Math.max(0, Number(valNum || 0)) / yMax) * plotHeight;
+
+    let gridHtml = '';
+    for (let tickVal = 0; tickVal <= yMax; tickVal += stepVal) {
+      const yCoord = yAt(tickVal);
+      const isBase = tickVal === 0;
+      gridHtml += `<line x1="${padLeft}" y1="${yCoord.toFixed(1)}" x2="${svgWidth - padRight}" y2="${yCoord.toFixed(1)}" stroke="${isBase ? '#64748b' : '#e2e8f0'}" stroke-width="${isBase ? '1.3' : '1'}" />`;
+      gridHtml += `<text class="dash-svg-axis-label" x="${padLeft - 8}" y="${(yCoord + 4).toFixed(1)}" text-anchor="end">${fmtInt(tickVal)}</text>`;
+    }
+
+    const slotWidth = plotWidth / wards.length;
+    const barWidth = Math.min(20, Math.max(10, (slotWidth - 18) / 2));
+    const barGap = 4;
+    const pairWidth = barWidth * 2 + barGap;
+
+    let barsHtml = '';
+    wards.forEach((wardItem, idx) => {
+      const actualD = Number(wardItem.today_d_rn || 0) + Number(wardItem.today_d_pn || 0);
+      const actualN = Number(wardItem.today_n_rn || 0) + Number(wardItem.today_n_pn || 0);
+      const minD = Number(wardItem.min_rn_day || 0) + Number(wardItem.min_pn_day || 0);
+      const minN = Number(wardItem.min_rn_night || 0) + Number(wardItem.min_pn_night || 0);
+      const groupLeft = padLeft + idx * slotWidth + (slotWidth - pairWidth) / 2;
+      const centerX = padLeft + idx * slotWidth + slotWidth / 2;
+
+      const dayY = yAt(actualD);
+      const dayH = Math.max(actualD > 0 ? 3 : 0, padTop + plotHeight - dayY);
+      const nightY = yAt(actualN);
+      const nightH = Math.max(actualN > 0 ? 3 : 0, padTop + plotHeight - nightY);
+
+      const tipHtml = `
+        <strong>${deps.esc(wardItem.unit_name)} (${deps.esc(wardItem.unit_code || wardItem.unit_id)})</strong>
+        <div class="tt-row"><span class="tt-label"><i class="dash-bento-dot is-day"></i>กะเช้า (D)</span><strong>${fmtInt(actualD)} / เกณฑ์ ${fmtInt(minD)} คน</strong></div>
+        <div class="tt-row"><span class="tt-label"><i class="dash-bento-dot is-night"></i>กะดึก (N)</span><strong>${fmtInt(actualN)} / เกณฑ์ ${fmtInt(minN)} คน</strong></div>
+        <div class="tt-row"><span class="tt-label">งบประมาณเดือนนี้</span><span>${fmtMoney(wardItem.scheduled_pay)}</span></div>
+      `;
+
+      const shortLbl = String(wardItem.unit_code || wardItem.unit_name || '').slice(0, 10);
+      barsHtml += `<g class="dash-bar-group" data-dash-open-unit="${deps.esc(wardItem.unit_id)}" data-dash-open-tab="matrix" data-chart-tip="${encodeTipHtml(tipHtml)}">`;
+      if (dayH > 0) {
+        barsHtml += `<rect class="dash-bar-rect" x="${groupLeft.toFixed(1)}" y="${dayY.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${dayH.toFixed(1)}" rx="3" fill="var(--dash-bar-day)" />`;
+      }
+      if (nightH > 0) {
+        barsHtml += `<rect class="dash-bar-rect" x="${(groupLeft + barWidth + barGap).toFixed(1)}" y="${nightY.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${nightH.toFixed(1)}" rx="3" fill="var(--dash-bar-night)" />`;
+      }
+      barsHtml += `<text class="dash-svg-axis-label" x="${centerX.toFixed(1)}" y="${svgHeight - 10}" text-anchor="middle">${deps.esc(shortLbl)}</text>`;
+      barsHtml += '</g>';
+    });
+
+    stageEl.innerHTML = `
+      <div class="dash-svg-wrap">
+        <svg class="dash-svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}" preserveAspectRatio="xMidYMid meet">
+          ${gridHtml}
+          ${barsHtml}
+        </svg>
       </div>
     `;
   }
 
-  function renderAnalytics(data) {
-    const el = document.getElementById('dash-analytics-body');
-    if (!el) return;
-    const pay = data.summary?.payroll || {};
-    const att = data.summary?.attendance || {};
+  function renderMainPairedBarChart(data) {
+    const titleEl = document.getElementById('dash-main-bar-title');
+    if (barChartMode === 'wards') {
+      if (titleEl) {
+        const dayHint = data.is_today_in_month ? 'วันนี้' : deps.formatDMY(data.focus_date);
+        titleEl.textContent = `สถิติกำลังพลขึ้นเวรรายแผนก (${dayHint})`;
+      }
+      renderWardPairedBars(data);
+    } else {
+      if (titleEl) titleEl.textContent = 'สถิติการจัดเวรย้อนหลัง 12 เดือน';
+      renderMonthly12mBars(data);
+    }
+  }
 
-    const totalCost = Math.max(0, Number(pay.total_scheduled_pay || 0));
-    const costSegments = [
-      { key: 'reg', label: 'ค่าผลัดปกติ & วันหยุด', val: Number(pay.regular_pay || 0) + Number(pay.holiday_pay || 0), color: '#23B3AE', displayVal: fmtMoney(Number(pay.regular_pay || 0) + Number(pay.holiday_pay || 0)) },
-      { key: 'ot', label: 'ค่าล่วงเวลา (OT)', val: Number(pay.ot_pay || 0), color: '#f59e0b', displayVal: fmtMoney(Number(pay.ot_pay || 0)) },
-      { key: 'ic', label: 'ค่าหัวหน้าเวร (IC)', val: Number(pay.in_charge_pay || 0), color: '#7c3aed', displayVal: fmtMoney(Number(pay.in_charge_pay || 0)) },
-      { key: 'meal', label: 'ค่าอาหารรายเวร', val: Number(pay.meal_pay || 0), color: '#2563eb', displayVal: fmtMoney(Number(pay.meal_pay || 0)) }
+  function renderCoverageDonut(data) {
+    const wrapEl = document.getElementById('dash-analytics-body');
+    const titleEl = document.getElementById('dash-donut-title');
+    if (!wrapEl) return;
+
+    const covInfo = data.coverage_donut || {};
+    const isSlotMode = covInfo.mode === 'SHIFT_SLOTS';
+    if (titleEl) {
+      titleEl.textContent = isSlotMode ? 'ความครอบคลุมอัตรากำลัง' : 'สถานะตารางเวรรายแผนก';
+    }
+
+    const unitNoun = isSlotMode ? 'กะ' : 'แผนก';
+    const segments = [
+      {
+        label: isSlotMode ? 'ครบตามเกณฑ์' : 'ประกาศตารางแล้ว',
+        pct: Number(covInfo.compliant_pct || 0),
+        count: Number(covInfo.compliant_count || 0),
+        color: 'var(--dash-donut-ok)'
+      },
+      {
+        label: isSlotMode ? 'เฝ้าระวัง/เตือน' : 'อยู่ระหว่างร่าง',
+        pct: Number(covInfo.warning_pct || 0),
+        count: Number(covInfo.warning_count || 0),
+        color: 'var(--dash-donut-warn)'
+      },
+      {
+        label: isSlotMode ? 'ต่ำกว่าเกณฑ์' : 'ยังไม่จัดตาราง',
+        pct: Number(covInfo.deficit_pct || 0),
+        count: Number(covInfo.deficit_count || 0),
+        color: 'var(--dash-donut-crit)'
+      }
     ];
 
-    const costDonutSvg = buildDonutSvg(costSegments, fmtCompactMoney(totalCost), 'บาท/เดือน');
-    const costLegendHtml = costSegments.map(seg => {
-      const pct = totalCost > 0 ? (seg.val / totalCost) * 100 : 0;
+    const centerX = 80;
+    const centerY = 80;
+    const radiusPx = 56;
+    const circumference = 2 * Math.PI * radiusPx;
+    const totalCount = Number(covInfo.total_count || 0);
+
+    let offsetLen = 0;
+    const arcsHtml = totalCount > 0
+      ? segments.filter(seg => seg.count > 0).map((seg) => {
+        const segLen = (seg.count / totalCount) * circumference;
+        const tipHtml = `<strong>${deps.esc(seg.label)}</strong><div class="tt-row"><span class="tt-label">จำนวน</span><strong>${fmtInt(seg.count)} ${unitNoun} (${seg.pct}%)</strong></div>`;
+        const arcSvg = `<circle class="dash-cov-seg" cx="${centerX}" cy="${centerY}" r="${radiusPx}" stroke="${seg.color}" stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}" stroke-dashoffset="${(-offsetLen).toFixed(2)}" transform="rotate(-90 ${centerX} ${centerY})" data-chart-tip="${encodeTipHtml(tipHtml)}"></circle>`;
+        offsetLen += segLen;
+        return arcSvg;
+      }).join('')
+      : '';
+
+    const legendHtml = segments.map((seg) => {
+      const tipHtml = `<strong>${deps.esc(seg.label)}</strong><div class="tt-row"><span class="tt-label">จำนวน</span><strong>${fmtInt(seg.count)} ${unitNoun} (${seg.pct}%)</strong></div>`;
       return `
-        <div class="dash-legend-item">
-          <span class="dash-dot" style="background:${seg.color};"></span>
-          <span class="dash-legend-label">${deps.esc(seg.label)}</span>
-          <strong class="dash-legend-val">${fmtCompactMoney(seg.val)}</strong>
-          <span class="dash-legend-pct">(${fmtPct(pct)})</span>
+        <div class="dash-cov-legend-item" data-chart-tip="${encodeTipHtml(tipHtml)}">
+          <span class="dash-cov-legend-dot" style="background:${seg.color};"></span>
+          <div class="dash-cov-legend-text">
+            <span class="dash-cov-legend-name">${deps.esc(seg.label)}</span>
+            <span class="dash-cov-legend-val">${seg.pct}%</span>
+          </div>
         </div>
       `;
     }).join('');
 
-    const checked = Number(att.checked_shifts || 0);
-    const summaryInfo = data.summary || {};
-    let attPanelHtml = '';
-    if (!att.has_biometric_data || checked === 0) {
-      const pubUnits = Number(summaryInfo.published_units || 0);
-      const draftUnits = Number(summaryInfo.draft_units || 0);
-      const emptyUnits = Number(summaryInfo.empty_units || 0);
-      const unitTotal = Math.max(1, Number(summaryInfo.unit_count || (pubUnits + draftUnits + emptyUnits)));
-      const rosterStatusSegs = [
-        { label: 'ประกาศตารางแล้ว', val: pubUnits, color: '#16a34a', displayVal: `${fmtInt(pubUnits)} แผนก` },
-        { label: 'อยู่ระหว่างร่าง (Draft)', val: draftUnits, color: '#f59e0b', displayVal: `${fmtInt(draftUnits)} แผนก` },
-        { label: 'ยังไม่จัดตารางเวร', val: emptyUnits, color: '#94a3b8', displayVal: `${fmtInt(emptyUnits)} แผนก` }
-      ];
-      const statusDonutSvg = buildDonutSvg(rosterStatusSegs, `${fmtInt(pubUnits)}/${fmtInt(unitTotal)}`, 'ประกาศแล้ว');
-      attPanelHtml = `
-        <div class="dash-donut-panel">
-          <div class="dash-section-head-row">
-            <span class="dash-sub-title">สถานะการประกาศตารางเวรรายแผนก</span>
-            <span class="u-font-size-11-5px-1ca9 u-color-hex-64748b-0640">ยังไม่มีไฟล์สแกนนิ้วเดือนนี้</span>
-          </div>
-          <div class="dash-donut-top">
-            ${statusDonutSvg}
-            <div class="dash-donut-legend">
-              ${rosterStatusSegs.map(seg => `
-                <div class="dash-legend-item">
-                  <span class="dash-dot" style="background:${seg.color};"></span>
-                  <span class="dash-legend-label">${deps.esc(seg.label)}</span>
-                  <strong class="dash-legend-val">${fmtInt(seg.val)}</strong>
-                  <span class="dash-legend-pct">(${fmtPct((seg.val / unitTotal) * 100)})</span>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      const attSegs = [
-        { label: 'สแกนครบตรงเวลา', val: Number(att.on_time_shifts || 0), color: '#16a34a', displayVal: `${fmtInt(att.on_time_shifts)} กะ` },
-        { label: 'มาสาย / ออกก่อน', val: Number(att.late_or_early_total || 0), color: '#ea580c', displayVal: `${fmtInt(att.late_or_early_total)} กะ` },
-        { label: 'ลืมสแกนเข้า/ออก', val: Number(att.forgot_scan_shifts || 0), color: '#dc2626', displayVal: `${fmtInt(att.forgot_scan_shifts)} กะ` }
-      ];
-      const attDonutSvg = buildDonutSvg(attSegs, fmtPct(att.on_time_rate_pct), 'ตรงเวลา');
-      attPanelHtml = `
-        <div class="dash-donut-panel">
-          <div class="dash-section-head-row">
-            <span class="dash-sub-title">วินัยสแกนนิ้ว (${fmtInt(checked)} กะ)</span>
-            <span class="u-font-size-11-5px-1ca9 u-font-weight-700-e3ec u-color-hex-15803d-4a12">ตรงเวลา ${fmtPct(att.on_time_rate_pct)}</span>
-          </div>
-          <div class="dash-donut-top">
-            ${attDonutSvg}
-            <div class="dash-donut-legend">
-              ${attSegs.map(seg => `
-                <div class="dash-legend-item">
-                  <span class="dash-dot" style="background:${seg.color};"></span>
-                  <span class="dash-legend-label">${deps.esc(seg.label)}</span>
-                  <strong class="dash-legend-val">${fmtInt(seg.val)}</strong>
-                  <span class="dash-legend-pct">(${fmtPct((seg.val / checked) * 100)})</span>
-                </div>
-              `).join('')}
-              <div class="dash-legend-item">
-                <span class="dash-dot u-background-hex-0284c7-5192"></span>
-                <span class="dash-legend-label">รับรองแล้ว / นอกตาราง</span>
-                <strong class="dash-legend-val">${fmtInt(att.verified_shifts)}/${fmtInt(att.unscheduled_count)}</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
+    wrapEl.innerHTML = `
+      <svg class="dash-cov-svg" viewBox="0 0 160 160" role="img" aria-label="สัดส่วนความครอบคลุมอัตรากำลัง ${Number(covInfo.compliant_pct || 0)}%">
+        <circle class="dash-cov-ring-bg" cx="${centerX}" cy="${centerY}" r="${radiusPx}"></circle>
+        ${arcsHtml}
+        <text class="dash-cov-center-pct" x="${centerX}" y="80">${Number(covInfo.compliant_pct || 0)}%</text>
+        <text class="dash-cov-center-lbl" x="${centerX}" y="99">${deps.esc(covInfo.status_label_th || 'ปกติ')}</text>
+      </svg>
+      <div class="dash-cov-legend">${legendHtml}</div>
+    `;
+  }
+
+  function resolveAlertTone(actionItem) {
+    if (actionItem.severity === 'CRITICAL') return 'is-rose';
+    if (actionItem.category === 'SWAPS') return 'is-indigo';
+    if (actionItem.severity === 'WARN' || actionItem.category === 'ATTENDANCE') return 'is-amber';
+    return 'is-mint';
+  }
+
+  function renderRecentAlertsFeed(data) {
+    const feedEl = document.getElementById('dash-action-list');
+    if (!feedEl) return;
+
+    const rawItems = Array.isArray(data.action_items) ? data.action_items : [];
+    const displayRows = rawItems.slice(0, 3).map((item) => ({
+      toneClass: resolveAlertTone(item),
+      title: item.title || 'รายการต้องติดตาม',
+      detail: item.detail || '',
+      targetTab: item.target_tab || 'matrix',
+      unitId: item.unit_id || ''
+    }));
+
+    const summary = data.summary || {};
+    const payrollInfo = summary.payroll || {};
+    const attInfo = summary.attendance || {};
+
+    if (displayRows.length < 3) {
+      if (attInfo.has_biometric_data && Number(attInfo.checked_shifts || 0) > 0) {
+        displayRows.push({
+          toneClass: 'is-mint',
+          title: `สแกนนิ้วตรงเวลา ${attInfo.on_time_rate_pct}% (${fmtInt(attInfo.on_time_shifts)} กะ)`,
+          detail: `ยอดจ่ายสุทธิจริง ${fmtMoney(payrollInfo.total_net_pay)}`,
+          targetTab: 'attendance',
+          unitId: ''
+        });
+      } else {
+        displayRows.push({
+          toneClass: 'is-mint',
+          title: `ประกาศตารางแล้ว ${fmtInt(summary.published_units)}/${fmtInt(summary.unit_count)} แผนก`,
+          detail: `งบค่าตอบแทนตามตาราง ${fmtMoney(payrollInfo.total_scheduled_pay)}`,
+          targetTab: 'matrix',
+          unitId: ''
+        });
+      }
     }
 
-    el.innerHTML = `
-      <div class="dash-donut-pair">
-        <div class="dash-donut-panel">
-          <div class="dash-section-head-row">
-            <span class="dash-sub-title">โครงสร้างงบค่าตอบแทน</span>
-            <strong class="u-font-size-11-5px-1ca9 u-color-hex-0f172a-46ba">${fmtMoney(totalCost)}</strong>
-          </div>
-          <div class="dash-donut-top">
-            ${costDonutSvg}
-            <div class="dash-donut-legend">${costLegendHtml}</div>
-          </div>
-        </div>
-        ${attPanelHtml}
-      </div>
-      ${att.has_biometric_data && checked > 0 ? `
-        <div class="dash-att-foot u-margin-top-10px-d2c1">
-          <span>หักมาสาย/ออกก่อน: <strong class="u-color-hex-dc2626-2056">${fmtMoney(pay.total_deducted_pay)}</strong></span>
-          <span>ระงับจ่ายรอลืมสแกน: <strong class="u-color-hex-b45309-6ddf">${fmtMoney(pay.total_held_pay)}</strong></span>
-          <span>ยอดจ่ายสุทธิจริง: <strong class="u-color-hex-15803d-4a12">${fmtMoney(pay.total_net_pay)}</strong></span>
-        </div>
-      ` : ''}
-    `;
+    if (displayRows.length === 1 && rawItems.length === 0) {
+      displayRows.push({
+        toneClass: 'is-indigo',
+        title: 'ไม่มีคำขอแลกเวร/จองเวรค้างอนุมัติ',
+        detail: 'ระบบและเกณฑ์ความปลอดภัยอยู่ในภาวะปกติ',
+        targetTab: 'swaps',
+        unitId: ''
+      });
+    }
+
+    feedEl.innerHTML = displayRows.slice(0, 4).map((rowItem) => `
+      <button type="button" class="dash-alert-row" data-dash-jump-tab="${deps.esc(rowItem.targetTab)}" data-dash-jump-unit="${deps.esc(rowItem.unitId)}">
+        <span class="dash-alert-avatar ${rowItem.toneClass}">${getAlertAvatarIcon(rowItem.toneClass)}</span>
+        <span class="dash-alert-text">
+          <span class="dash-alert-title">${deps.esc(rowItem.title)}</span>
+          <span class="dash-alert-sub">${deps.esc(rowItem.detail)}</span>
+        </span>
+      </button>
+    `).join('');
   }
 
   async function loadTab(options = {}) {
@@ -614,19 +704,20 @@
       lastData = data;
 
       syncToolbarDefaults(data.available_units);
-      if (unitSel && data.unit_filter && (data.unit_filter === 'ALL' || (data.available_units || []).some(u => u.unit_id === data.unit_filter))) {
+      if (unitSel && data.unit_filter && (data.unit_filter === 'ALL' || (data.available_units || []).some(unitObj => unitObj.unit_id === data.unit_filter))) {
         unitSel.value = data.unit_filter;
       }
 
       if (metaEl) {
-        const mLbl = deps.formatThaiMonthLabel ? deps.formatThaiMonthLabel(data.month) : data.month;
-        metaEl.textContent = `ข้อมูลประจำเดือน ${mLbl} • อัปเดตจาก Single Source of Truth (${fmtInt(data.summary?.unit_count || 0)} แผนก)`;
+        const monthLbl = deps.formatThaiMonthLabel ? deps.formatThaiMonthLabel(data.month) : data.month;
+        metaEl.textContent = `ข้อมูลประจำเดือน ${monthLbl} • อัปเดตจาก Single Source of Truth (${fmtInt(data.summary?.unit_count || 0)} แผนก)`;
       }
 
-      renderDailyTrendChart(data);
-      renderWardStaffingChart(data);
-      renderWardBudgetChart(data);
-      renderAnalytics(data);
+      syncBarModeButtons();
+      renderPastelKpiCards(data);
+      renderMainPairedBarChart(data);
+      renderCoverageDonut(data);
+      renderRecentAlertsFeed(data);
 
       if (options.forceToast) {
         deps.showToast('อัปเดตข้อมูลภาพรวม Command Dashboard เรียบร้อยแล้ว', 'success');

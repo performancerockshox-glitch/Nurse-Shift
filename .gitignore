@@ -13,5 +13,9 @@ data/backups/
 
 # PDPA & Generated Report Exports (Do NOT commit real biometric spreadsheets or exported reports)
 Resource-Dev/*.xlsx
+public/**/*.xlsx
+public/**/*.xls
+public/**/*.csv
 exports/*.docx
 exports/*.xlsx
+*.bak

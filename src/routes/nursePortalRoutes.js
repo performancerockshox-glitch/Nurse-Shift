@@ -389,7 +389,7 @@ async function getNurseMyRoster(req, res, ctx) {
 
   const allGlobalSwaps = storage.getSwaps(null);
   const allUnitSwaps = allGlobalSwaps.filter(sw => sw.unit_id === unit.unit_id);
-  const fifo = computeFifoBookingQueue({ storage, unit, activeStaff: full.staff, dailyOverrideMap: full.dailyOverrideMap, swaps: allUnitSwaps });
+  const fifo = computeFifoBookingQueue({ storage, unit, activeStaff: full.staff, dailyOverrideMap: full.dailyShiftQuotaMap, swaps: allUnitSwaps });
 
   const allMonthStaffRows = storage.getRosterRange({ startDate: days[0], endDate: days[days.length - 1] }).filter(r => r.staff_id === staff.staff_id);
   const { crossWardCells, crossWardPolicy, myCrossWardSummary } = computeNurseCrossWardSummary({

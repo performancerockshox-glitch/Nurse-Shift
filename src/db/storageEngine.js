@@ -1896,6 +1896,9 @@ class StorageEngine {
           this.unassignStaffFromUnit(prevUnitToRemove, record.staff_id);
         }
       }
+      if (record.status !== 'ACTIVE') {
+        this._revokeSessionsForAccount({ staffId: record.staff_id, nowIso: new Date().toISOString() });
+      }
       if (!st._skipAuthSync) {
         const existingAuthForStaff = st.auth_id
           ? this.getUserAuthById(st.auth_id)
@@ -1933,6 +1936,9 @@ class StorageEngine {
       if (prevUnitToRemove && prevUnitToRemove !== record.primary_unit_id) {
         this.unassignStaffFromUnit(prevUnitToRemove, record.staff_id);
       }
+    }
+    if (record.status !== 'ACTIVE') {
+      this._revokeSessionsForAccount({ staffId: record.staff_id, nowIso: new Date().toISOString() });
     }
     if (!st._skipAuthSync) {
       const existingAuthForStaff = st.auth_id
@@ -3070,6 +3076,34 @@ class StorageEngine {
   }
 
   // ==================== ENTERPRISE AUTH & SESSIONS (sys_users_auth / sys_sessions) ====================
+  _revokeSessionsForAccount({ authId = null, staffId = null, nowIso = new Date().toISOString() } = {}) {
+    const cleanAuthId = authId ? String(authId).trim() : '';
+    const cleanStaffId = staffId ? String(staffId).trim() : '';
+    if (!cleanAuthId && !cleanStaffId) return;
+    if (this.sqliteDb) {
+      if (cleanAuthId && cleanStaffId) {
+        this.sqliteDb.prepare(
+          'UPDATE sys_sessions SET revoked_at = ? WHERE (auth_id = ? OR staff_id = ?) AND revoked_at IS NULL'
+        ).run(nowIso, cleanAuthId, cleanStaffId);
+      } else if (cleanAuthId) {
+        this.sqliteDb.prepare(
+          'UPDATE sys_sessions SET revoked_at = ? WHERE auth_id = ? AND revoked_at IS NULL'
+        ).run(nowIso, cleanAuthId);
+      } else {
+        this.sqliteDb.prepare(
+          'UPDATE sys_sessions SET revoked_at = ? WHERE staff_id = ? AND revoked_at IS NULL'
+        ).run(nowIso, cleanStaffId);
+      }
+      return;
+    }
+    for (const sess of (this.mem.sessions || [])) {
+      if (sess.revoked_at) continue;
+      if ((cleanAuthId && sess.auth_id === cleanAuthId) || (cleanStaffId && sess.staff_id === cleanStaffId)) {
+        sess.revoked_at = nowIso;
+      }
+    }
+  }
+
   upsertUserAuth(data) {
     const nowIso = new Date().toISOString();
     const staffId = data.staff_id ? String(data.staff_id).trim() : null;
@@ -3091,6 +3125,10 @@ class StorageEngine {
       : (existing?.abac_unit_scope || []);
     const isActive = data.is_active !== undefined ? Boolean(data.is_active) : (existing ? Boolean(existing.is_active) : true);
     const isSecretReset = Boolean(data.password || data.pin);
+    const isExistingCredentialOrRoleChanged = Boolean(
+      existing && (data.password || data.pin || String(existing.rbac_role || '').toUpperCase() !== rbacRole)
+    );
+    const shouldRevokeSessions = !isActive || isExistingCredentialOrRoleChanged;
     const isReactivating = Boolean(existing && !existing.is_active && isActive);
     const failedAttempts = data.failed_attempts !== undefined
       ? Number(data.failed_attempts)
@@ -3125,9 +3163,8 @@ class StorageEngine {
         existing?.last_login_at || null, isActive ? 1 : 0, existing?.created_at || nowIso, nowIso
       );
       this._syncUserUnitScopesJunction(authId, scopeArr);
-      if (!isActive) {
-        this.sqliteDb.prepare('UPDATE sys_sessions SET revoked_at = ? WHERE auth_id = ? AND revoked_at IS NULL')
-          .run(nowIso, authId);
+      if (shouldRevokeSessions) {
+        this._revokeSessionsForAccount({ authId, staffId: staffId || existing?.staff_id || null, nowIso });
       }
       return this.getUserAuthById(authId);
     }
@@ -3154,10 +3191,8 @@ class StorageEngine {
     if (idx >= 0) this.mem.usersAuth[idx] = row;
     else this.mem.usersAuth.push(row);
     this._syncUserUnitScopesJunction(authId, scopeArr);
-    if (!isActive) {
-      for (const s of (this.mem.sessions || [])) {
-        if (s.auth_id === authId && !s.revoked_at) s.revoked_at = nowIso;
-      }
+    if (shouldRevokeSessions) {
+      this._revokeSessionsForAccount({ authId, staffId: staffId || existing?.staff_id || null, nowIso });
     }
     this._flushJson();
     return this._normalizeAuthRow(row);
@@ -3279,11 +3314,7 @@ class StorageEngine {
           SET is_active = 0, updated_at = ?
           WHERE auth_id = ?
         `).run(nowIso, authId);
-        this.sqliteDb.prepare(`
-          UPDATE sys_sessions
-          SET revoked_at = ?
-          WHERE auth_id = ? AND revoked_at IS NULL
-        `).run(nowIso, authId);
+        this._revokeSessionsForAccount({ authId, staffId: existing.staff_id, nowIso });
       }
       if (existing.staff_id) {
         this.sqliteDb.prepare('UPDATE m_nursing_staff SET status = ? WHERE staff_id = ?')
@@ -3298,11 +3329,7 @@ class StorageEngine {
       found.failed_attempts = 0;
       found.locked_until = null;
     } else {
-      for (const s of (this.mem.sessions || [])) {
-        if (s.auth_id === authId && !s.revoked_at) {
-          s.revoked_at = nowIso;
-        }
-      }
+      this._revokeSessionsForAccount({ authId, staffId: found.staff_id, nowIso });
     }
     if (found.staff_id) {
       const staffRec = (this.mem.staff || []).find(x => x.staff_id === found.staff_id);

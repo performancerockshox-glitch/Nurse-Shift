@@ -288,7 +288,7 @@ function checkCrossWardEligibility({
     };
   }
 
-  // ด่าน 9: ตรวจโควตาวอร์ดปลายทาง (ยังไม่เต็มเพดาน Max และลงเป็นเวรปกติไม่นับ OT)
+  // ด่าน 9: ตรวจโควตาวอร์ดปลายทาง (ยังไม่เต็มเพดาน Max ของกะนั้น • เมื่ออนุมัติระบบจะบันทึกเป็นเวร OT ในโควตาวอร์ดปลายทางตาม Cross-Ward Policy)
   if (!skipQuotaCheck) {
     const quotaCheck = checkShiftTotalQuotaRule({
       storage,

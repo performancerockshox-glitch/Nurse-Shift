@@ -12,7 +12,11 @@
  *  5. Strategic What-If Simulator (จำลองแผนขยายเตียง/เปิด ICU/ปรับ BOR/ลด OT ระยะ 1–3 ปี พร้อมงบประมาณ)
  */
 
-const { getMonthDays, evaluateUnitMonthRoster } = require('./rosterValidator');
+const {
+  getMonthDays,
+  evaluateUnitMonthRoster,
+  resolveUnitMonthStaffBundle
+} = require('./rosterValidator');
 const { SETTING_KEYS, ALL_CLINICAL_LADDERS, SENIOR_CLINICAL_LADDERS, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { round1, round2, clampNum } = require('../utils/numberUtils');
@@ -196,22 +200,29 @@ function computeOrganizationWorkforceAnalysis({ storage, monthStr, profileOverri
     const uType = String(unit.unit_type || 'WARD').toUpperCase();
     const uStd = profile.unit_type_standards[uType] || profile.unit_type_standards.OTHER;
     const bedCount = Math.max(1, Number(unit.bed_or_room_count || 20));
-    const unitStaff = allActiveStaff.filter(
-      s => (Array.isArray(s.assigned_units) && s.assigned_units.includes(unit.unit_id)) || s.primary_unit_id === unit.unit_id
-    );
+    const unitRosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
+    const {
+      assignedActiveStaff: unitStaff,
+      effectiveActiveStaff
+    } = resolveUnitMonthStaffBundle({
+      storage,
+      unitId: unit.unit_id,
+      days,
+      rosterEntries: unitRosterEntries,
+      allActiveStaff
+    });
     const rnList = unitStaff.filter(s => s.staff_type === 'RN');
     const pnList = unitStaff.filter(s => s.staff_type === 'PN');
     const floatCount = unitStaff.filter(s => s.is_float_pool).length;
     const seniorRnCount = rnList.filter(s => SENIOR_LADDERS.has(String(s.clinical_ladder || '').toUpperCase())).length;
 
-    const unitRosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
     const dailyShiftQuotaMap = storage.getDailyShiftQuotasMap
       ? storage.getDailyShiftQuotasMap(unit.unit_id, days[0], days[days.length - 1])
       : {};
 
     const evalRes = evaluateUnitMonthRoster({
       unit,
-      staffList: unitStaff,
+      staffList: effectiveActiveStaff,
       rosterEntries: unitRosterEntries,
       shiftMap,
       monthStr,
@@ -270,7 +281,7 @@ function computeOrganizationWorkforceAnalysis({ storage, monthStr, profileOverri
       monthlyWorkHours += Number(stStat.total_hours || 0);
       monthlyTotalAllowance += Number(stStat.total_allowance || 0);
       monthlyOffDays += Number(stStat.count_off || 0);
-      monthlyLeaveDays += Number(stStat.count_vac || 0) + Number(stStat.count_sick || 0) + Number(stStat.count_trn || 0);
+      monthlyLeaveDays += Number(stStat.count_leave ?? (Number(stStat.count_vac || 0) + Number(stStat.count_sick || 0) + Number(stStat.count_trn || 0)));
       const otCount = Number(stStat.count_ot || 0);
       const otPay = Number(stStat.ot_allowance || 0) + Number(stStat.holiday_allowance || 0);
       if (stStat.staff_type === 'RN') {

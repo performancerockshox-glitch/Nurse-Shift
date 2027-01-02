@@ -7,6 +7,7 @@
 
 const {
   evaluateUnitMonthRoster,
+  resolveUnitMonthStaffBundle,
   getMonthDays,
   getCurrentThaiDate
 } = require('./rosterValidator');
@@ -14,6 +15,118 @@ const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { SWAP_STATUS, REQUEST_TYPES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { reconcileUnitAttendance } = require('./attendanceService');
 const { round1 } = require('../utils/numberUtils');
+
+const THAI_SHORT_MONTH_LABELS = Object.freeze([
+  'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+  'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+]);
+
+function buildMonthlyTrend12M(storage, endMonthStr, allowedUnitSet) {
+  const [endYear, endMonthNum] = String(endMonthStr || '').split('-').map(Number);
+  if (!endYear || !endMonthNum) return [];
+  const buckets = [];
+  const byMonth = {};
+  for (let offset = 11; offset >= 0; offset--) {
+    const dtObj = new Date(Date.UTC(endYear, (endMonthNum - 1) - offset, 1));
+    const yrNum = dtObj.getUTCFullYear();
+    const moNum = dtObj.getUTCMonth() + 1;
+    const ymKey = `${yrNum}-${String(moNum).padStart(2, '0')}`;
+    const item = {
+      month: ymKey,
+      label_th: THAI_SHORT_MONTH_LABELS[moNum - 1] || String(moNum),
+      be_year_short: String((yrNum + 543) % 100).padStart(2, '0'),
+      day_shifts: 0,
+      night_shifts: 0,
+      ot_shifts: 0,
+      total_shifts: 0
+    };
+    buckets.push(item);
+    byMonth[ymKey] = item;
+  }
+
+  const firstMonth = buckets[0].month;
+  const lastDayOfEnd = new Date(Date.UTC(endYear, endMonthNum, 0)).getUTCDate();
+  const rangeStart = `${firstMonth}-01`;
+  const rangeEnd = `${endMonthStr}-${String(lastDayOfEnd).padStart(2, '0')}`;
+  const rosterRows = storage.getRosterRange
+    ? storage.getRosterRange({ startDate: rangeStart, endDate: rangeEnd })
+    : [];
+
+  for (const row of rosterRows) {
+    if (!allowedUnitSet.has(row.unit_id)) continue;
+    const ymKey = String(row.work_date || '').slice(0, 7);
+    const bucket = byMonth[ymKey];
+    if (!bucket) continue;
+    const shiftCodeVal = String(row.shift_code || '').toUpperCase();
+    if (shiftCodeVal === 'D') {
+      bucket.day_shifts++;
+      bucket.total_shifts++;
+      if (row.is_overtime) bucket.ot_shifts++;
+    } else if (shiftCodeVal === 'N') {
+      bucket.night_shifts++;
+      bucket.total_shifts++;
+      if (row.is_overtime) bucket.ot_shifts++;
+    }
+  }
+  return buckets;
+}
+
+function buildCoverageDonutPayload({
+  compliantSlots,
+  warningSlots,
+  deficitSlots,
+  publishedUnits,
+  draftUnits,
+  emptyUnits
+}) {
+  const slotTotal = compliantSlots + warningSlots + deficitSlots;
+  if (slotTotal > 0) {
+    const compliantPct = Math.round((compliantSlots / slotTotal) * 100);
+    const warningPct = Math.round((warningSlots / slotTotal) * 100);
+    const deficitPct = Math.max(0, 100 - compliantPct - warningPct);
+    const statusLabel = compliantPct >= 70 ? 'ปกติ' : (compliantPct >= 50 ? 'เฝ้าระวัง' : 'ต้องเร่งแก้');
+    return {
+      mode: 'SHIFT_SLOTS',
+      compliant_count: compliantSlots,
+      warning_count: warningSlots,
+      deficit_count: deficitSlots,
+      total_count: slotTotal,
+      compliant_pct: compliantPct,
+      warning_pct: warningPct,
+      deficit_pct: deficitPct,
+      status_label_th: statusLabel
+    };
+  }
+  const unitTotal = publishedUnits + draftUnits + emptyUnits;
+  if (unitTotal === 0) {
+    return {
+      mode: 'UNIT_STATUS',
+      compliant_count: 0,
+      warning_count: 0,
+      deficit_count: 0,
+      total_count: 0,
+      compliant_pct: 0,
+      warning_pct: 0,
+      deficit_pct: 0,
+      status_label_th: 'รอข้อมูล'
+    };
+  }
+  const compliantPct = Math.round((publishedUnits / unitTotal) * 100);
+  const warningPct = Math.round((draftUnits / unitTotal) * 100);
+  const deficitPct = Math.max(0, 100 - compliantPct - warningPct);
+  const statusLabel = compliantPct >= 70 ? 'ปกติ' : (compliantPct >= 40 ? 'ฉบับร่าง' : 'ยังไม่จัดเวร');
+  return {
+    mode: 'UNIT_STATUS',
+    compliant_count: publishedUnits,
+    warning_count: draftUnits,
+    deficit_count: emptyUnits,
+    total_count: unitTotal,
+    compliant_pct: compliantPct,
+    warning_pct: warningPct,
+    deficit_pct: deficitPct,
+    status_label_th: statusLabel
+  };
+}
 
 function buildCommandDashboard(storage, options = {}) {
   const todayDate = getCurrentThaiDate();
@@ -79,6 +192,9 @@ function buildCommandDashboard(storage, options = {}) {
   let unitsWithCritical = 0;
   let totalCritical = 0;
   let totalWarnings = 0;
+  let compliantSlots = 0;
+  let warningSlots = 0;
+  let deficitSlots = 0;
 
   // On-duty summary for focusDayIso (today if in selected month, else 1st of month)
   let todayRnD = 0;
@@ -137,15 +253,22 @@ function buildCommandDashboard(storage, options = {}) {
 
   for (const unit of targetUnits) {
     totalBeds += Number(unit.bed_or_room_count || 0);
-    const unitStaff = allActiveStaff.filter(
-      s => (Array.isArray(s.assigned_units) && s.assigned_units.includes(unit.unit_id)) || s.primary_unit_id === unit.unit_id
-    );
+    const unitRosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
+    const {
+      assignedActiveStaff: unitStaff,
+      effectiveActiveStaff
+    } = resolveUnitMonthStaffBundle({
+      storage,
+      unitId: unit.unit_id,
+      days,
+      rosterEntries: unitRosterEntries,
+      allActiveStaff
+    });
     for (const s of unitStaff) uniqueStaffMap.set(s.staff_id, s);
 
     const rnCount = unitStaff.filter(s => s.staff_type === 'RN').length;
     const pnCount = unitStaff.filter(s => s.staff_type === 'PN').length;
 
-    const unitRosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
     const currentMonthEntries = unitRosterEntries.filter(r => r.work_date >= monthStart && r.work_date <= monthEnd);
     const hasPublished = currentMonthEntries.some(r => String(r.roster_status || '').toUpperCase() === 'PUBLISHED');
     const rosterStatus = currentMonthEntries.length === 0
@@ -161,7 +284,7 @@ function buildCommandDashboard(storage, options = {}) {
 
     const evalRes = evaluateUnitMonthRoster({
       unit,
-      staffList: unitStaff,
+      staffList: effectiveActiveStaff,
       rosterEntries: unitRosterEntries,
       shiftMap,
       monthStr,
@@ -200,6 +323,21 @@ function buildCommandDashboard(storage, options = {}) {
       dtRec.n_total += nRn + nPn;
       dtRec.min_d += Number(hmDayD.minRn ?? unit.min_rn_day ?? 0) + Number(hmDayD.minPn ?? unit.min_pn_day ?? 0);
       dtRec.min_n += Number(hmDayN.minRn ?? unit.min_rn_night ?? 0) + Number(hmDayN.minPn ?? unit.min_pn_night ?? 0);
+
+      if (currentMonthEntries.length > 0) {
+        const minDRn = Number(hmDayD.minRn ?? unit.min_rn_day ?? 0);
+        const minDPn = Number(hmDayD.minPn ?? unit.min_pn_day ?? 0);
+        const minNRn = Number(hmDayN.minRn ?? unit.min_rn_night ?? 0);
+        const minNPn = Number(hmDayN.minPn ?? unit.min_pn_night ?? 0);
+
+        if (dRn < minDRn || dPn < minDPn) deficitSlots++;
+        else if (dRn > 0 && Number(hmDayD.inCharge || 0) === 0) warningSlots++;
+        else compliantSlots++;
+
+        if (nRn < minNRn || nPn < minNPn) deficitSlots++;
+        else if (nRn > 0 && Number(hmDayN.inCharge || 0) === 0) warningSlots++;
+        else compliantSlots++;
+      }
     }
 
     // Today / Focus day heatmap
@@ -233,7 +371,7 @@ function buildCommandDashboard(storage, options = {}) {
       ? Object.fromEntries(evalRes.staffStats.map(item => [item.staff_id, item]))
       : (evalRes.staffStats || {});
 
-    for (const st of unitStaff) {
+    for (const st of effectiveActiveStaff) {
       const stat = staffStatMap[st.staff_id];
       if (!stat) continue;
       uRegPay += Number(stat.regular_allowance || 0);
@@ -426,6 +564,23 @@ function buildCommandDashboard(storage, options = {}) {
       created_at: a.created_at
     }));
 
+  const monthlyTrend12m = buildMonthlyTrend12M(storage, monthStr, allowedUnitSet);
+  const prevBucket = monthlyTrend12m.length >= 2 ? monthlyTrend12m[monthlyTrend12m.length - 2] : null;
+  const currBucket = monthlyTrend12m.length >= 1 ? monthlyTrend12m[monthlyTrend12m.length - 1] : null;
+  const prevTotalShifts = Number(prevBucket?.total_shifts || 0);
+  const currTotalShifts = Number(currBucket?.total_shifts || 0);
+  const shiftsChangePct = prevTotalShifts > 0
+    ? round1(((currTotalShifts - prevTotalShifts) / prevTotalShifts) * 100)
+    : null;
+  const coverageDonut = buildCoverageDonutPayload({
+    compliantSlots,
+    warningSlots,
+    deficitSlots,
+    publishedUnits,
+    draftUnits,
+    emptyUnits
+  });
+
   return {
     month: monthStr,
     today_date: todayDate,
@@ -502,6 +657,14 @@ function buildCommandDashboard(storage, options = {}) {
     },
     wards,
     daily_trend: days.map(iso => dailyTrendMap[iso]),
+    monthly_trend_12m: monthlyTrend12m,
+    coverage_donut: coverageDonut,
+    mom_delta: {
+      prev_month: prevBucket?.month || '',
+      prev_total_shifts: prevTotalShifts,
+      current_total_shifts: currTotalShifts,
+      shifts_change_pct: shiftsChangePct
+    },
     action_items: actionItems.slice(0, 12),
     recent_audits: recentAudits,
     generated_at: new Date().toISOString()

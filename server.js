@@ -12,9 +12,12 @@ const { StorageEngine } = require('./src/db/storageEngine');
 const { createApiHandler } = require('./src/routes/apiRoutes');
 const { resolveHospitalName } = require('./src/config/rosterPolicy');
 const {
+  isBlockedPublicAssetPath,
   resolveBodyLimitBytes,
   buildSecurityHeaders,
   buildCorsHeaders,
+  verifyCsrfProtection,
+  isUnsupportedFormContentType,
   sanitizeServerErrorMessage
 } = require('./src/utils/securityGuard');
 
@@ -88,6 +91,12 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
     req.on('end', () => {
       if (rejected) return;
       if (!raw.trim()) return resolve({});
+      if (isUnsupportedFormContentType(req)) {
+        const mediaErr = new Error('รองรับเฉพาะ Content-Type: application/json เท่านั้น');
+        mediaErr.statusCode = 415;
+        mediaErr.code = 'UNSUPPORTED_MEDIA_TYPE';
+        return reject(mediaErr);
+      }
       try {
         resolve(JSON.parse(raw));
       } catch (err) {
@@ -142,6 +151,14 @@ function createNurseRosterServer(options = {}) {
     const boundReadJsonBody = (targetReq) => readJsonBody(targetReq, bodyLimitBytes);
 
     if (isApiRequest) {
+      const csrfCheck = verifyCsrfProtection(req);
+      if (!csrfCheck.ok) {
+        return boundSendJson(res, csrfCheck.statusCode, {
+          success: false,
+          code: csrfCheck.code,
+          message: csrfCheck.message
+        });
+      }
       if (storage.pgAdapter) {
         try {
           await ready;
@@ -185,6 +202,10 @@ function createNurseRosterServer(options = {}) {
     }
 
     // Serve static files from ./public (รองรับเส้นทางสั้น /mobile, /login, /nurse และ /admin สำหรับมือถือ)
+    if (pathname !== '/' && pathname !== '' && isBlockedPublicAssetPath(pathname)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Forbidden');
+    }
     let relPath;
     if (pathname === '/' || pathname === '') {
       relPath = 'index.html';

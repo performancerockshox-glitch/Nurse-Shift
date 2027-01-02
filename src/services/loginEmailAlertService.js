@@ -20,6 +20,40 @@ const DEFAULT_FROM_ADDRESS = 'Smart Nurse Roster <onboarding@resend.dev>';
 const REQUEST_TIMEOUT_MS = 8000;
 const cooldownCache = new Map();
 
+const BLOCKED_METADATA_HOSTS = Object.freeze(new Set([
+  '169.254.169.254',
+  '100.100.100.200',
+  'metadata.google.internal',
+  'metadata',
+  '[fd00:ec2::254]',
+  'fd00:ec2::254'
+]));
+
+function validateSafeWebhookUrl(rawUrl) {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return { valid: false, reason: 'ไม่ได้ตั้งค่า EMAIL_WEBHOOK_URL' };
+  let parsed;
+  try {
+    parsed = new URL(cleanUrl);
+  } catch (urlErr) {
+    return { valid: false, reason: 'รูปแบบ EMAIL_WEBHOOK_URL ไม่ถูกต้อง' };
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== 'https:' && proto !== 'http:') {
+    return { valid: false, reason: 'EMAIL_WEBHOOK_URL รองรับเฉพาะ https:// หรือ http:// เท่านั้น' };
+  }
+  const hostLower = parsed.hostname.toLowerCase();
+  if (BLOCKED_METADATA_HOSTS.has(hostLower) || hostLower.startsWith('169.254.')) {
+    return { valid: false, reason: 'ไม่อนุญาตให้เชื่อมต่อที่อยู่ Cloud Metadata / Link-Local (SSRF Guard)' };
+  }
+  const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const allowHttp = String(process.env.ALLOW_HTTP_WEBHOOK || '').trim().toLowerCase() === 'true';
+  if (isProd && proto !== 'https:' && !allowHttp) {
+    return { valid: false, reason: 'ในโหมด Production บังคับให้ EMAIL_WEBHOOK_URL ใช้โปรโตคอล https:// เท่านั้น' };
+  }
+  return { valid: true, url: parsed.toString(), host: parsed.host };
+}
+
 function maskSecretHint(secret) {
   const strVal = String(secret || '').trim();
   if (!strVal) return '';
@@ -182,11 +216,15 @@ async function sendViaEmailProvider({ recipients, subject, html, text, eventType
     }
 
     const webhookUrl = String(process.env.EMAIL_WEBHOOK_URL || '').trim();
+    const hookGuard = validateSafeWebhookUrl(webhookUrl);
+    if (!hookGuard.valid) {
+      return { ok: false, provider: 'WEBHOOK', error: hookGuard.reason };
+    }
     const webhookSecret = String(process.env.EMAIL_WEBHOOK_SECRET || '').trim();
     const headers = { 'Content-Type': 'application/json' };
     if (webhookSecret) headers['X-Webhook-Secret'] = webhookSecret;
 
-    const resp = await fetch(webhookUrl, {
+    const resp = await fetch(hookGuard.url, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -467,6 +505,7 @@ function _clearCooldownCacheForTests() {
 
 module.exports = {
   getEmailProviderStatus,
+  validateSafeWebhookUrl,
   dispatchLoginSecurityAlert,
   sendTestLoginAlertEmail,
   getRecentLoginAlerts,

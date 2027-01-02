@@ -1018,23 +1018,7 @@ function checkSingleAssignmentRules({
   return { valid: true };
 }
 
-function evaluateUnitMonthRoster({
-  unit,
-  staffList,
-  rosterEntries,
-  shiftMap,
-  monthStr,
-  quotaMap = {},
-  dailyShiftQuotaMap = {},
-  holidayMap = {},
-  mealGroupMap = {},
-  compensationPolicy = {},
-  fairTierPolicy = null,
-  shiftHeadcountPolicy = null
-}) {
-  const { days, lookbackStartIso } = getMonthDays(monthStr);
-  const lookbackDates = enumerateDateRange(lookbackStartIso, addDaysIso(days[0], -1));
-
+function normalizeCompensationAndTierConfig(compensationPolicy = {}, fairTierPolicy = null) {
   const defComp = SYSTEM_DEFAULTS.DEFAULT_COMPENSATION_POLICY;
   const defTierPol = SYSTEM_DEFAULTS.DEFAULT_FAIR_TIER_POLICY;
   const deductLeaveFromMinHours = fairTierPolicy && fairTierPolicy.deduct_leave_from_min_hours !== undefined
@@ -1055,18 +1039,365 @@ function evaluateUnitMonthRoster({
       : 'SHIFT_FLAG',
     std_hours_per_day: Math.max(1, Number(compensationPolicy?.std_hours_per_day ?? defComp.std_hours_per_day) || defComp.std_hours_per_day)
   };
+  return { compPolicy, deductLeaveFromMinHours, minThresholdMode };
+}
 
+function computeMonthWorkdayBaseline(days = [], holidayMap = {}, stdHoursPerDay = 8) {
   let standardWorkdays = 0;
   let weekendAndHolidayCount = 0;
-  for (const dStr of days) {
-    const dt = new Date(`${dStr}T00:00:00Z`);
+  for (const dayIso of days) {
+    const dt = new Date(`${dayIso}T00:00:00Z`);
     const dow = dt.getUTCDay();
     const isWeekend = dow === 0 || dow === 6;
-    const isHol = Boolean(holidayMap && holidayMap[dStr]);
+    const isHol = Boolean(holidayMap && holidayMap[dayIso]);
     if (isWeekend || isHol) weekendAndHolidayCount++;
     else standardWorkdays++;
   }
-  const standardMonthlyHours = standardWorkdays * compPolicy.std_hours_per_day;
+  return {
+    standardWorkdays,
+    weekendAndHolidayCount,
+    standardMonthlyHours: standardWorkdays * stdHoursPerDay
+  };
+}
+
+/**
+ * SSOT Helper: ดึงชุดบุคลากรประจำวอร์ด + บุคลากรที่มาขึ้นเวรข้ามวอร์ดในเดือนนั้นให้ตรงกันทุกโมดูล
+ */
+function resolveUnitMonthStaffBundle({
+  storage,
+  unitId,
+  days = [],
+  rosterEntries = [],
+  allActiveStaff = null,
+  includeInactiveAssigned = false
+}) {
+  const assignedList = includeInactiveAssigned
+    ? (storage.getStaff ? storage.getStaff({ unitId }) : [])
+    : (Array.isArray(allActiveStaff)
+      ? allActiveStaff.filter(
+        staffRec => (Array.isArray(staffRec.assigned_units) && staffRec.assigned_units.includes(unitId))
+          || staffRec.primary_unit_id === unitId
+      )
+      : (storage.getStaff ? storage.getStaff({ unitId, activeOnly: true }) : []));
+
+  const assignedStaffMap = new Map(assignedList.map(staffRec => [staffRec.staff_id, staffRec]));
+  const monthStart = days[0] || '';
+  const monthEnd = days[days.length - 1] || '';
+  const extraCrossWardStaffIds = new Set();
+
+  for (const entry of (rosterEntries || [])) {
+    if (entry.unit_id && unitId && entry.unit_id !== unitId) continue;
+    if (monthStart && entry.work_date < monthStart) continue;
+    if (monthEnd && entry.work_date > monthEnd) continue;
+    if (!assignedStaffMap.has(entry.staff_id)) {
+      extraCrossWardStaffIds.add(entry.staff_id);
+    }
+  }
+
+  const allUnitStaff = [...assignedList];
+  if (extraCrossWardStaffIds.size > 0) {
+    const poolSource = (!includeInactiveAssigned && Array.isArray(allActiveStaff))
+      ? allActiveStaff
+      : (storage.getStaff ? storage.getStaff() : []);
+    for (const poolStaff of poolSource) {
+      if (extraCrossWardStaffIds.has(poolStaff.staff_id)) {
+        allUnitStaff.push({ ...poolStaff, is_cross_ward_staff: true });
+      }
+    }
+  }
+
+  const assignedActiveStaff = assignedList.filter(staffRec => staffRec.status === 'ACTIVE');
+  const effectiveActiveStaff = allUnitStaff.filter(staffRec => staffRec.status === 'ACTIVE');
+
+  return {
+    assignedActiveStaff,
+    effectiveActiveStaff,
+    allUnitStaff,
+    assignedStaffMap,
+    extraCrossWardStaffIds
+  };
+}
+
+function collectChronoWorkItemsForStaff({
+  staff,
+  days,
+  cellsListByDate,
+  cellsByDate,
+  shiftMap,
+  holidayMap,
+  mealGroupMap,
+  compPolicy
+}) {
+  const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  let countD = 0;
+  let countN = 0;
+  let countOT = 0;
+  let countInQuotaOT = 0;
+  let countExtraOT = 0;
+  let countHolidayWork = 0;
+  let countOFF = 0;
+  let countLeave = 0;
+  let countInCharge = 0;
+  let totalHours = 0;
+  let inChargeAllowance = 0;
+  let mealAllowance = 0;
+  const holidayWorkDates = [];
+  const chronoWorkItems = [];
+
+  for (const dayIso of days) {
+    const dayCells = cellsListByDate
+      ? (cellsListByDate.get(`${staff.staff_id}|${dayIso}`) || [])
+      : (cellsByDate && cellsByDate[dayIso] ? [cellsByDate[dayIso]] : []);
+
+    for (let cellIdx = 0; cellIdx < dayCells.length; cellIdx++) {
+      const cell = dayCells[cellIdx];
+      const def = shiftMap[cell.shift_code];
+      if (!def) continue;
+
+      if (cell.shift_code === 'D') countD++;
+      else if (cell.shift_code === 'N') countN++;
+      else if (def.shift_category === 'OFF') countOFF++;
+      else if (def.shift_category === 'LEAVE') countLeave++;
+      if (def.shift_category !== 'WORK') continue;
+
+      const stdDefHours = Math.max(1, Number(def.hours_count || 12));
+      let shiftHours = stdDefHours;
+      if (hmRe.test(String(cell.custom_start_time || '')) && hmRe.test(String(cell.custom_end_time || ''))) {
+        const [startHourNum, startMinNum] = String(cell.custom_start_time).split(':').map(Number);
+        const [endHourNum, endMinNum] = String(cell.custom_end_time).split(':').map(Number);
+        let mins = (endHourNum * 60 + endMinNum) - (startHourNum * 60 + startMinNum);
+        if (mins <= 0) mins += 24 * 60;
+        shiftHours = Math.round((mins / 60) * 100) / 100;
+      }
+      totalHours += shiftHours;
+
+      const regRate = Number(staff.staff_type === 'RN' ? (def.rn_allowance_rate || 0) : (def.pn_allowance_rate || 0));
+      const otRate = Number(staff.staff_type === 'RN' ? (def.rn_ot_rate || 0) : (def.pn_ot_rate || 0));
+      const icRate = staff.staff_type === 'RN' ? compPolicy.rn_in_charge_rate : compPolicy.pn_in_charge_rate;
+      const inChargePay = cell.duty_role === 'IN_CHARGE' ? icRate : 0;
+      if (cell.duty_role === 'IN_CHARGE') {
+        countInCharge++;
+        inChargeAllowance += icRate;
+      }
+
+      const staffMealGroup = (staff.meal_group_id && mealGroupMap && mealGroupMap[staff.meal_group_id] && mealGroupMap[staff.meal_group_id].is_active !== false)
+        ? mealGroupMap[staff.meal_group_id]
+        : null;
+      const isNightShift = cell.shift_code === 'N' || cell.shift_code === 'ด' || Boolean(def.is_overnight) || /^0[0-5]:/.test(String(def.start_time || ''));
+      const isHeadUnitExempt = !staffMealGroup && String(staff.clinical_ladder || '').toUpperCase() === 'HEAD';
+      const mealPay = staffMealGroup
+        ? Number(isNightShift ? (staffMealGroup.night_rate || 0) : (staffMealGroup.day_rate || 0))
+        : (isHeadUnitExempt ? 0 : Number(staff.staff_type === 'RN' ? (def.rn_meal_rate || 0) : (def.pn_meal_rate || 0)));
+      mealAllowance += mealPay;
+
+      const isHoliday = Boolean(holidayMap && holidayMap[dayIso]);
+      if (cell.is_overtime) {
+        countOT++;
+        if (cell.ot_in_quota) countInQuotaOT++;
+        else countExtraOT++;
+      }
+      if (isHoliday) {
+        countHolidayWork++;
+        if (!holidayWorkDates.includes(dayIso)) holidayWorkDates.push(dayIso);
+      }
+
+      chronoWorkItems.push({ dayIso, cellIdx, cell, shiftHours, stdDefHours, regRate, otRate, inChargePay, mealPay, isHoliday });
+    }
+  }
+
+  return {
+    countD, countN, countOT, countInQuotaOT, countExtraOT, countHolidayWork,
+    holidayWorkDates, countOFF, countLeave, countInCharge, totalHours,
+    inChargeAllowance, mealAllowance, chronoWorkItems
+  };
+}
+
+/**
+ * SSOT Per-Shift & Monthly Scheduled Compensation Calculator
+ * รองรับครบทั้งโหมด SHIFT_FLAG และ HOURLY_NET_EXCESS ให้หน้าตารางเวร รายงานเงินเดือน และหน้าสแกนนิ้วตรงกัน 100%
+ */
+function computeStaffMonthlyShiftPayBreakdown({
+  staff,
+  unitId = '',
+  days = [],
+  cellsListByDate = null,
+  cellsByDate = null,
+  shiftMap = {},
+  holidayMap = {},
+  mealGroupMap = {},
+  compensationPolicy = {},
+  fairTierPolicy = null,
+  standardMonthlyHoursOverride = null
+}) {
+  const { compPolicy, deductLeaveFromMinHours, minThresholdMode } = normalizeCompensationAndTierConfig(
+    compensationPolicy,
+    fairTierPolicy
+  );
+  const stdMonthHrs = standardMonthlyHoursOverride !== null && standardMonthlyHoursOverride !== undefined
+    ? Number(standardMonthlyHoursOverride)
+    : computeMonthWorkdayBaseline(days, holidayMap, compPolicy.std_hours_per_day).standardMonthlyHours;
+
+  const originMeta = resolveStaffOriginMeta(staff, unitId);
+  const isCrossWardStaffForUnit = Boolean(staff?.is_cross_ward_staff || originMeta.is_cross_ward);
+  const collected = collectChronoWorkItemsForStaff({
+    staff, days, cellsListByDate, cellsByDate, shiftMap, holidayMap, mealGroupMap, compPolicy
+  });
+
+  const minMetrics = computePersonalMinimumMetrics({
+    standardMonthlyHours: stdMonthHrs,
+    stdHoursPerDay: compPolicy.std_hours_per_day,
+    leaveDaysCount: collected.countLeave,
+    deductLeave: deductLeaveFromMinHours,
+    minThresholdMode
+  });
+  const personalMinHours = minMetrics.personalMinHours;
+  const personalOvertimeHoursDiff = Math.round((collected.totalHours - personalMinHours) * 100) / 100;
+  const netOvertimeHours = Math.max(0, personalOvertimeHoursDiff);
+
+  let regularAllowance = 0;
+  let holidayAllowance = 0;
+  let otBaseAllowance = 0;
+  let otShiftAllowance = 0;
+  const shiftPayMap = new Map();
+  let cumQuotaHours = 0;
+
+  for (const item of collected.chronoWorkItems) {
+    const { dayIso, cellIdx, cell, shiftHours, stdDefHours, regRate, otRate, inChargePay, mealPay, isHoliday } = item;
+    let itemRegPay = 0;
+    let itemHolPay = 0;
+    let itemOtBase = 0;
+    let itemOtShift = 0;
+
+    if (compPolicy.ot_calc_mode === 'HOURLY_NET_EXCESS') {
+      const isDirectOtShift = Boolean(cell.is_overtime && (!cell.ot_in_quota || isCrossWardStaffForUnit));
+      if (isDirectOtShift) {
+        const ratio = shiftHours / stdDefHours;
+        itemOtBase = otRate * ratio;
+        if (compPolicy.ot_stack_shift_allowance) itemOtShift = regRate * ratio;
+      } else {
+        const prevCum = cumQuotaHours;
+        cumQuotaHours = Math.round((cumQuotaHours + shiftHours) * 100) / 100;
+        const regHrsInShift = Math.max(0, Math.min(shiftHours, personalMinHours - prevCum));
+        const otHrsInShift = Math.max(0, Math.round((shiftHours - regHrsInShift) * 100) / 100);
+        if (regHrsInShift > 0) {
+          const regRatio = regHrsInShift / stdDefHours;
+          if (isHoliday && compPolicy.holiday_pay_mode !== 'EXPLICIT_OT_ONLY') {
+            itemHolPay = (otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0)) * regRatio;
+          } else {
+            itemRegPay = regRate * regRatio;
+          }
+        }
+        if (otHrsInShift > 0) {
+          const otRatio = otHrsInShift / stdDefHours;
+          itemOtBase = otRate * otRatio;
+          if (compPolicy.ot_stack_shift_allowance) itemOtShift = regRate * otRatio;
+        }
+      }
+    } else if (cell.is_overtime) {
+      itemOtBase = otRate;
+      if (compPolicy.ot_stack_shift_allowance) itemOtShift = regRate;
+    } else if (isHoliday) {
+      if (compPolicy.holiday_pay_mode === 'EXPLICIT_OT_ONLY') {
+        itemRegPay = regRate;
+      } else {
+        itemHolPay = otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0);
+      }
+    } else {
+      itemRegPay = regRate;
+    }
+
+    regularAllowance += itemRegPay;
+    holidayAllowance += itemHolPay;
+    otBaseAllowance += itemOtBase;
+    otShiftAllowance += itemOtShift;
+
+    const round2Val = (numVal) => Math.round(numVal * 100) / 100;
+    const cellReg = round2Val(itemRegPay);
+    const cellHol = round2Val(itemHolPay);
+    const cellOt = round2Val(itemOtBase + itemOtShift);
+    const shiftAndOtTotal = round2Val(cellReg + cellOt + cellHol + inChargePay);
+    const payDetail = {
+      shift_hours: shiftHours,
+      shift_minutes: Math.max(60, Math.round(shiftHours * 60)),
+      regular_pay: cellReg,
+      ot_pay: cellOt,
+      holiday_pay: cellHol,
+      in_charge_pay: inChargePay,
+      meal_pay: mealPay,
+      shift_allowance_only: cellReg,
+      shift_and_ot_total: shiftAndOtTotal,
+      total_pay: round2Val(shiftAndOtTotal + mealPay)
+    };
+    shiftPayMap.set(`${dayIso}|${cell.shift_code}|${cellIdx}`, payDetail);
+    if (!shiftPayMap.has(`${dayIso}|${cell.shift_code}`)) {
+      shiftPayMap.set(`${dayIso}|${cell.shift_code}`, payDetail);
+    }
+  }
+
+  if (compPolicy.ot_calc_mode === 'HOURLY_NET_EXCESS') {
+    regularAllowance = Math.round(regularAllowance * 100) / 100;
+    holidayAllowance = Math.round(holidayAllowance * 100) / 100;
+    otBaseAllowance = Math.round(otBaseAllowance * 100) / 100;
+    otShiftAllowance = Math.round(otShiftAllowance * 100) / 100;
+  }
+  const otAllowance = compPolicy.ot_calc_mode === 'HOURLY_NET_EXCESS'
+    ? Math.round((otBaseAllowance + otShiftAllowance) * 100) / 100
+    : (otBaseAllowance + otShiftAllowance);
+
+  return {
+    countD: collected.countD,
+    countN: collected.countN,
+    countOT: collected.countOT,
+    countInQuotaOT: collected.countInQuotaOT,
+    countExtraOT: collected.countExtraOT,
+    countHolidayWork: collected.countHolidayWork,
+    holidayWorkDates: collected.holidayWorkDates,
+    countOFF: collected.countOFF,
+    countLeave: collected.countLeave,
+    countInCharge: collected.countInCharge,
+    totalHours: collected.totalHours,
+    standardMonthlyHours: stdMonthHrs,
+    leaveDeductionHours: minMetrics.leaveDeductionHours,
+    personalMinHours,
+    personalMinShifts: minMetrics.personalMinShifts,
+    personalOvertimeHoursDiff,
+    netOvertimeHours,
+    inChargeAllowance: collected.inChargeAllowance,
+    regularAllowance,
+    holidayAllowance,
+    otBaseAllowance,
+    otShiftAllowance,
+    otAllowance,
+    mealAllowance: collected.mealAllowance,
+    shiftPayMap
+  };
+}
+
+function evaluateUnitMonthRoster({
+  unit,
+  staffList,
+  rosterEntries,
+  shiftMap,
+  monthStr,
+  quotaMap = {},
+  dailyShiftQuotaMap = {},
+  holidayMap = {},
+  mealGroupMap = {},
+  compensationPolicy = {},
+  fairTierPolicy = null,
+  shiftHeadcountPolicy = null
+}) {
+  const { days, lookbackStartIso } = getMonthDays(monthStr);
+  const lookbackDates = enumerateDateRange(lookbackStartIso, addDaysIso(days[0], -1));
+  const { compPolicy } = normalizeCompensationAndTierConfig(compensationPolicy, fairTierPolicy);
+  const {
+    standardWorkdays,
+    weekendAndHolidayCount,
+    standardMonthlyHours
+  } = computeMonthWorkdayBaseline(days, holidayMap, compPolicy.std_hours_per_day);
+  const homeUnitStaffList = staffList.filter(
+    staffRec => !(staffRec.is_cross_ward_staff || resolveStaffOriginMeta(staffRec, unit?.unit_id || '').is_cross_ward)
+  );
 
   const cellMap = {};
   for (const r of rosterEntries) {
@@ -1209,7 +1540,7 @@ function evaluateUnitMonthRoster({
   for (const dStr of days) {
     const dailyQuota = getEffectiveDailyShiftQuota({
       unit,
-      activeStaff: staffList,
+      activeStaff: homeUnitStaffList,
       dailyOverrideMap: dailyShiftQuotaMap,
       workDate: dStr,
       shiftHeadcountPolicy
@@ -1409,175 +1740,26 @@ function evaluateUnitMonthRoster({
     dailyHeatmap[dStr] = dayBucket;
   }
 
-  // 3. Staff Monthly Stats + Off-Quota Tracking + Payroll (รองรับดึงผู้ขึ้นเวรวันหยุดไทยไปคิดเรตพิเศษ/OT อัตโนมัติโดยไม่กระทบโควตากะปกติ)
+  // 3. Staff Monthly Stats + Off-Quota Tracking + Payroll (SSOT ร่วมกับหน้าสแกนนิ้ว 100%)
   const staffStats = staffList.map(st => {
     const sCells = cellMap[st.staff_id] || {};
-    const originMetaForUnit = resolveStaffOriginMeta(st, unit?.unit_id || '');
-    const isCrossWardStaffForUnit = Boolean(st.is_cross_ward_staff || originMetaForUnit.is_cross_ward);
-    let countD = 0;
-    let countN = 0;
-    let countOT = 0;
-    let countInQuotaOT = 0;
-    let countExtraOT = 0;
-    let countHolidayWork = 0;
-    let countOFF = 0;
-    let countLeave = 0;
-    let countInCharge = 0;
-    let totalHours = 0;
-    let inChargeAllowance = 0;
-    let regularAllowance = 0;
-    let holidayAllowance = 0;
-    let otBaseAllowance = 0;
-    let otShiftAllowance = 0;
-    let otAllowance = 0;
-    let mealAllowance = 0;
-    const holidayWorkDates = [];
-    const chronoWorkItems = [];
-
-    for (const dStr of days) {
-      const cell = sCells[dStr];
-      if (!cell) continue;
-      const def = shiftMap[cell.shift_code];
-      if (!def) continue;
-
-      if (cell.shift_code === 'D') countD++;
-      else if (cell.shift_code === 'N') countN++;
-      else if (def.shift_category === 'OFF') countOFF++;
-      else if (def.shift_category === 'LEAVE') countLeave++;
-
-      if (def.shift_category === 'WORK') {
-        const stdDefHours = Math.max(1, Number(def.hours_count || 12));
-        let shiftHours = stdDefHours;
-        const hmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
-        if (hmRe.test(String(cell.custom_start_time || '')) && hmRe.test(String(cell.custom_end_time || ''))) {
-          const [startHourNum, startMinNum] = String(cell.custom_start_time).split(':').map(Number);
-          const [endHourNum, endMinNum] = String(cell.custom_end_time).split(':').map(Number);
-          let mins = (endHourNum * 60 + endMinNum) - (startHourNum * 60 + startMinNum);
-          if (mins <= 0) mins += 24 * 60;
-          shiftHours = Math.round((mins / 60) * 100) / 100;
-        }
-        totalHours += shiftHours;
-        const regRate = Number(st.staff_type === 'RN' ? (def.rn_allowance_rate || 0) : (def.pn_allowance_rate || 0));
-        const otRate = Number(st.staff_type === 'RN' ? (def.rn_ot_rate || 0) : (def.pn_ot_rate || 0));
-        const icRate = st.staff_type === 'RN' ? compPolicy.rn_in_charge_rate : compPolicy.pn_in_charge_rate;
-
-        if (cell.duty_role === 'IN_CHARGE') {
-          countInCharge++;
-          inChargeAllowance += icRate;
-        }
-
-        const staffMealGroup = (st.meal_group_id && mealGroupMap && mealGroupMap[st.meal_group_id] && mealGroupMap[st.meal_group_id].is_active !== false)
-          ? mealGroupMap[st.meal_group_id]
-          : null;
-        const isNightShift = cell.shift_code === 'N' || cell.shift_code === 'ด' || Boolean(def.is_overnight) || /^0[0-5]:/.test(String(def.start_time || ''));
-        const isHeadUnitExempt = !staffMealGroup && String(st.clinical_ladder || '').toUpperCase() === 'HEAD';
-        const effectiveMealRate = staffMealGroup
-          ? Number(isNightShift ? (staffMealGroup.night_rate || 0) : (staffMealGroup.day_rate || 0))
-          : (isHeadUnitExempt ? 0 : Number(st.staff_type === 'RN' ? (def.rn_meal_rate || 0) : (def.pn_meal_rate || 0)));
-        mealAllowance += effectiveMealRate;
-        const isHoliday = Boolean(holidayMap && holidayMap[dStr]);
-        if (cell.is_overtime) {
-          countOT++;
-          if (cell.ot_in_quota) countInQuotaOT++;
-          else countExtraOT++;
-        }
-        if (isHoliday) {
-          countHolidayWork++;
-          holidayWorkDates.push(dStr);
-        }
-
-        chronoWorkItems.push({
-          dStr,
-          cell,
-          shiftHours,
-          stdDefHours,
-          regRate,
-          otRate,
-          isHoliday
-        });
-      }
-    }
-
-    const minMetrics = computePersonalMinimumMetrics({
-      standardMonthlyHours,
-      stdHoursPerDay: compPolicy.std_hours_per_day,
-      leaveDaysCount: countLeave,
-      deductLeave: deductLeaveFromMinHours,
-      minThresholdMode
+    const payBreak = computeStaffMonthlyShiftPayBreakdown({
+      staff: st,
+      unitId: unit?.unit_id || '',
+      days,
+      cellsByDate: sCells,
+      shiftMap,
+      holidayMap,
+      mealGroupMap,
+      compensationPolicy,
+      fairTierPolicy,
+      standardMonthlyHoursOverride: standardMonthlyHours
     });
-    const leaveDeductionHours = minMetrics.leaveDeductionHours;
-    const personalMinHours = minMetrics.personalMinHours;
-    const personalMinShifts = minMetrics.personalMinShifts;
-    const personalOvertimeHoursDiff = Math.round((totalHours - personalMinHours) * 100) / 100;
-    const netOvertimeHours = Math.max(0, personalOvertimeHoursDiff);
-
-    if (compPolicy.ot_calc_mode === 'HOURLY_NET_EXCESS') {
-      // โหมดคำนวณเงิน OT จากชั่วโมงรวมลบชั่วโมงขั้นต่ำสุทธิหลังหักวันลาตามลำดับเวลา (Chronological Net-Hour Excess)
-      let cumQuotaHours = 0;
-      for (const item of chronoWorkItems) {
-        const { cell, shiftHours, stdDefHours, regRate, otRate, isHoliday } = item;
-        // ช่อง OT นอกกรอบ หรือ เวรช่วยข้ามวอร์ดที่ติดธง OT -> คิดเรต OT ทันที (ไม่หักกับชั่วโมงขั้นต่ำของวอร์ดปลายทาง)
-        const isDirectOtShift = Boolean(cell.is_overtime && (!cell.ot_in_quota || isCrossWardStaffForUnit));
-        if (isDirectOtShift) {
-          const ratio = shiftHours / stdDefHours;
-          otBaseAllowance += otRate * ratio;
-          if (compPolicy.ot_stack_shift_allowance) {
-            otShiftAllowance += regRate * ratio;
-          }
-          continue;
-        }
-        const prevCum = cumQuotaHours;
-        cumQuotaHours = Math.round((cumQuotaHours + shiftHours) * 100) / 100;
-        const regHrsInShift = Math.max(0, Math.min(shiftHours, personalMinHours - prevCum));
-        const otHrsInShift = Math.max(0, Math.round((shiftHours - regHrsInShift) * 100) / 100);
-
-        if (regHrsInShift > 0) {
-          const regRatio = regHrsInShift / stdDefHours;
-          if (isHoliday && compPolicy.holiday_pay_mode !== 'EXPLICIT_OT_ONLY') {
-            holidayAllowance += (otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0)) * regRatio;
-          } else {
-            regularAllowance += regRate * regRatio;
-          }
-        }
-        if (otHrsInShift > 0) {
-          const otRatio = otHrsInShift / stdDefHours;
-          otBaseAllowance += otRate * otRatio;
-          if (compPolicy.ot_stack_shift_allowance) {
-            otShiftAllowance += regRate * otRatio;
-          }
-        }
-      }
-      regularAllowance = Math.round(regularAllowance * 100) / 100;
-      holidayAllowance = Math.round(holidayAllowance * 100) / 100;
-      otBaseAllowance = Math.round(otBaseAllowance * 100) / 100;
-      otShiftAllowance = Math.round(otShiftAllowance * 100) / 100;
-      otAllowance = Math.round((otBaseAllowance + otShiftAllowance) * 100) / 100;
-    } else {
-      // โหมดมาตรฐานเดิม (SHIFT_FLAG): คิดเรต OT รายกะจากช่องที่มีป้าย is_overtime (รวมทั้ง In-Quota Tier OT และ Extra OT)
-      for (const item of chronoWorkItems) {
-        const { cell, regRate, otRate, isHoliday } = item;
-        if (cell.is_overtime) {
-          otBaseAllowance += otRate;
-          if (compPolicy.ot_stack_shift_allowance) {
-            otShiftAllowance += regRate;
-          }
-          otAllowance = otBaseAllowance + otShiftAllowance;
-        } else if (isHoliday) {
-          if (compPolicy.holiday_pay_mode === 'EXPLICIT_OT_ONLY') {
-            regularAllowance += regRate;
-          } else {
-            holidayAllowance += otRate + (compPolicy.ot_stack_shift_allowance ? regRate : 0);
-          }
-        } else {
-          regularAllowance += regRate;
-        }
-      }
-    }
 
     const effectiveOffQuota = quotaMap[st.staff_id] !== undefined
       ? Number(quotaMap[st.staff_id])
       : (st.base_off_quota !== null && st.base_off_quota !== undefined ? Number(st.base_off_quota) : unitDefaultOffQuota);
-    const usedOffTotal = countOFF + countLeave;
+    const usedOffTotal = payBreak.countOFF + payBreak.countLeave;
 
     if (usedOffTotal > effectiveOffQuota) {
       violations.push({
@@ -1589,7 +1771,7 @@ function evaluateUnitMonthRoster({
       });
     }
 
-    const shiftTotalAllowance = inChargeAllowance + regularAllowance + holidayAllowance + otAllowance;
+    const shiftTotalAllowance = payBreak.inChargeAllowance + payBreak.regularAllowance + payBreak.holidayAllowance + payBreak.otAllowance;
 
     return {
       staff_id: st.staff_id,
@@ -1599,42 +1781,42 @@ function evaluateUnitMonthRoster({
       clinical_ladder: st.clinical_ladder,
       count_in_shift_quota: st.count_in_shift_quota === undefined ? null : st.count_in_shift_quota,
       counts_in_shift_quota: isStaffCountedInShiftQuota(st, shiftHeadcountPolicy),
-      count_d: countD,
-      count_n: countN,
-      count_work_total: countD + countN,
-      count_in_charge: countInCharge,
-      count_ot: countOT,
-      count_in_quota_ot: countInQuotaOT,
-      count_extra_ot: countExtraOT,
-      count_holiday_work: countHolidayWork,
-      holiday_work_dates: holidayWorkDates,
-      count_off: countOFF,
-      count_leave: countLeave,
-      leave_deduction_hours: leaveDeductionHours,
+      count_d: payBreak.countD,
+      count_n: payBreak.countN,
+      count_work_total: payBreak.countD + payBreak.countN,
+      count_in_charge: payBreak.countInCharge,
+      count_ot: payBreak.countOT,
+      count_in_quota_ot: payBreak.countInQuotaOT,
+      count_extra_ot: payBreak.countExtraOT,
+      count_holiday_work: payBreak.countHolidayWork,
+      holiday_work_dates: payBreak.holidayWorkDates,
+      count_off: payBreak.countOFF,
+      count_leave: payBreak.countLeave,
+      leave_deduction_hours: payBreak.leaveDeductionHours,
       used_off_total: usedOffTotal,
       off_quota: effectiveOffQuota,
       remaining_off_quota: effectiveOffQuota - usedOffTotal,
-      total_hours: totalHours,
+      total_hours: payBreak.totalHours,
       standard_monthly_hours: standardMonthlyHours,
-      personal_min_hours: personalMinHours,
-      personal_min_shifts: personalMinShifts,
-      overtime_hours_diff: totalHours - standardMonthlyHours,
-      personal_overtime_hours_diff: personalOvertimeHoursDiff,
-      net_overtime_hours: netOvertimeHours,
-      in_charge_allowance: inChargeAllowance,
-      regular_allowance: regularAllowance,
-      holiday_allowance: holidayAllowance,
-      ot_base_allowance: otBaseAllowance,
-      ot_shift_allowance: otShiftAllowance,
-      ot_allowance: otAllowance,
-      meal_allowance: mealAllowance,
+      personal_min_hours: payBreak.personalMinHours,
+      personal_min_shifts: payBreak.personalMinShifts,
+      overtime_hours_diff: payBreak.totalHours - standardMonthlyHours,
+      personal_overtime_hours_diff: payBreak.personalOvertimeHoursDiff,
+      net_overtime_hours: payBreak.netOvertimeHours,
+      in_charge_allowance: payBreak.inChargeAllowance,
+      regular_allowance: payBreak.regularAllowance,
+      holiday_allowance: payBreak.holidayAllowance,
+      ot_base_allowance: payBreak.otBaseAllowance,
+      ot_shift_allowance: payBreak.otShiftAllowance,
+      ot_allowance: payBreak.otAllowance,
+      meal_allowance: payBreak.mealAllowance,
       shift_total_allowance: shiftTotalAllowance,
-      total_allowance: shiftTotalAllowance + mealAllowance
+      total_allowance: shiftTotalAllowance + payBreak.mealAllowance
     };
   });
 
-  // 4. Monthly Coupled Capacity Balance (แยกสาย RN / PN และรวมทั้งแผนก — เฉพาะกลุ่มที่นับเป็นอัตรากำลังจริง)
-  const countedStaffList = staffList.filter(s => isStaffCountedInShiftQuota(s, shiftHeadcountPolicy));
+  // 4. Monthly Coupled Capacity Balance (แยกสาย RN / PN และรวมทั้งแผนก — เฉพาะบุคลากรประจำวอร์ดที่นับเป็นอัตรากำลังจริง)
+  const countedStaffList = homeUnitStaffList.filter(s => isStaffCountedInShiftQuota(s, shiftHeadcountPolicy));
   const rnStaffCount = countedStaffList.filter(s => s.staff_type === 'RN').length;
   const pnStaffCount = countedStaffList.length - rnStaffCount;
   const totalStaffDays = countedStaffList.length * days.length;
@@ -2224,6 +2406,8 @@ module.exports = {
   checkOffDaysRules,
   checkSingleAssignmentRules,
   evaluateUnitMonthRoster,
+  resolveUnitMonthStaffBundle,
+  computeStaffMonthlyShiftPayBreakdown,
   validateSwapRequest,
   getOnDutyStaffAt
 };

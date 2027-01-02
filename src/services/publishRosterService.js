@@ -14,7 +14,8 @@ const {
   checkOffPolicyCapOnApprove,
   checkSingleAssignmentRules,
   checkShiftTotalQuotaRule,
-  evaluateUnitMonthRoster
+  evaluateUnitMonthRoster,
+  resolveUnitMonthStaffBundle
 } = require('./rosterValidator');
 const { SWAP_STATUS, REQUEST_TYPES, SYSTEM_NOTES, loadShiftHeadcountPolicy } = require('../config/rosterPolicy');
 const { loadFairTierPolicy } = require('./fairTierPolicyService');
@@ -308,7 +309,6 @@ function buildMonthEval(storage, unit, monthStr) {
   const { days, lookbackStartIso } = getMonthDays(monthStr);
   const monthEnd = days[days.length - 1];
   const next3End = addDaysIso(monthEnd, 3);
-  const staffList = storage.getStaff({ unitId: unit.unit_id, activeOnly: true });
   const shiftMap = storage.getShiftMap();
   const quotaMap = storage.getMonthlyQuotasMap ? storage.getMonthlyQuotasMap(monthStr) : {};
   const dailyShiftQuotaMap = storage.getDailyShiftQuotasMap
@@ -325,6 +325,12 @@ function buildMonthEval(storage, unit, monthStr) {
     startDate: lookbackStartIso,
     endDate: next3End
   }).filter(r => r.work_date <= monthEnd);
+  const { effectiveActiveStaff: staffList } = resolveUnitMonthStaffBundle({
+    storage,
+    unitId: unit.unit_id,
+    days,
+    rosterEntries
+  });
 
   return evaluateUnitMonthRoster({
     unit,

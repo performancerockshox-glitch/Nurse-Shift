@@ -233,10 +233,18 @@ async function loginAdminPortal(req, res, ctx) {
 }
 
 async function getAdminDashboard(req, res, ctx) {
-  const { query, sendJson, storage, requireAuth, getHorizonPolicy, getBookingOpenHour, buildFullRosterResponse, checkHorizon, MANAGER_ROLES } = ctx;
-  if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
-  const units = storage.getUnits();
+  const {
+    query, sendJson, storage, requireAuth, getHeadNurseAllowedUnits, resolveScopedDefaultUnitId,
+    getHorizonPolicy, getBookingOpenHour, buildFullRosterResponse, checkHorizon, MANAGER_ROLES
+  } = ctx;
+  const allUnits = storage.getUnits();
+  const allowedUnits = getHeadNurseAllowedUnits ? getHeadNurseAllowedUnits() : null;
+  const units = allowedUnits ? allUnits.filter(u => allowedUnits.has(u.unit_id)) : allUnits;
   const monthStr = query.month || getCurrentThaiMonth();
+  const resolvedUnitId = resolveScopedDefaultUnitId
+    ? resolveScopedDefaultUnitId(query.unitId)
+    : (query.unitId || units[0]?.unit_id || '');
+  if (!requireAuth(MANAGER_ROLES, resolvedUnitId || null)) return true;
   if (units.length === 0) {
     sendJson(res, 200, {
       success: true, emptyState: true, unit: null, units: [], month: monthStr, horizon: checkHorizon(monthStr),
@@ -245,7 +253,7 @@ async function getAdminDashboard(req, res, ctx) {
     });
     return true;
   }
-  const unitId = query.unitId || units[0]?.unit_id;
+  const unitId = resolvedUnitId || units[0]?.unit_id;
   const full = buildFullRosterResponse(unitId, monthStr);
   const unit = full.unit;
   const staffMap = {};
@@ -253,12 +261,16 @@ async function getAdminDashboard(req, res, ctx) {
   const allSwapsGlobal = storage.getSwaps(null);
   const pendingByUnit = {};
   for (const u of units) pendingByUnit[u.unit_id] = 0;
-  for (const sw of allSwapsGlobal) if (sw.status === SWAP_STATUS.PENDING) pendingByUnit[sw.unit_id] = (pendingByUnit[sw.unit_id] || 0) + 1;
+  for (const sw of allSwapsGlobal) {
+    if (sw.status === SWAP_STATUS.PENDING && Object.prototype.hasOwnProperty.call(pendingByUnit, sw.unit_id)) {
+      pendingByUnit[sw.unit_id] = (pendingByUnit[sw.unit_id] || 0) + 1;
+    }
+  }
   const unitMapAll = {};
-  for (const u of units) unitMapAll[u.unit_id] = u;
+  for (const u of allUnits) unitMapAll[u.unit_id] = u;
   const crossWardPolAdmin = loadCrossWardPolicy(storage);
   const unitSwaps = allSwapsGlobal.filter(sw => sw.unit_id === unit.unit_id);
-  const adminFifo = computeFifoBookingQueue({ storage, unit, activeStaff: full.staff, dailyOverrideMap: full.dailyOverrideMap, swaps: unitSwaps });
+  const adminFifo = computeFifoBookingQueue({ storage, unit, activeStaff: full.staff, dailyOverrideMap: full.dailyShiftQuotaMap, swaps: unitSwaps });
 
   const enrichedSwaps = unitSwaps.map(sw => {
     const reqStaff = staffMap[sw.requester_staff_id];
@@ -271,7 +283,7 @@ async function getAdminDashboard(req, res, ctx) {
 
     if (sw.status === SWAP_STATUS.PENDING && reqStaff) {
       const dStr = sw.requester_date;
-      const dailyQuota = full.dailyShiftQuotas?.[dStr] || null;
+      const dailyQuota = full.dailyShiftQuotaMap?.[dStr] || null;
       const dayHeatmap = full.evaluation?.dailyHeatmap?.[dStr] || null;
       const isRn = reqStaff.staff_type === 'RN';
 
@@ -296,7 +308,8 @@ async function getAdminDashboard(req, res, ctx) {
         const cwChk = checkCrossWardEligibility({ storage, staff: reqStaff, targetUnit: unit, workDate: dStr, shiftCode: sw.requester_shift_code, policy: crossWardPolAdmin, excludeSwapId: sw.swap_id });
         const homeUid = getStaffHomeUnitIds(reqStaff)[0] || '';
         const homeName = homeUid ? (unitMapAll[homeUid]?.unit_name || homeUid) : 'ไม่ระบุสังกัด';
-        quotaSnapshot = `ข้ามวอร์ดจาก ${homeName} • เวร ${sw.requester_shift_code} (ปกติ ไม่นับ OT)`;
+        const cwOtLabel = crossWardPolAdmin.default_is_overtime !== false ? 'นับเป็น OT ข้ามวอร์ด' : 'ปกติ ไม่นับ OT';
+        quotaSnapshot = `ข้ามวอร์ดจาก ${homeName} • เวร ${sw.requester_shift_code} (${cwOtLabel})`;
         if (!cwChk.valid) { canApprove = false; blockCode = cwChk.code; blockReason = cwChk.message; }
       } else {
         quotaSnapshot = 'ตรวจเงื่อนไขแลกเวรสายวิชาชีพเดียวกัน';
@@ -336,10 +349,10 @@ async function getAdminDashboard(req, res, ctx) {
     if (shiftCodeVal === 'N') crossWardByDay[entry.work_date].n.add(entry.staff_id);
     crossWardByDay[entry.work_date].all.add(entry.staff_id);
   }
-  const overviewDays = full.evaluation?.days || full.days || [];
+  const overviewDays = full.evaluation?.days || [];
   const dailyOverview = overviewDays.map(iso => {
     const dayHeatmap = full.evaluation?.dailyHeatmap?.[iso] || {};
-    const dailyQuota = full.dailyShiftQuotaMap?.[iso] || full.dailyShiftQuotas?.[iso] || {};
+    const dailyQuota = full.dailyShiftQuotaMap?.[iso] || {};
     const cwDay = crossWardByDay[iso] || null;
     const dOk = dayHeatmap.D?.status === 'OK';
     const nOk = dayHeatmap.N?.status === 'OK';
@@ -361,7 +374,7 @@ async function getAdminDashboard(req, res, ctx) {
     policy: getPublicPolicySummary(getHorizonPolicy ? getHorizonPolicy() : getBookingOpenHour(), loadShiftHeadcountPolicy(storage), crossWardPolAdmin),
     unit: { ...unit, pending_count: pendingByUnit[unit.unit_id] || 0 },
     units: units.map(u => ({ unit_id: u.unit_id, unit_name: u.unit_name, unit_type: u.unit_type, pending_count: pendingByUnit[u.unit_id] || 0 })),
-    month: monthStr, horizon: full.horizon, counts,
+    month: monthStr, horizon: checkHorizon(monthStr), counts,
     evaluationSummary: full.evaluation?.summary || { criticalCount: 0, warningCount: 0, isSafeToPublish: true },
     swaps: enrichedSwaps, dailyOverview
   });

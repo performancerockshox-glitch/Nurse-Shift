@@ -17,6 +17,49 @@ const UPLOAD_BODY_PATH_PREFIXES = Object.freeze([
   '/api/attendance/import'
 ]);
 
+const BLOCKED_PUBLIC_ASSET_EXTENSIONS = Object.freeze(new Set([
+  '.xlsx', '.xls', '.csv',
+  '.sqlite', '.sqlite3', '.db',
+  '.env', '.log', '.sql', '.bak', '.docx'
+]));
+
+const MUTATING_HTTP_METHODS = Object.freeze(new Set(['POST', 'PUT', 'PATCH', 'DELETE']));
+
+function isBlockedPublicAssetPath(pathname = '') {
+  const raw = String(pathname || '');
+  if (!raw || raw.includes('\0')) return true;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch (uriErr) {
+    return true;
+  }
+  if (decoded.includes('\0')) return true;
+  const normalized = decoded.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (seg === '..' || (seg.startsWith('.') && seg !== '.')) {
+      return true;
+    }
+  }
+  const lastSeg = segments[segments.length - 1] || '';
+  const dotIdx = lastSeg.lastIndexOf('.');
+  if (dotIdx > 0) {
+    const ext = lastSeg.slice(dotIdx).toLowerCase();
+    if (BLOCKED_PUBLIC_ASSET_EXTENSIONS.has(ext)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isTrustedProxyEnabled() {
+  const rawFlag = String(process.env.TRUST_PROXY || '').trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(rawFlag)) return true;
+  if (['0', 'false', 'no', 'off'].includes(rawFlag)) return false;
+  return Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+}
+
 function isHttpsRequest(req) {
   if (!req) return false;
   if (req.socket && req.socket.encrypted) return true;
@@ -26,9 +69,19 @@ function isHttpsRequest(req) {
 
 function getClientIp(req) {
   if (!req) return 'unknown';
-  const fwdFor = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
-  const raw = fwdFor || String(req.socket?.remoteAddress || '').trim() || 'unknown';
-  return raw.replace(/^::ffff:/, '').slice(0, 80);
+  const socketIp = String(req.socket?.remoteAddress || '').trim().replace(/^::ffff:/, '');
+  if (isTrustedProxyEnabled()) {
+    const fwdHeader = String(req.headers?.['x-forwarded-for'] || '').trim();
+    if (fwdHeader) {
+      const parts = fwdHeader.split(',').map(part => part.trim()).filter(Boolean);
+      if (parts.length > 0) {
+        const hops = Math.max(1, Math.min(10, Number(process.env.TRUST_PROXY_HOPS || 1) || 1));
+        const pickIdx = Math.max(0, parts.length - hops);
+        return parts[pickIdx].replace(/^::ffff:/, '').slice(0, 80);
+      }
+    }
+  }
+  return (socketIp || 'unknown').slice(0, 80);
 }
 
 function resolveBodyLimitBytes(pathname = '') {
@@ -277,12 +330,73 @@ function createLoginRateLimiter({
   };
 }
 
+function isOriginAllowedForRequest(origin, req) {
+  const cleanOrigin = String(origin || '').trim();
+  if (!cleanOrigin) return false;
+  const allowedList = parseAllowedCorsOrigins();
+  if (allowedList.includes('*') || allowedList.includes(cleanOrigin)) {
+    return true;
+  }
+  const host = String(req?.headers?.host || '').trim().toLowerCase();
+  if (!host) return false;
+  try {
+    const parsed = new URL(cleanOrigin);
+    return parsed.host.toLowerCase() === host && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+  } catch (urlErr) {
+    return false;
+  }
+}
+
+function verifyCsrfProtection(req) {
+  const methodUpper = String(req?.method || 'GET').toUpperCase();
+  if (!MUTATING_HTTP_METHODS.has(methodUpper)) {
+    return { ok: true };
+  }
+  const authHeader = String(req?.headers?.authorization || '').trim().toLowerCase();
+  if (authHeader.startsWith('bearer ')) {
+    return { ok: true };
+  }
+  const cookieHeader = String(req?.headers?.cookie || '');
+  const hasSessionCookie = /(?:^|;\s*)snr_session=[^;\s]+/.test(cookieHeader);
+  if (!hasSessionCookie) {
+    return { ok: true };
+  }
+  const origin = String(req?.headers?.origin || '').trim();
+  if (origin && !isOriginAllowedForRequest(origin, req)) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'CSRF_ORIGIN_DENIED',
+      message: 'ปฏิเสธคำขอข้ามโดเมนเพื่อป้องกันการโจมตี CSRF (Origin ไม่อยู่ในรายการที่อนุญาต)'
+    };
+  }
+  const secFetchSite = String(req?.headers?.['sec-fetch-site'] || '').trim().toLowerCase();
+  if (!origin && secFetchSite === 'cross-site') {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'CSRF_ORIGIN_DENIED',
+      message: 'ปฏิเสธคำขอข้ามไซต์ (Cross-Site Cookie Request Blocked)'
+    };
+  }
+  return { ok: true };
+}
+
+function isUnsupportedFormContentType(req) {
+  const contentType = String(req?.headers?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!contentType) return false;
+  return contentType === 'application/x-www-form-urlencoded' || contentType === 'multipart/form-data' || contentType === 'text/plain';
+}
+
 module.exports = {
   getClientIp,
+  isBlockedPublicAssetPath,
   resolveBodyLimitBytes,
   buildSecurityHeaders,
   buildCorsHeaders,
   buildSessionCookie,
+  verifyCsrfProtection,
+  isUnsupportedFormContentType,
   sanitizeServerErrorMessage,
   sanitizeCsvCellFormula,
   createLoginRateLimiter

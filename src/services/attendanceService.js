@@ -9,7 +9,13 @@
 
 const zlib = require('zlib');
 const { MS_PER_DAY, SETTING_KEYS } = require('../config/rosterPolicy');
-const { getMonthDays, addDaysIso } = require('./rosterValidator');
+const {
+  getMonthDays,
+  addDaysIso,
+  resolveUnitMonthStaffBundle,
+  computeStaffMonthlyShiftPayBreakdown
+} = require('./rosterValidator');
+const { loadFairTierPolicy } = require('./fairTierPolicyService');
 const { clampNum } = require('../utils/numberUtils');
 
 const DEFAULT_ATTENDANCE_POLICY = {
@@ -713,6 +719,7 @@ function reconcileUnitAttendance({
   for (const s of shifts) shiftMap[s.shift_code] = s;
 
   const compPolicy = storage.getCompensationPolicy ? storage.getCompensationPolicy() : {};
+  const fairTierPolicy = loadFairTierPolicy(storage);
   const mealGroups = storage.getMealGroups ? storage.getMealGroups({ includeInactive: true }) : [];
   const mealGroupMap = {};
   for (const mg of mealGroups) mealGroupMap[mg.group_id] = mg;
@@ -723,8 +730,30 @@ function reconcileUnitAttendance({
     if (h && h.holiday_date && h.is_active !== false) holidayMap[h.holiday_date] = h;
   }
 
-  // โหลดบุคลากรของแผนก + รหัส SAP ID
-  const staffList = storage.getStaff({ unitId, activeOnly: true });
+  // โหลดตารางเวรของแผนกในเดือนนี้ก่อน เพื่อรวมบุคลากรที่มาขึ้นเวรข้ามวอร์ด (SSOT)
+  const allUnitsRosterRange = storage.getRosterRange({ startDate: addDaysIso(monthStart, -1), endDate: monthEnd });
+  const rosterEntries = allUnitsRosterRange.filter(r => r.unit_id === unitId && r.work_date >= monthStart && r.work_date <= monthEnd);
+  const crossUnitWorkDatesByStaff = new Map();
+  for (const r of allUnitsRosterRange) {
+    if (r.unit_id === unitId) continue;
+    if (shiftMap[r.shift_code]?.shift_category !== 'WORK') continue;
+    if (!crossUnitWorkDatesByStaff.has(r.staff_id)) crossUnitWorkDatesByStaff.set(r.staff_id, new Set());
+    crossUnitWorkDatesByStaff.get(r.staff_id).add(r.work_date);
+  }
+  const rosterByStaffDate = new Map();
+  for (const r of rosterEntries) {
+    const key = `${r.staff_id}|${r.work_date}`;
+    if (!rosterByStaffDate.has(key)) rosterByStaffDate.set(key, []);
+    rosterByStaffDate.get(key).push(r);
+  }
+
+  // โหลดบุคลากรของแผนก + บุคลากรที่มาขึ้นเวรข้ามวอร์ดในเดือนนี้ + รหัส SAP ID
+  const { effectiveActiveStaff: staffList, assignedStaffMap } = resolveUnitMonthStaffBundle({
+    storage,
+    unitId,
+    days,
+    rosterEntries
+  });
   const staffBySap = new Map();
   const staffSapKeys = new Map();
   const allAuthUsers = storage.listUsersAuth ? storage.listUsersAuth({ includeInactive: true }) : [];
@@ -784,10 +813,11 @@ function reconcileUnitAttendance({
     }
   }
 
-  // สร้างคำแนะนำผูก SAP ID สำหรับบุคลากรที่ยังไม่มีสแกนจับคู่ได้เลย
+  // สร้างคำแนะนำผูก SAP ID สำหรับบุคลากรประจำแผนกที่ยังไม่มีสแกนจับคู่ได้เลย
   const sapLinkSuggestions = [];
   const staffUnmatchedSap = [];
   for (const st of staffList) {
+    if (!assignedStaffMap.has(st.staff_id)) continue;
     const keys = staffSapKeys.get(st.staff_id) || [];
     const hasMatchedPunch = keys.some(k => punchesBySap.has(k));
     if (hasMatchedPunch) continue;
@@ -832,15 +862,6 @@ function reconcileUnitAttendance({
         confidence: bestCand.confidence
       });
     }
-  }
-
-  // โหลดตารางเวรของแผนกในเดือนนี้ + ผลการรับรองของหัวหน้า
-  const rosterEntries = storage.getRosterRange({ unitId, startDate: monthStart, endDate: monthEnd });
-  const rosterByStaffDate = new Map();
-  for (const r of rosterEntries) {
-    const key = `${r.staff_id}|${r.work_date}`;
-    if (!rosterByStaffDate.has(key)) rosterByStaffDate.set(key, []);
-    rosterByStaffDate.get(key).push(r);
   }
 
   const verifications = storage.getAttendanceVerifications({ unitId, startDate: monthStart, endDate: monthEnd });
@@ -928,22 +949,37 @@ function reconcileUnitAttendance({
       net_verified_pay: 0
     };
 
+    // คำนวณค่าเวรตามตารางรายกะจาก SSOT Engine เดียวกับ rosterValidator.js (รองรับทั้ง SHIFT_FLAG และ HOURLY_NET_EXCESS)
+    const monthPayBreakdown = computeStaffMonthlyShiftPayBreakdown({
+      staff: st,
+      unitId,
+      days,
+      cellsListByDate: rosterByStaffDate,
+      shiftMap,
+      holidayMap,
+      mealGroupMap,
+      compensationPolicy: compPolicy,
+      fairTierPolicy
+    });
+
     // ดึงกะทำงานทั้งหมดของคนนี้เรียงตามวันที่ (เพื่อคำนวณโควตาลืมสแกนตามลำดับเวลา)
     const myWorkShifts = [];
     for (const dStr of days) {
       if (dStr < effStart || dStr > effEndRequested) continue;
       const cells = rosterByStaffDate.get(`${st.staff_id}|${dStr}`) || [];
-      for (const cell of cells) {
+      for (let cellIdx = 0; cellIdx < cells.length; cellIdx++) {
+        const cell = cells[cellIdx];
         const def = shiftMap[cell.shift_code];
         if (!def || def.shift_category !== 'WORK') continue;
-        myWorkShifts.push({ dStr, cell, def });
+        myWorkShifts.push({ dStr, cell, cellIdx, def });
       }
     }
 
     for (let idx = 0; idx < myWorkShifts.length; idx++) {
-      const { dStr, cell, def } = myWorkShifts[idx];
+      const { dStr, cell, cellIdx, def } = myWorkShifts[idx];
       const win = getShiftWindowMs(dStr, cell, def);
-      const payInfo = computeShiftScheduledPay({ staff: st, cell, def, compPolicy, mealGroupMap, holidayMap });
+      const payInfo = monthPayBreakdown.shiftPayMap.get(`${dStr}|${cell.shift_code}|${cellIdx}`)
+        || computeShiftScheduledPay({ staff: st, cell, def, compPolicy, mealGroupMap, holidayMap });
       const verification = verifyMap.get(`${st.staff_id}|${dStr}|${cell.shift_code}`) || null;
 
       stSummary.total_work_shifts++;
@@ -1330,29 +1366,35 @@ function reconcileUnitAttendance({
       totals.over_quota_staff_count++;
     }
 
-    // ตรวจหาการสแกนนิ้วในวันที่ไม่มีเวรทำงานในตาราง (Unscheduled / OT นอกตาราง)
-    for (const p of staffPunches) {
-      if (p.consumed) continue;
-      if (p.punch_date < effStart || p.punch_date > effectiveCutoffDate) continue;
-      const cellsOnDay = rosterByStaffDate.get(`${st.staff_id}|${p.punch_date}`) || [];
-      const hasWorkOnDay = cellsOnDay.some(c => shiftMap[c.shift_code]?.shift_category === 'WORK');
-      const prevCells = rosterByStaffDate.get(`${st.staff_id}|${addDaysIso(p.punch_date, -1)}`) || [];
-      const hadNightYesterday = prevCells.some(c => c.shift_code === 'N' || shiftMap[c.shift_code]?.is_overnight);
-      const hourNum = Number(p.punch_at.slice(11, 13));
-      // ข้ามสแกนออกช่วงเช้าของเวรดึกเมื่อวาน
-      if (hadNightYesterday && hourNum <= 11) continue;
-      if (!hasWorkOnDay) {
-        const scheduledCode = cellsOnDay.map(c => c.shift_code).join('/') || 'ว่าง';
-        unscheduledPunches.push({
-          staff_id: st.staff_id,
-          sap_id: resolvedSapId,
-          full_name: st.full_name,
-          staff_type: st.staff_type,
-          punch_date: p.punch_date,
-          punch_at: p.punch_at,
-          direction: p.direction,
-          scheduled_code: scheduledCode
-        });
+    // ตรวจหาการสแกนนิ้วในวันที่ไม่มีเวรทำงานในตาราง (เฉพาะบุคลากรประจำแผนก และข้ามวันที่ไปขึ้นเวรข้ามวอร์ดแผนกอื่น)
+    if (assignedStaffMap.has(st.staff_id)) {
+      const otherWardDates = crossUnitWorkDatesByStaff.get(st.staff_id) || null;
+      for (const p of staffPunches) {
+        if (p.consumed) continue;
+        if (p.punch_date < effStart || p.punch_date > effectiveCutoffDate) continue;
+        if (otherWardDates && (otherWardDates.has(p.punch_date) || (otherWardDates.has(addDaysIso(p.punch_date, -1)) && Number(p.punch_at.slice(11, 13)) <= 11))) {
+          continue;
+        }
+        const cellsOnDay = rosterByStaffDate.get(`${st.staff_id}|${p.punch_date}`) || [];
+        const hasWorkOnDay = cellsOnDay.some(c => shiftMap[c.shift_code]?.shift_category === 'WORK');
+        const prevCells = rosterByStaffDate.get(`${st.staff_id}|${addDaysIso(p.punch_date, -1)}`) || [];
+        const hadNightYesterday = prevCells.some(c => c.shift_code === 'N' || shiftMap[c.shift_code]?.is_overnight);
+        const hourNum = Number(p.punch_at.slice(11, 13));
+        // ข้ามสแกนออกช่วงเช้าของเวรดึกเมื่อวาน
+        if (hadNightYesterday && hourNum <= 11) continue;
+        if (!hasWorkOnDay) {
+          const scheduledCode = cellsOnDay.map(c => c.shift_code).join('/') || 'ว่าง';
+          unscheduledPunches.push({
+            staff_id: st.staff_id,
+            sap_id: resolvedSapId,
+            full_name: st.full_name,
+            staff_type: st.staff_type,
+            punch_date: p.punch_date,
+            punch_at: p.punch_at,
+            direction: p.direction,
+            scheduled_code: scheduledCode
+          });
+        }
       }
     }
 

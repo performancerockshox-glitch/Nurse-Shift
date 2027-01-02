@@ -37,7 +37,8 @@ const {
   enumerateDateRange,
   getMonthDays,
   checkAdvanceBookingHorizon,
-  evaluateUnitMonthRoster
+  evaluateUnitMonthRoster,
+  resolveUnitMonthStaffBundle
 } = require('../services/rosterValidator');
 const { generateUnitMonthlyRoster } = require('../services/autoRosterGenerator');
 const { loadFairTierPolicy } = require('../services/fairTierPolicyService');
@@ -361,24 +362,20 @@ function createApiHandler(storage, config = {}) {
     const allUnitsWithInactive = storage.getUnits ? storage.getUnits({ includeInactive: true }) : [];
     for (const unitItem of allUnitsWithInactive) allUnitsMap[unitItem.unit_id] = unitItem;
 
-    const assignedStaffList = storage.getStaff({ unitId: unit.unit_id });
     const monthRosterAllUnits = storage.getRosterRange({ startDate: lookbackStartIso, endDate: days[days.length - 1] });
     const rosterEntries = monthRosterAllUnits.filter(r => r.unit_id === unit.unit_id);
+    const {
+      effectiveActiveStaff: activeStaff,
+      allUnitStaff: staffList,
+      assignedStaffMap
+    } = resolveUnitMonthStaffBundle({
+      storage,
+      unitId: unit.unit_id,
+      days,
+      rosterEntries,
+      includeInactiveAssigned: true
+    });
 
-    const assignedStaffMap = new Map(assignedStaffList.map(s => [s.staff_id, s]));
-    const extraStaffIdsInMonth = new Set(
-      rosterEntries
-        .filter(r => r.work_date >= days[0] && r.work_date <= days[days.length - 1] && !assignedStaffMap.has(r.staff_id))
-        .map(r => r.staff_id)
-    );
-    const staffList = [...assignedStaffList];
-    if (extraStaffIdsInMonth.size > 0) {
-      for (const staffItem of storage.getStaff()) {
-        if (extraStaffIdsInMonth.has(staffItem.staff_id)) staffList.push(staffItem);
-      }
-    }
-
-    const activeStaff = staffList.filter(s => s.status === 'ACTIVE');
     const activeStaffIdSet = new Set(activeStaff.map(s => s.staff_id));
     const crossUnitCellsMap = {};
     for (const entry of monthRosterAllUnits) {
@@ -484,6 +481,9 @@ function createApiHandler(storage, config = {}) {
         const authRec = sess.auth_id ? storage.getUserAuthById(sess.auth_id) : (sess.staff_id ? storage.getUserAuthByStaffId(sess.staff_id) : null);
         if (authRec && !authRec.is_active) return null;
         const staff = sess.staff_id ? storage.getStaffById(sess.staff_id) : null;
+        if (sess.staff_id !== 'ADMIN_MASTER' && staff && String(staff.status || 'ACTIVE').toUpperCase() !== 'ACTIVE') {
+          return null;
+        }
         if (sess.staff_id === 'ADMIN_MASTER') {
           return {
             authenticated: true,
@@ -581,6 +581,16 @@ function createApiHandler(storage, config = {}) {
         return scope.length > 0 ? new Set(scope) : null;
       }
 
+      function resolveScopedDefaultUnitId(requestedUnitId = '') {
+        const cleanReq = String(requestedUnitId || '').trim();
+        if (cleanReq) return cleanReq;
+        const allowedSet = getHeadNurseAllowedUnits();
+        if (allowedSet && allowedSet.size > 0) {
+          return Array.from(allowedSet)[0];
+        }
+        return storage.getUnits()[0]?.unit_id || '';
+      }
+
       function isStaffInAllowedUnits(staffRec, allowedUnitsSet) {
         if (!allowedUnitsSet || allowedUnitsSet.size === 0) return true;
         if (!staffRec) return false;
@@ -616,6 +626,7 @@ function createApiHandler(storage, config = {}) {
         config,
         requireAuth,
         getHeadNurseAllowedUnits,
+        resolveScopedDefaultUnitId,
         isStaffInAllowedUnits,
         loginRateLimiter,
         getClientIp: () => getClientIp(req),
@@ -647,10 +658,10 @@ function createApiHandler(storage, config = {}) {
 
       return sendJson(res, 404, { success: false, message: `ไม่พบ API Endpoint: ${req.method} ${pathname}` });
     } catch (err) {
-      if (err && (err.statusCode === 400 || err.statusCode === 413)) {
+      if (err && (err.statusCode === 400 || err.statusCode === 413 || err.statusCode === 415)) {
         return sendJson(res, err.statusCode, {
           success: false,
-          code: err.code || (err.statusCode === 413 ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST'),
+          code: err.code || (err.statusCode === 413 ? 'PAYLOAD_TOO_LARGE' : (err.statusCode === 415 ? 'UNSUPPORTED_MEDIA_TYPE' : 'BAD_REQUEST')),
           message: err.message || 'คำขอไม่ถูกต้อง'
         });
       }

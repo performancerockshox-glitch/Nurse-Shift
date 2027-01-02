@@ -3247,12 +3247,14 @@ body.roster-focus-fullscreen #tab-matrix .matrix-card {
   justify-content: center;
 }
 
-#btn-toggle-comp-guide svg {
-  transition: transform 0.16s ease;
+#btn-toggle-comp-guide img {
+  display: block;
+  object-fit: contain;
+  transition: transform 0.18s ease;
 }
 
-#comp-formula-guide-card.is-collapsed #btn-toggle-comp-guide svg {
-  transform: rotate(180deg);
+#comp-formula-guide-card:not(.is-collapsed) #btn-toggle-comp-guide img {
+  transform: rotate(45deg);
 }
 
 .formula-guide-head {

@@ -74,6 +74,8 @@ services:
       NODE_ENV: production
       TZ: Asia/Bangkok
       PORT: 3210
+      TRUST_PROXY: "true"
+      TRUST_PROXY_HOPS: "1"
       DB_MODE: postgres
       PGHOST: pgbouncer
       PGPORT: 5432

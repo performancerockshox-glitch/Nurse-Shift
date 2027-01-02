@@ -2441,13 +2441,13 @@ async function runVerification() {
         'id="wf-units-tbody"',
         'id="form-wf-simulate"',
         'id="btn-wf-export-docx"',
-        // Executive Graph-Only Command Dashboard (แบบที่ 1 — 4 บล็อกกราฟล้วน)
+        // Executive Bento Command Dashboard (4 การ์ด KPI พาสเทล + 3 การ์ด Bento)
         'data-tab="dashboard"',
         'id="tab-dashboard"',
-        'id="dash-chart-daily-trend"',
-        'id="dash-chart-ward-staffing"',
-        'id="dash-chart-ward-budget"',
+        'id="dash-kpi-grid"',
+        'id="dash-chart-main-bars"',
         'id="dash-analytics-body"',
+        'id="dash-action-list"',
         '/js/dashboard-overview.js',
         // ระบบตรวจสอบเวลาสแกนนิ้ว & Adjust Master Policy
         'data-tab="attendance"',
@@ -2755,6 +2755,9 @@ async function runVerification() {
       assert.ok(d.summary.attendance.has_biometric_data === true, 'เดือน 2026-11 ต้องตรวจพบข้อมูลสแกนนิ้วที่นำเข้าไว้ในหมวด 25');
       assert.ok(d.summary.attendance.checked_shifts >= 6, 'ต้องรวมกะที่ตรวจสแกนนิ้วแล้วจาก SSOT ได้');
       assert.ok(Array.isArray(d.action_items), 'ต้องส่งรายการ Action Center');
+      assert.ok(Array.isArray(d.monthly_trend_12m) && d.monthly_trend_12m.length === 12, 'ต้องส่งข้อมูลสถิติจัดเวรย้อนหลัง 12 เดือนครบ 12 ช่อง');
+      assert.ok(d.coverage_donut && typeof d.coverage_donut.compliant_pct === 'number', 'ต้องส่งข้อมูลสัดส่วนความครอบคลุมอัตรากำลังสำหรับโดนัท');
+      assert.ok(d.mom_delta && typeof d.mom_delta.current_total_shifts === 'number', 'ต้องส่งข้อมูลเปรียบเทียบเดือนก่อน (mom_delta)');
       assert.deepStrictEqual(d.recent_audits, [], 'บัญชี ADMIN (ไม่ใช่ SUPER_ADMIN) ต้องไม่เห็น recent_audits ใน Command Dashboard');
 
       // 26C. โหลดแบบกรองเฉพาะ 1 หอผู้ป่วย
@@ -5059,7 +5062,124 @@ async function runVerification() {
         const uiUtilsCode = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'ui-utils.js'), 'utf8');
         assert.ok(uiUtilsCode.includes(".replace(/'/g, '&#39;')"), 'ui-utils.js esc() ต้อง Escape เครื่องหมาย single quote');
 
-        console.log('✅ 36. ชุดทดสอบความมั่นคงปลอดภัย VAPT (Security Headers, CORS, Secure Cookie, Zero PIN/PII Leak, Brute-Force Lockout, IDOR/ABAC, 413 Limit & CSV/XSS Guard) ผ่าน 100%');
+        // 36H. ABAC Default Unit Fallback Guard, Static Denylist, XFF Spoofing, CSRF Guard, Session Revocation & SSRF Guard
+        const headBRes = await requestJson(secBase, '/api/staff', {
+          method: 'POST',
+          token: secAdminTok,
+          body: JSON.stringify({
+            staff_type: 'RN', clinical_ladder: 'HEAD', prefix: 'น.ส.', first_name: 'หัวหน้าบี', last_name: 'หน่วยบี',
+            license_no: 'พย.100004', primary_unit_id: 'UNIT-B', phone: '081-444-5566', rbac_role: 'HEAD_NURSE',
+            abac_unit_scope: ['UNIT-B'], username: 'head_b', password: 'HeadBPass#1', pin: '7788'
+          })
+        });
+        assert.strictEqual(headBRes.status, 200);
+        const headBLogin = await requestJson(secBase, '/api/auth/login', {
+          method: 'POST', noAuth: true, body: JSON.stringify({ username: 'head_b', password: 'HeadBPass#1' })
+        });
+        assert.strictEqual(headBLogin.status, 200);
+        const headBTok = headBLogin.json.session.token;
+
+        // HEAD_NURSE (UNIT-B) เรียก Endpoint โดยไม่ส่ง unitId ต้องได้เฉพาะ UNIT-B (ห้ามหลุดไปดึง UNIT-A ที่เป็น units[0])
+        const headBRosterNoParam = await requestJson(secBase, `/api/roster?month=${plus1M}`, { token: headBTok });
+        assert.strictEqual(headBRosterNoParam.status, 200);
+        assert.strictEqual(headBRosterNoParam.json.unit.unit_id, 'UNIT-B', 'GET /api/roster ไม่ส่ง unitId ต้องจำกัดตาม ABAC UNIT-B');
+
+        const headBMobDashNoParam = await requestJson(secBase, `/api/admin/dashboard?month=${plus1M}`, { token: headBTok });
+        assert.strictEqual(headBMobDashNoParam.status, 200);
+        assert.strictEqual(headBMobDashNoParam.json.unit.unit_id, 'UNIT-B', 'GET /api/admin/dashboard ไม่ส่ง unitId ต้องจำกัดตาม ABAC UNIT-B');
+        assert.ok(headBMobDashNoParam.json.units.every(u => u.unit_id === 'UNIT-B'), 'รายการ units ใน /api/admin/dashboard ของ HEAD_NURSE ต้องถูกกรองตาม ABAC');
+        assert.ok(headBMobDashNoParam.json.horizon && typeof headBMobDashNoParam.json.horizon.valid === 'boolean', '/api/admin/dashboard ต้องคืนค่า horizon object ตาม SSOT');
+
+        const headBPayrollNoParam = await requestJson(secBase, `/api/reports/payroll?month=${plus1M}`, { token: headBTok });
+        assert.strictEqual(headBPayrollNoParam.status, 200);
+        assert.strictEqual(headBPayrollNoParam.json.unit.unit_id, 'UNIT-B', 'GET /api/reports/payroll ไม่ส่ง unitId ต้องจำกัดตาม ABAC UNIT-B');
+
+        const headBDeficitNoParam = await requestJson(secBase, '/api/roster/deficit-fill/preview', {
+          method: 'POST', token: headBTok, body: JSON.stringify({ month: plus1M })
+        });
+        assert.strictEqual(headBDeficitNoParam.status, 200);
+        assert.strictEqual(headBDeficitNoParam.json.preview.unit.unit_id, 'UNIT-B', 'POST /api/roster/deficit-fill/preview ไม่ส่ง unitId ต้องจำกัดตาม ABAC UNIT-B');
+
+        // Static File Denylist (.xlsx, .env, .sqlite, dotfiles ต้องโดนบล็อก 403)
+        for (const blockedPath of ['/assets/biometric.xlsx', '/.env', '/data/nurse_roster.sqlite', '/assets/.hidden']) {
+          const blockedStaticRes = await fetch(`${secBase}${blockedPath}`);
+          assert.strictEqual(blockedStaticRes.status, 403, `Static path ${blockedPath} ต้องถูกบล็อก 403`);
+        }
+
+        // Trusted Proxy IP Guard (กันปลอม X-Forwarded-For เมื่อไม่ได้เปิด TRUST_PROXY และดึง hop ขวาสุดเมื่อเปิด)
+        const { getClientIp } = require('../src/utils/securityGuard');
+        const prevTrustProxy = process.env.TRUST_PROXY;
+        delete process.env.TRUST_PROXY;
+        try {
+          assert.strictEqual(
+            getClientIp({ headers: { 'x-forwarded-for': '8.8.8.8' }, socket: { remoteAddress: '10.10.10.5' } }),
+            '10.10.10.5',
+            'เมื่อไม่เปิด TRUST_PROXY ต้องเพิกเฉย X-Forwarded-For ที่ปลอมมา'
+          );
+          process.env.TRUST_PROXY = 'true';
+          assert.strictEqual(
+            getClientIp({ headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.88' }, socket: { remoteAddress: '172.18.0.2' } }),
+            '203.0.113.88',
+            'เมื่อเปิด TRUST_PROXY=true ต้องดึง IP จาก Proxy Hop ขวาสุด ไม่เชื่อค่าซ้ายสุดที่ผู้โจมตีแนบมา'
+          );
+        } finally {
+          if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY;
+          else process.env.TRUST_PROXY = prevTrustProxy;
+        }
+
+        // CSRF Guard บนคำขอแก้ไขข้อมูลที่ใช้ Cookie snr_session + บล็อก Form Content-Type
+        const csrfEvilOriginRes = await fetch(`${secBase}/api/units`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: `snr_session=${encodeURIComponent(secAdminTok)}`,
+            Origin: 'https://evil-attacker.example'
+          },
+          body: JSON.stringify({ unit_name: 'CSRF Unit' })
+        });
+        assert.strictEqual(csrfEvilOriginRes.status, 403, 'POST พร้อม Cookie จาก Origin ภายนอกต้องถูกบล็อก 403 CSRF');
+        const csrfEvilJson = await csrfEvilOriginRes.json();
+        assert.strictEqual(csrfEvilJson.code, 'CSRF_ORIGIN_DENIED');
+
+        const formMediaRes = await fetch(`${secBase}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ username: 'secadmin', password: 'StrongAdmin#2026' })
+        });
+        assert.strictEqual(formMediaRes.status, 415, 'ส่ง JSON ด้วย Content-Type: text/plain ต้องถูกปฏิเสธ 415');
+
+        // Session Revocation ทันทีเมื่อเปลี่ยนรหัสผ่าน หรือปิดสถานะบุคลากร (INACTIVE)
+        const resetHeadBPwd = await requestJson(secBase, '/api/auth/users', {
+          method: 'POST',
+          token: secAdminTok,
+          body: JSON.stringify({
+            auth_id: headBRes.json.data.auth_id,
+            username: 'head_b',
+            display_name: 'น.ส.หัวหน้าบี หน่วยบี',
+            password: 'NewHeadBPass#2027',
+            rbac_role: 'HEAD_NURSE',
+            abac_unit_scope: ['UNIT-B']
+          })
+        });
+        assert.strictEqual(resetHeadBPwd.status, 200);
+        const oldHeadBAfterReset = await requestJson(secBase, '/api/staff', { token: headBTok });
+        assert.strictEqual(oldHeadBAfterReset.status, 401, 'เมื่อเปลี่ยนรหัสผ่าน เซสชันเดิมต้องถูกเพิกถอนทันที (401)');
+
+        const deactRnARes = await requestJson(secBase, `/api/staff/${encodeURIComponent(rnAId)}`, {
+          method: 'PUT',
+          token: secAdminTok,
+          body: JSON.stringify({ is_active: false })
+        });
+        assert.strictEqual(deactRnARes.status, 200);
+        const oldRnAAfterDeact = await requestJson(secBase, `/api/nurse/me-roster?staffId=${encodeURIComponent(rnAId)}&month=${plus1M}`, { token: rnATok });
+        assert.strictEqual(oldRnAAfterDeact.status, 401, 'เมื่อปิดสถานะบุคลากรเป็น INACTIVE เซสชัน PIN เดิมต้องใช้งานไม่ได้ทันที (401)');
+
+        // SSRF Webhook URL Guard
+        const { validateSafeWebhookUrl } = require('../src/services/loginEmailAlertService');
+        assert.strictEqual(validateSafeWebhookUrl('http://169.254.169.254/latest/meta-data/').valid, false, 'ต้องบล็อก AWS/Cloud Metadata IP');
+        assert.strictEqual(validateSafeWebhookUrl('file:///etc/passwd').valid, false, 'ต้องบล็อกโปรโตคอล file://');
+
+        console.log('✅ 36. ชุดทดสอบความมั่นคงปลอดภัย VAPT (Security Headers, CORS, Secure Cookie, Zero PIN/PII Leak, Brute-Force Lockout, IDOR/ABAC, CSRF, Session Revocation, SSRF, 413 Limit & CSV/XSS Guard) ผ่าน 100%');
       } finally {
         await new Promise(resolve => secServer.close(resolve));
         try {
@@ -5353,6 +5473,46 @@ async function runVerification() {
         assert.strictEqual(mobDashAfterApprove.status, 200);
         const dayOv = mobDashAfterApprove.json.dailyOverview.find(r => r.work_date === dOffReplace);
         assert.ok(dayOv && dayOv.cross_ward_d === 1 && dayOv.cross_ward_n === 0 && dayOv.cross_ward_total === 1, 'dailyOverview ต้องส่งยอดคนข้ามวอร์ดรายวันถูกต้อง');
+
+        // 37I-2. Cross-Module 100% SSOT Parity (Matrix = Payroll Report = Attendance Reconcile = Command Dashboard = Workforce = Publish Preview ทั้งในโหมด SHIFT_FLAG และ HOURLY_NET_EXCESS)
+        await requestJson(cwBase, '/api/compensation-master', {
+          method: 'PUT', token: admTok,
+          body: JSON.stringify({ policy: { ot_calc_mode: 'HOURLY_NET_EXCESS' } })
+        });
+        try {
+          const [ssotRoster, ssotPayroll, ssotAtt, ssotDash, ssotWf, ssotPubPrev] = await Promise.all([
+            requestJson(cwBase, `/api/roster?unitId=TARGET-W&month=${cwMonth}`, { token: admTok }),
+            requestJson(cwBase, `/api/reports/payroll?unitId=TARGET-W&month=${cwMonth}`, { token: admTok }),
+            requestJson(cwBase, `/api/attendance/reconcile?unitId=TARGET-W&month=${cwMonth}`, { token: admTok }),
+            requestJson(cwBase, `/api/dashboard/overview?unitId=TARGET-W&month=${cwMonth}`, { token: admTok }),
+            requestJson(cwBase, `/api/workforce/analysis?unitId=TARGET-W&month=${cwMonth}`, { token: admTok }),
+            requestJson(cwBase, '/api/roster/publish/preview', { method: 'POST', token: admTok, body: JSON.stringify({ unitId: 'TARGET-W', month: cwMonth }) })
+          ]);
+          assert.strictEqual(ssotRoster.status, 200);
+          assert.strictEqual(ssotPayroll.status, 200);
+          assert.strictEqual(ssotAtt.status, 200);
+          assert.strictEqual(ssotDash.status, 200);
+          assert.strictEqual(ssotWf.status, 200);
+          assert.strictEqual(ssotPubPrev.status, 200);
+
+          const rosterSumPay = ssotRoster.json.evaluation.staffStats.reduce((acc, st) => acc + Number(st.total_allowance || 0), 0);
+          const payrollTotalPay = Number(ssotPayroll.json.totals.totalPay || 0);
+          const attSchedPay = Number(ssotAtt.json.reconcile.summary.scheduled_pay_total || 0);
+          const dashSchedPay = Number(ssotDash.json.data.summary.payroll.total_scheduled_pay || 0);
+
+          assert.ok(ssotAtt.json.reconcile.staff_summaries.some(s => s.staff_id === srRn.staff_id), 'หน้าสแกนนิ้วของวอร์ดปลายทางต้องรวมบุคลากรที่มาขึ้นเวรข้ามวอร์ดตาม SSOT');
+          assert.strictEqual(rosterSumPay, payrollTotalPay, 'ยอดเงินรวมใน Matrix กับ Payroll Report ต้องตรงกัน 100%');
+          assert.strictEqual(Math.round(attSchedPay), Math.round(rosterSumPay), 'ยอด Scheduled Pay ในหน้าสแกนนิ้ว (โหมด HOURLY_NET_EXCESS + ข้ามวอร์ด) ต้องตรงกับ Matrix 100%');
+          assert.strictEqual(dashSchedPay, Math.round(rosterSumPay), 'ยอด Scheduled Pay บน Command Dashboard ต้องรวมเวรข้ามวอร์ดตรงกับ Matrix 100%');
+          assert.ok(ssotDash.json.data.summary.payroll.total_ot_shifts >= 1, 'Command Dashboard ต้องนับกะ OT ข้ามวอร์ด');
+          const wfUnitTarget = ssotWf.json.analysis.units.find(u => u.unit_id === 'TARGET-W');
+          assert.ok(wfUnitTarget && wfUnitTarget.ot_metrics.monthly_ot_shifts >= 1, 'Workforce Planner ต้องรวมกะ OT ข้ามวอร์ดของวอร์ดปลายทาง');
+        } finally {
+          await requestJson(cwBase, '/api/compensation-master', {
+            method: 'PUT', token: admTok,
+            body: JSON.stringify({ policy: { ot_calc_mode: 'SHIFT_FLAG' } })
+          });
+        }
 
         assert.ok(matrixJsTxt.includes('staff-cross-ward-tag') && matrixJsTxt.includes('is-cross-ward-staff-cell') && matrixJsTxt.includes('group-cross-ward-note'));
         assert.ok(matrixJsTxt.includes('cross-ward-subhead') && matrixJsTxt.includes('บุคลากรช่วยงานข้ามวอร์ด') && matrixJsTxt.includes('extraCrossWardStaff'));

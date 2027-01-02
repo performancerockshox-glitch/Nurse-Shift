@@ -43,12 +43,16 @@ async function updateFairTierPolicy(req, res, ctx) {
 }
 
 async function previewDeficitFill(req, res, ctx) {
-  const { readJsonBody, sendJson, storage, requireAuth, getCurrentThaiMonth, checkHorizon, MANAGER_ROLES } = ctx;
+  const {
+    readJsonBody, sendJson, storage, requireAuth, resolveScopedDefaultUnitId,
+    getCurrentAuth, getCurrentThaiMonth, checkHorizon, ADMIN_ROLES, MANAGER_ROLES
+  } = ctx;
   const body = await readJsonBody(req);
-  const unitId = String(body.unitId || body.unit_id || '').trim();
+  const rawUnitId = String(body.unitId || body.unit_id || '').trim();
+  const unitId = resolveScopedDefaultUnitId ? resolveScopedDefaultUnitId(rawUnitId) : rawUnitId;
   if (!requireAuth(MANAGER_ROLES, unitId || null)) return true;
 
-  const unit = storage.getUnitById(unitId) || (!unitId ? storage.getUnits()[0] : null);
+  const unit = storage.getUnitById(unitId);
   if (!unit) {
     sendJson(res, 404, { success: false, message: 'ไม่พบข้อมูลหอผู้ป่วย/แผนกที่ระบุ' });
     return true;
@@ -58,11 +62,13 @@ async function previewDeficitFill(req, res, ctx) {
     ? String(body.month)
     : getCurrentThaiMonth();
   const horizon = checkHorizon(monthStr);
+  const currentAuth = getCurrentAuth ? getCurrentAuth() : null;
+  const canPersistGlobalPolicy = !currentAuth || ADMIN_ROLES.has(currentAuth.rbac_role) || !(currentAuth.abac_unit_scope?.length > 0);
 
-  if (body.persistDayOnly === true && Array.isArray(body.dayOnlyStaffIds)) {
+  if (body.persistDayOnly === true && Array.isArray(body.dayOnlyStaffIds) && canPersistGlobalPolicy) {
     savePersistedDayOnlyStaffSet(storage, body.dayOnlyStaffIds);
   }
-  if (body.persistTierPolicy === true && body.tierPolicy && typeof body.tierPolicy === 'object') {
+  if (body.persistTierPolicy === true && body.tierPolicy && typeof body.tierPolicy === 'object' && canPersistGlobalPolicy) {
     saveFairTierPolicy(storage, body.tierPolicy);
   }
 
@@ -85,11 +91,12 @@ async function previewDeficitFill(req, res, ctx) {
 
 async function applyDeficitFill(req, res, ctx) {
   const {
-    readJsonBody, sendJson, storage, requireAuth, logAudit,
-    getCurrentThaiMonth, checkHorizon, buildFullRosterResponse, MANAGER_ROLES
+    readJsonBody, sendJson, storage, requireAuth, resolveScopedDefaultUnitId, getCurrentAuth, logAudit,
+    getCurrentThaiMonth, checkHorizon, buildFullRosterResponse, ADMIN_ROLES, MANAGER_ROLES
   } = ctx;
   const body = await readJsonBody(req);
-  const unitId = String(body.unitId || body.unit_id || '').trim();
+  const rawUnitId = String(body.unitId || body.unit_id || '').trim();
+  const unitId = resolveScopedDefaultUnitId ? resolveScopedDefaultUnitId(rawUnitId) : rawUnitId;
   if (!requireAuth(MANAGER_ROLES, unitId || null)) return true;
 
   const unit = storage.getUnitById(unitId);
@@ -110,7 +117,9 @@ async function applyDeficitFill(req, res, ctx) {
     }
   }
 
-  if (body.persistTierPolicy === true && body.tierPolicy && typeof body.tierPolicy === 'object') {
+  const currentAuth = getCurrentAuth ? getCurrentAuth() : null;
+  const canPersistGlobalPolicy = !currentAuth || ADMIN_ROLES.has(currentAuth.rbac_role) || !(currentAuth.abac_unit_scope?.length > 0);
+  if (body.persistTierPolicy === true && body.tierPolicy && typeof body.tierPolicy === 'object' && canPersistGlobalPolicy) {
     saveFairTierPolicy(storage, body.tierPolicy);
   }
 
@@ -166,11 +175,12 @@ async function applyDeficitFill(req, res, ctx) {
 
 async function undoDeficitFill(req, res, ctx) {
   const {
-    readJsonBody, sendJson, storage, requireAuth, logAudit,
+    readJsonBody, sendJson, storage, requireAuth, resolveScopedDefaultUnitId, logAudit,
     getCurrentThaiMonth, buildFullRosterResponse, MANAGER_ROLES
   } = ctx;
   const body = await readJsonBody(req);
-  const unitId = String(body.unitId || body.unit_id || '').trim();
+  const rawUnitId = String(body.unitId || body.unit_id || '').trim();
+  const unitId = resolveScopedDefaultUnitId ? resolveScopedDefaultUnitId(rawUnitId) : rawUnitId;
   if (!requireAuth(MANAGER_ROLES, unitId || null)) return true;
 
   const unit = storage.getUnitById(unitId);

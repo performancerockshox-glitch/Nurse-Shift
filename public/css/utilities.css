@@ -48,6 +48,7 @@ html body .u-align-items-flex-start-0486 { align-items: flex-start; }
 .u-border-radius-8px-28a5 { border-radius: 8px !important; }
 .u-border-radius-999px-a286 { border-radius: 999px !important; }
 .u-border-top-1-5px-solid-3385ff-aede { border-top: 1.5px solid #3385ff !important; }
+.u-border-top-1px-solid-ad841f-aede { border-top: 1px solid var(--brand-gold-divider) !important; }
 html body .u-color-hex-000000-f6b9 { color: #000000; }
 html body .u-color-hex-0369a1-15cd { color: #0369a1; }
 html body .u-color-hex-047857-9740 { color: #047857; }

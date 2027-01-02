@@ -8,16 +8,16 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=20261230mu1" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261230mu1" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261230mu1" />
-  <link rel="stylesheet" href="/css/tokens.css?v=20261230ssot1" />
-  <link rel="stylesheet" href="/css/app.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/tokens.css?v=20270102dash2" />
+  <link rel="stylesheet" href="/css/app.css?v=20261231ui1" />
   <link rel="stylesheet" href="/css/user-avatar-menu.css?v=20261230ssot1" />
   <link rel="stylesheet" href="/css/web-popovers.css?v=20261230ssot1" />
-  <link rel="stylesheet" href="/css/web-analytics.css?v=20261230dash1" />
+  <link rel="stylesheet" href="/css/web-analytics.css?v=20270102dash2" />
   <link rel="stylesheet" href="/css/roster-modals.css?v=20261230ssot1" />
   <link rel="stylesheet" href="/css/buttons.css" />
   <link rel="stylesheet" href="/css/month-stepper.css" />
   <link rel="stylesheet" href="/css/shadcn-datetime-picker.css?v=20261230ssot1" />
-  <link rel="stylesheet" href="/css/utilities.css?v=20261230ssot1" />
+  <link rel="stylesheet" href="/css/utilities.css?v=20270102gold1" />
 </head>
 
 <body>
@@ -1065,10 +1065,7 @@
                   <button type="button" class="icon-ghost-btn" id="btn-toggle-comp-guide"
                     title="ย่อคำอธิบายสูตรการคำนวณค่าตอบแทน" aria-expanded="true"
                     aria-controls="comp-formula-guide-body">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
-                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="18 15 12 9 6 15"></polyline>
-                    </svg>
+                    <img src="/assets/settings.png" alt="ขยาย/ย่อคำอธิบายสูตรการคำนวณค่าตอบแทน" width="16" height="16" />
                   </button>
                 </div>
                 <div id="comp-formula-guide-body"></div>
@@ -1323,7 +1320,7 @@
             <form id="form-add-holiday"
               class="u-background-hex-ffffff-60b3 u-border-1px-solid-e2e8f0-83bb u-border-radius-10px-e609 u-padding-14px-8ebc">
               <div
-                class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-margin-bottom-10px-761d u-padding-bottom-8px-a5ca u-border-bottom-1-5px-solid-3385ff-62ed" style="display:flex;">
+                class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-margin-bottom-10px-761d u-padding-bottom-8px-a5ca u-border-bottom-1px-solid-ad841f-aba8" style="display:flex;">
                 <div class="u-font-weight-700-e3ec u-font-size-13px-5e0f u-color-hex-0f172a-46ba">+ เพิ่ม / แก้ไขวันหยุดพิเศษเพิ่มเติม (เช่น
                   มติ ครม. หรือวันหยุดโรงพยาบาล)</div>
                 <button type="button" class="btn btn-primary btn-sm btn-float-blue"
@@ -1398,67 +1395,54 @@
             </div>
           </div>
 
-          <!-- Row 1: Graph 1 — Daily Shift Staffing Trend (Area/Line Chart) -->
-          <div class="card dash-chart-card u-margin-top-14px-d6f2">
-            <div class="card-header">
-              <div>
-                <h3>แนวโน้มกำลังพลขึ้นเวรรายวันตลอดทั้งเดือน (Daily Shift Staffing Trend)</h3>
-                <p id="dash-trend-subtitle">เปรียบเทียบจำนวนบุคลากรขึ้นเวรกะเช้า (D) และกะดึก (N)
-                  รายวันเทียบกับเกณฑ์ขั้นต่ำ พร้อมไฮไลต์วันหยุดราชการไทย</p>
-              </div>
-              <div class="dash-chart-legend-inline" aria-label="คำอธิบายกราฟแนวโน้ม">
-                <span><i class="dash-dot u-background-hex-23b3ae-6fca"></i>กะเช้า (D)</span>
-                <span><i class="dash-dot u-background-hex-6366f1-6b56"></i>กะดึก (N)</span>
-                <span><i class="dash-line-swatch"></i>เกณฑ์ขั้นต่ำกะ D</span>
-                <span><i class="dash-hol-swatch"></i>วันหยุดไทย</span>
-              </div>
-            </div>
-            <div class="card-body dash-chart-body" id="dash-chart-daily-trend"></div>
-          </div>
+          <!-- Row 1: 4 Soft-Pastel Rounded Hero KPI Cards -->
+          <div class="dash-pastel-kpi-grid u-margin-top-14px-d6f2" id="dash-kpi-grid"></div>
 
-          <!-- Row 2: Graph 2 & Graph 3 — Ward Staffing vs Min Quota & Ward Budget/OT Mix -->
-          <div class="dash-charts-2col u-margin-top-14px-d6f2">
-            <div class="card dash-chart-card">
-              <div class="card-header">
-                <div>
-                  <h3>กำลังพลขึ้นเวรเทียบเกณฑ์ขั้นต่ำรายแผนก</h3>
-                  <p id="dash-ward-staffing-sub">เปรียบเทียบจำนวนขึ้นเวรกะ D / N จริงกับเกณฑ์ขั้นต่ำรายหอผู้ป่วย</p>
+          <!-- Row 2: 3-Column Bento Grid (12-Month Paired Bar Chart + Coverage Donut + Recent Alerts) -->
+          <div class="dash-bento-row u-margin-top-14px-d6f2">
+            <!-- Left Wide Card: 12-Month Paired Bar Chart (with 12 เดือน / รายแผนก switch) -->
+            <div class="dash-bento-card">
+              <div class="dash-bento-head">
+                <div class="dash-bento-title-wrap">
+                  <span class="dash-bento-title-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                      <rect x="3" y="12" width="4.5" height="9" rx="1.2"></rect>
+                      <rect x="9.75" y="7" width="4.5" height="14" rx="1.2"></rect>
+                      <rect x="16.5" y="3" width="4.5" height="18" rx="1.2"></rect>
+                    </svg>
+                  </span>
+                  <h3 class="dash-bento-title" id="dash-main-bar-title">สถิติการจัดเวรย้อนหลัง 12 เดือน</h3>
                 </div>
-                <div class="dash-chart-legend-inline">
-                  <span><i class="dash-dot u-background-hex-23b3ae-6fca"></i>กะ D จริง</span>
-                  <span><i class="dash-dot u-background-hex-6366f1-6b56"></i>กะ N จริง</span>
-                  <span><i class="dash-dot u-background-hex-cbd5e1-469c"></i>เกณฑ์ขั้นต่ำ</span>
+                <div class="dash-bento-head-right">
+                  <div class="dash-mode-pills no-print" role="tablist" aria-label="สลับมุมมองกราฟแท่ง">
+                    <button type="button" class="dash-mode-pill-btn is-active" data-dash-bar-mode="12m" aria-selected="true">12 เดือน</button>
+                    <button type="button" class="dash-mode-pill-btn" data-dash-bar-mode="wards" aria-selected="false">รายแผนก</button>
+                  </div>
                 </div>
               </div>
-              <div class="card-body dash-chart-body" id="dash-chart-ward-staffing"></div>
+              <div class="dash-bento-legend" id="dash-main-bar-legend" aria-label="คำอธิบายกราฟแท่ง">
+                <span class="dash-bento-legend-item"><i class="dash-bento-dot is-day"></i>กะเช้า (D)</span>
+                <span class="dash-bento-legend-item"><i class="dash-bento-dot is-night"></i>กะดึก (N)</span>
+              </div>
+              <div class="dash-bento-chart-stage" id="dash-chart-main-bars"></div>
             </div>
 
-            <div class="card dash-chart-card">
-              <div class="card-header">
-                <div>
-                  <h3>เปรียบเทียบงบค่าตอบแทน &amp; สัดส่วน OT รายหอผู้ป่วย</h3>
-                  <p>แยกงบค่าผลัดปกติ/สวัสดิการ เทียบกับงบค่าล่วงเวลา (OT) เรียงจากงบสูงสุด</p>
-                </div>
-                <div class="dash-chart-legend-inline">
-                  <span><i class="dash-dot u-background-hex-23b3ae-6fca"></i>ค่าผลัดปกติ/อื่นๆ</span>
-                  <span><i class="dash-dot u-background-hex-f59e0b-070d"></i>ค่า OT</span>
-                </div>
+            <!-- Center Medium Card: Thick 3-Color Coverage Donut -->
+            <div class="dash-bento-card">
+              <div class="dash-bento-head">
+                <h3 class="dash-bento-title" id="dash-donut-title">ความครอบคลุมอัตรากำลัง</h3>
               </div>
-              <div class="card-body dash-chart-body" id="dash-chart-ward-budget"></div>
+              <div class="dash-cov-donut-wrap" id="dash-analytics-body"></div>
             </div>
-          </div>
 
-          <!-- Row 3: Graph 4 — Full-Width Dual Donut Charts (Cost Breakdown & Attendance/Roster Status) -->
-          <div class="card dash-chart-card u-margin-top-14px-d6f2">
-            <div class="card-header">
-              <div>
-                <h3>สัดส่วนงบค่าตอบแทน &amp; วินัยการลงเวลาสแกนนิ้ว (Donut Analytics)</h3>
-                <p>สรุปสัดส่วนค่าผลัดปกติ OT หัวหน้าเวร ค่าอาหาร และอัตราการสแกนนิ้วตรงเวลา / สถานะตารางเวร</p>
+            <!-- Right Compact Card: Recent Alerts Feed -->
+            <div class="dash-bento-card">
+              <div class="dash-bento-head">
+                <h3 class="dash-bento-title">แจ้งเตือนล่าสุด</h3>
+                <button type="button" class="dash-bento-link no-print" id="btn-dash-alerts-all" data-dash-jump-tab="swaps" title="ดูรายการคำขอและการแจ้งเตือนทั้งหมด">ดูทั้งหมด ›</button>
               </div>
-              <button type="button" class="btn btn-outline btn-xs no-print"
-                data-dash-jump-tab="attendance">เปิดหน้าสแกนนิ้ว →</button>
+              <div class="dash-alert-feed" id="dash-action-list"></div>
             </div>
-            <div class="card-body" id="dash-analytics-body"></div>
           </div>
         </section>
 
@@ -2859,7 +2843,7 @@
         <input type="hidden" id="sm-orig-code" />
 
         <div
-          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1-5px-solid-3385ff-62ed u-padding-bottom-6px-44c2" style="display:flex;">
+          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1px-solid-ad841f-aba8 u-padding-bottom-6px-44c2" style="display:flex;">
           <div class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba">ข้อมูลรหัสเวร / ประเภทการลา</div>
           <div class="st-status-toggle-wrap">
             <span class="st-status-label">สถานะ:</span>
@@ -2919,7 +2903,7 @@
           </div>
         </div>
 
-        <div id="sm-work-fields" class="u-padding-top-8px-54dc u-border-top-1-5px-solid-3385ff-aede" style="display:none;">
+        <div id="sm-work-fields" class="u-padding-top-8px-54dc u-border-top-1px-solid-ad841f-aede" style="display:none;">
           <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-margin-bottom-8px-fdf3">กำหนดเวลาปฏิบัติงาน
             (เฉพาะหมวด WORK)</div>
           <div class="form-grid-3-equal">
@@ -2960,7 +2944,7 @@
         <input type="hidden" id="unit-orig-id" />
 
         <div
-          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1-5px-solid-3385ff-62ed u-padding-bottom-6px-44c2" style="display:flex;">
+          class="u-align-items-center-7c61 u-justify-content-space-between-a562 u-gap-10px-f3d7 u-flex-wrap-wrap-62da u-border-bottom-1px-solid-ad841f-aba8 u-padding-bottom-6px-44c2" style="display:flex;">
           <div class="u-font-size-13px-5e0f u-font-weight-700-e3ec u-color-hex-0f172a-46ba">ข้อมูลหอผู้ป่วย / แผนก</div>
           <div class="st-status-toggle-wrap">
             <span class="st-status-label">สถานะ:</span>
@@ -3010,7 +2994,7 @@
           <input type="text" id="new-unit-zones" placeholder="เช่น Team A (เตียง 01-10), Team B (เตียง 11-20)" />
         </div>
 
-        <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-padding-top-6px-af98 u-border-top-1-5px-solid-3385ff-aede">
+        <div class="u-font-size-12-5px-6750 u-font-weight-700-e3ec u-color-hex-0f172a-46ba u-padding-top-6px-af98 u-border-top-1px-solid-ad841f-aede">
           เกณฑ์อัตรากำลังมาตรฐาน (ขั้นต่ำ – สูงสุด คน / กะ)</div>
         <div class="form-grid-2">
           <div class="form-row">
@@ -3922,7 +3906,7 @@
   <script src="/js/ShadcnDatePicker.js?v=20261230ssot1"></script>
   <script src="/js/workforce-planner.js?v=20261230ssot1"></script>
   <script src="/js/attendance-reconcile.js?v=20261231att2"></script>
-  <script src="/js/dashboard-overview.js?v=20261230dash1"></script>
+  <script src="/js/dashboard-overview.js?v=20270102dash2"></script>
   <script src="/js/compensation-ui.js?v=20261230ssot1"></script>
   <script src="/js/holidays-audits.js?v=20261230ssot1"></script>
   <script src="/js/deficit-autofill.js?v=20261230ssot1"></script>

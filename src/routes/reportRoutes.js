@@ -12,9 +12,9 @@ const { generateShiftCompensationDocx } = require('../services/docxReportGenerat
 const { dispatchRouteTable } = require('./routeTable');
 
 async function getPayrollReport(req, res, ctx) {
-  const { query, sendJson, storage, requireAuth, getCurrentThaiMonth, buildFullRosterResponse, MANAGER_ROLES } = ctx;
-  if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
-  const unitId = query.unitId || storage.getUnits()[0]?.unit_id;
+  const { query, sendJson, storage, requireAuth, resolveScopedDefaultUnitId, getCurrentThaiMonth, buildFullRosterResponse, MANAGER_ROLES } = ctx;
+  const unitId = resolveScopedDefaultUnitId ? resolveScopedDefaultUnitId(query.unitId) : (query.unitId || storage.getUnits()[0]?.unit_id);
+  if (!requireAuth(MANAGER_ROLES, unitId || null)) return true;
   const monthStr = query.month || getCurrentThaiMonth();
   const full = buildFullRosterResponse(unitId, monthStr);
   const stats = full.evaluation.staffStats;
@@ -62,11 +62,11 @@ async function getPayrollReport(req, res, ctx) {
 
 async function exportPayrollDocx(req, res, ctx) {
   const {
-    query, storage, config, requireAuth, logAudit, getCurrentAuth,
+    query, storage, config, requireAuth, resolveScopedDefaultUnitId, logAudit, getCurrentAuth,
     getCurrentThaiMonth, buildFullRosterResponse, ADMIN_ROLES, MANAGER_ROLES
   } = ctx;
   const scope = String(query.scope || 'unit').toLowerCase() === 'all' ? 'all' : 'unit';
-  const unitId = query.unitId || storage.getUnits()[0]?.unit_id;
+  const unitId = resolveScopedDefaultUnitId ? resolveScopedDefaultUnitId(query.unitId) : (query.unitId || storage.getUnits()[0]?.unit_id);
   if (scope === 'all') {
     if (!requireAuth(ADMIN_ROLES)) return true;
   } else if (!requireAuth(MANAGER_ROLES, unitId || null)) {
@@ -120,9 +120,9 @@ async function exportPayrollDocx(req, res, ctx) {
 }
 
 async function listPayrollSnapshots(req, res, ctx) {
-  const { query, sendJson, storage, requireAuth, getCurrentThaiMonth, MANAGER_ROLES } = ctx;
-  if (!requireAuth(MANAGER_ROLES, query.unitId || null)) return true;
-  const unitId = query.unitId || storage.getUnits()[0]?.unit_id || '';
+  const { query, sendJson, storage, requireAuth, resolveScopedDefaultUnitId, getCurrentThaiMonth, MANAGER_ROLES } = ctx;
+  const unitId = resolveScopedDefaultUnitId ? resolveScopedDefaultUnitId(query.unitId) : (query.unitId || storage.getUnits()[0]?.unit_id || '');
+  if (!requireAuth(MANAGER_ROLES, unitId || null)) return true;
   const monthStr = query.month || getCurrentThaiMonth();
   sendJson(res, 200, {
     success: true,
@@ -139,7 +139,9 @@ async function lockPayrollSnapshots(req, res, ctx) {
     getCurrentAuth, getCurrentThaiMonth, buildFullRosterResponse, MANAGER_ROLES
   } = ctx;
   const body = await readJsonBody(req);
-  const unitId = body.unitId || storage.getUnits()[0]?.unit_id;
+  const unitId = ctx.resolveScopedDefaultUnitId
+    ? ctx.resolveScopedDefaultUnitId(body.unitId)
+    : (body.unitId || storage.getUnits()[0]?.unit_id);
   if (!requireAuth(MANAGER_ROLES, unitId || null)) return true;
   const monthStr = body.month || getCurrentThaiMonth();
   if (!unitId) {
